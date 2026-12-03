@@ -33,7 +33,8 @@ export ENV_FILE
 source "$(dirname "$0")/../lib.sh"
 
 out="${1:?usage: $0 OUT_DIR}"
-for var in BASALT_SHELL_SRC BASALT_SHELL_COMMIT BASALT_APPS_SRC BASALT_APPS_COMMIT AUDIT_SUITE_SRC COTTY_SRC COTTY_COMMIT_OVERRIDE; do
+for var in BASALT_SHELL_SRC BASALT_SHELL_COMMIT BASALT_SHELL_VERSION_OVERRIDE BASALT_APPS_SRC BASALT_APPS_COMMIT AUDIT_SUITE_SRC \
+  COTTY_SRC COTTY_COMMIT_OVERRIDE COTTY_VERSION_OVERRIDE; do
   [[ -z "${!var:-}" ]] || die "$var is set: a release build uses the pinned public commit, unset it"
 done
 [[ -z "$(git -C "$REPO_ROOT" status --porcelain 2>/dev/null)" ]] || die "the checkout has local changes; release builds come from a clean commit"

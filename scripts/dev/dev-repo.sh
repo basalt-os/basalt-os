@@ -1,0 +1,492 @@
+#!/usr/bin/env bash
+# basalt-dev: a development package channel for a developer's own machines.
+# Unreleased builds of Basalt OS components, signed with a development key
+# that is never the release key, consumed as a local directory repository
+# that the developer's machine fills with an rsync pull over ssh. See
+# docs/dev-repo.md for what it is for and its trust model.
+#
+# On the build host (podman, rpm, gpg, git; BASALT_DEV_HOME, default ~/basalt-dev):
+#   dev-repo.sh key                          create the development key once, print its fingerprint
+#   dev-repo.sh build COMPONENT --ref REF [--src DIR|URL] [--base VERSION] [--no-published-check]
+#                                            build COMPONENT (basalt-shell, cotty) at REF of its
+#                                            source repository (a branch, tag or commit; or a path
+#                                            to a local clone, built at its HEAD), sign the RPMs,
+#                                            refresh and sign the repository metadata
+#   dev-repo.sh list                         packages in the repository and the builds behind them
+#   dev-repo.sh prune [--keep N]             keep the N newest builds of each package (default 3)
+#   dev-repo.sh verify                       check package and metadata signatures
+#
+# On the developer's machine (rsync, ssh, gpg; BASALT_DEV_DIR, default /srv/basalt-dev):
+#   dev-repo.sh setup --host HOST --fingerprint FPR [--remote-dir DIR] [--apply]
+#                                            print (with --apply: run, through sudo) the one time
+#                                            root steps: the directory, the key, the .repo file
+#   dev-repo.sh pull [--host HOST] [--remote-dir DIR] [--from PATH]
+#                                            copy the repository from the build host (as yourself)
+#   dev-repo.sh status                       repository file, key, local tree, installed dev builds
+#   dev-repo.sh disable [--apply]            turn the repository off and return the dev builds
+#                                            to the released versions (dnf distro-sync)
+#   dev-repo.sh enable [--apply]             turn it on again
+#
+# Environment: BASALT_DEV_HOST (the build host, as ssh reaches it),
+# BASALT_DEV_REMOTE_DIR (the repository on it, relative to the remote home
+# or absolute; default basalt-dev/repo), BASALT_DEV_HOME, BASALT_DEV_DIR.
+#
+# Versions: a dev build of a component is <released version>^dev<UTC build
+# time>.g<commit>, where the released version is the one the pinned commit
+# in packages/<component>/source.conf produces (what basalt-testing ships).
+# rpm sorts it above the released version and below any later release, so
+# a dev build upgrades over the installed package and the next release
+# upgrades over the dev build. The build refuses a version that does not
+# sort above what https://obpkg.org publishes (unless --no-published-check).
+ENV_FILE=/dev/null
+export ENV_FILE
+source "$(dirname "$0")/../lib.sh"
+
+: "${BASALT_DEV_HOME:=$HOME/basalt-dev}"
+: "${BASALT_DEV_DIR:=/srv/basalt-dev}"
+: "${BASALT_DEV_HOST:=}"
+: "${BASALT_DEV_REMOTE_DIR:=basalt-dev/repo}"
+DEV_KEY_NAME=RPM-GPG-KEY-basalt-dev
+DEV_REPO_ID=basalt-dev
+GNUPG_DEV="$BASALT_DEV_HOME/gpg"
+DEV_REPO="$BASALT_DEV_HOME/repo"
+SYS_KEY="/etc/pki/rpm-gpg/$DEV_KEY_NAME"
+SYS_REPO="/etc/yum.repos.d/$DEV_REPO_ID.repo"
+# The OpenBasalt release key and its packages signing subkey: never usable here.
+RELEASE_FPRS="3601734842BD4E482D19DE4AE4EED5ECA395B302 302461D26520E077D07FFCA9AA27C62C36CCFC4B"
+
+usage() { sed -n '2,38p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+
+# fpr_of FILE: the fingerprint of the single public key in FILE.
+fpr_of() {
+  local n
+  n="$(gpg --batch --show-keys --with-colons "$1" 2>/dev/null | grep -c '^pub:' || true)"
+  [[ "$n" == 1 ]] || die "$1 must hold exactly one public key (found $n)"
+  gpg --batch --show-keys --with-colons "$1" 2>/dev/null | awk -F: '$1 == "fpr" { print $10; exit }'
+}
+
+not_release_key() {
+  local f
+  for f in $RELEASE_FPRS; do
+    [[ "${1^^}" != "$f" ]] || die "the key $1 is the OpenBasalt release key: basalt-dev never uses it"
+  done
+}
+
+lock_home() {
+  mkdir -p "$BASALT_DEV_HOME"
+  exec 9>"$BASALT_DEV_HOME/.lock"
+  flock -n 9 || die "another dev-repo.sh run holds $BASALT_DEV_HOME/.lock"
+}
+
+# Environment for the package and repository scripts: no site .env, every
+# build file and temporary directory under BASALT_DEV_HOME.
+dev_env() {
+  env ENV_FILE=/dev/null BUILD_DIR="$BASALT_DEV_HOME/build" TMPDIR="$BASALT_DEV_HOME/tmp" \
+    REPO_DIR="$DEV_REPO" GNUPGHOME_LAB="$GNUPG_DEV" REPO_KEY_NAME="$DEV_KEY_NAME" "$@"
+}
+
+# --- build host ------------------------------------------------------------------------
+
+cmd_key() {
+  umask 077
+  install -d -m 0700 "$GNUPG_DEV"
+  if [[ ! -s "$GNUPG_DEV/keyid" ]]; then
+    log "creating the development signing key in $GNUPG_DEV"
+    openssl rand -hex 32 >"$GNUPG_DEV/passphrase"
+    GNUPGHOME="$GNUPG_DEV" gpg --batch --quiet --pinentry-mode loopback \
+      --passphrase-file "$GNUPG_DEV/passphrase" \
+      --quick-generate-key "Basalt OS development builds (basalt-dev key, not for release) <dev@basalt-os.invalid>" \
+      rsa4096 sign 2y
+    GNUPGHOME="$GNUPG_DEV" gpg --batch --with-colons --list-secret-keys |
+      awk -F: '$1 == "fpr" && !f {f = $10} END {print f}' >"$GNUPG_DEV/keyid"
+    GNUPGHOME="$GNUPG_DEV" gpgconf --kill gpg-agent || true
+  fi
+  local fpr
+  fpr="$(cat "$GNUPG_DEV/keyid")"
+  not_release_key "$fpr"
+  mkdir -p "$DEV_REPO"
+  GNUPGHOME="$GNUPG_DEV" gpg --batch --armor --export "$fpr" >"$DEV_REPO/$DEV_KEY_NAME"
+  chmod 0644 "$DEV_REPO/$DEV_KEY_NAME"
+  [[ "$(fpr_of "$DEV_REPO/$DEV_KEY_NAME")" == "$fpr" ]] || die "exported key does not match $GNUPG_DEV/keyid"
+  printf 'development key: %s\npublic key:      %s\n' "$fpr" "$DEV_REPO/$DEV_KEY_NAME"
+  find "$GNUPG_DEV" -maxdepth 1 -printf '%m %p\n' | sort >&2
+}
+
+# component_conf NAME: set URL, PIN and PKG (the package compared with the
+# published repositories) from packages/NAME/source.conf.
+component_conf() {
+  case "$1" in
+    basalt-shell)
+      # shellcheck source=/dev/null
+      source "$REPO_ROOT/packages/basalt-shell/source.conf"
+      URL="$BASALT_SHELL_REPO_URL" PIN="$BASALT_SHELL_COMMIT" PKG=basalt-shell ;;
+    cotty)
+      # shellcheck source=/dev/null
+      source "$REPO_ROOT/packages/cotty/source.conf"
+      URL="$COTTY_REPO_URL" PIN="$COTTY_COMMIT" PKG=cotty ;;
+    *) die "unknown component ${1:-(none)}: basalt-shell or cotty" ;;
+  esac
+  [[ "$PIN" =~ ^[0-9a-f]{40}$ ]] || die "$1: the pinned commit is not a full commit id"
+}
+
+# fetch_commit GITDIR SOURCE REF NAME: fetch REF from SOURCE, keep it as
+# refs/dev/NAME (so a later fetch from GITDIR can ask for it), print its id.
+# Full history, not shallow: the package build fetches the commit from
+# GITDIR again, and git refuses to fetch from a shallow repository. GITDIR
+# is a cache kept between builds, so later fetches are small.
+fetch_commit() {
+  local gitd="$1" src="$2" ref="$3" name="$4"
+  GIT_TERMINAL_PROMPT=0 git -C "$gitd" fetch -q "$src" "$ref" ||
+    die "cannot fetch $ref from $src"
+  git -C "$gitd" update-ref "refs/dev/$name" FETCH_HEAD
+  git -C "$gitd" rev-parse "refs/dev/$name"
+}
+
+# published_check PKG EVR: refuse EVR unless it sorts above the newest PKG in
+# the published basalt and basalt-testing repositories (read with the
+# release public key, as an installed system reads them).
+published_check() {
+  local pkg="$1" evr="$2"
+  log "comparing $pkg $evr with https://obpkg.org (basalt, basalt-testing)"
+  in_fedora -v "$REPO_ROOT/packages/basalt-release/RPM-GPG-KEY-basalt:/key.asc:ro" -e PKG="$pkg" -e EVR="$evr" \
+    "$FEDORA_IMAGE" bash -euc '
+    dnf -q -y install rpmdevtools >/dev/null 2>&1 || { echo "dnf install failed" >&2; exit 1; }
+    for r in basalt basalt-testing; do
+      printf "[%s]\nname=%s\nbaseurl=https://obpkg.org/%s/\$releasever/\$basearch/\ngpgcheck=1\nrepo_gpgcheck=1\ngpgkey=file:///key.asc\n" \
+        "$r" "$r" "$r" >"/etc/yum.repos.d/$r.repo"
+    done
+    pub=$(dnf -q repoquery --disablerepo="*" --enablerepo=basalt --enablerepo=basalt-testing \
+      --latest-limit=1 --qf "%{evr}\n" "$PKG" 2>/dev/null | sort -u | tail -1)
+    if [ -z "$pub" ]; then echo "$PKG: not published, nothing to compare"; exit 0; fi
+    rc=0; rpmdev-vercmp "$EVR" "$pub" >/dev/null || rc=$?
+    echo "$PKG: published $pub, dev build $EVR"
+    [ "$rc" = 11 ] || { echo "the dev build does not sort above the published $pub (use --base)" >&2; exit 1; }'
+}
+
+cmd_build() {
+  local comp="${1:-}" ref="" src="" base="" check=1 gitd sha released ts dev log out f nevr osrev
+  [[ -n "$comp" ]] || usage
+  shift
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --ref) ref="${2:?--ref REF}"; shift 2 ;;
+      --src) src="${2:?--src DIR|URL}"; shift 2 ;;
+      --base) base="${2:?--base VERSION}"; shift 2 ;;
+      --no-published-check) check=0; shift ;;
+      *) die "unknown option $1" ;;
+    esac
+  done
+  [[ -n "$ref" ]] || die "--ref REF is required (a branch, tag or commit, or a path to a local clone)"
+  if [[ -z "$src" && -d "$ref" ]]; then src="$ref" ref=HEAD; fi
+  [[ -z "$src" || ! -d "$src" ]] || src="$(cd "$src" && pwd)"
+  command -v rpm >/dev/null || die "rpm is needed on the build host"
+  [[ -s "$GNUPG_DEV/keyid" ]] || die "no development key in $GNUPG_DEV (dev-repo.sh key)"
+  not_release_key "$(cat "$GNUPG_DEV/keyid")"
+  lock_home
+  component_conf "$comp"
+  src="${src:-$URL}"
+  mkdir -p "$BASALT_DEV_HOME"/{git,logs,tmp,build}
+  gitd="$BASALT_DEV_HOME/git/$comp"
+  [[ -d "$gitd/.git" ]] || git -C "$BASALT_DEV_HOME/git" init -q "$comp"
+
+  sha="$(fetch_commit "$gitd" "$src" "$ref" build)"
+  # The released version: what the pinned commit builds into.
+  fetch_commit "$gitd" "$URL" "$PIN" pin >/dev/null
+  case "$comp" in
+    basalt-shell) released="$(git -C "$gitd" show "$PIN:VERSION" | tr -d '[:space:]')" ;;
+    cotty)
+      released="$COTTY_VERSION_BASE~git$(TZ=UTC date -u -d "@$(git -C "$gitd" show -s --format=%ct "$PIN")" +%Y%m%d%H%M%S).${PIN:0:12}" ;;
+  esac
+  base="${base:-$released}"
+  [[ "$base" =~ ^[0-9][0-9A-Za-z.+~]*$ ]] || die "bad base version: $base"
+  ts="$(date -u +%Y%m%d%H%M%S)"
+  dev="$base^dev$ts.g${sha:0:12}"
+  log "$comp at $ref ($sha) from $src"
+  log "released version $released (pin ${PIN:0:12}); dev version $dev"
+  if [[ $check == 1 ]]; then
+    published_check "$PKG" "$dev-1.fc$FEDORA_RELEASE" || die "published version check failed"
+  fi
+
+  log="$BASALT_DEV_HOME/logs/build-$comp-$ts.log"
+  out="$BASALT_DEV_HOME/tmp/out-$comp-$ts"
+  rm -rf "$out"
+  log "building (log: $log)"
+  case "$comp" in
+    basalt-shell)
+      dev_env BASALT_SHELL_SRC="$gitd" BASALT_SHELL_COMMIT="$sha" BASALT_SHELL_VERSION_OVERRIDE="$dev" \
+        "$REPO_ROOT/packages/basalt-shell/build.sh" "$out" >"$log" 2>&1 ;;
+    cotty)
+      dev_env COTTY_SRC="$gitd" COTTY_COMMIT_OVERRIDE="$sha" COTTY_VERSION_OVERRIDE="$dev" \
+        "$REPO_ROOT/packages/cotty/build.sh" "$out" >"$log" 2>&1 ;;
+  esac || { tail -40 "$log" >&2; die "$comp build failed (log: $log)"; }
+
+  shopt -s nullglob
+  local rpms=("$out"/*.rpm)
+  [[ ${#rpms[@]} -gt 0 ]] || die "the build produced no RPMs (log: $log)"
+  for f in "${rpms[@]}"; do
+    [[ "$(rpm -qp --nosignature --qf '%{VERSION}' "$f" 2>/dev/null)" == "$dev" ]] ||
+      die "$(basename "$f") does not carry the dev version $dev"
+  done
+  dev_env "$REPO_ROOT/scripts/repo.sh" publish "${rpms[@]}" >>"$log" 2>&1 ||
+    { tail -20 "$log" >&2; die "signing or indexing failed (log: $log)"; }
+  dev_env "$REPO_ROOT/scripts/repo.sh" verify >>"$log" 2>&1 ||
+    { tail -20 "$log" >&2; die "verification failed (log: $log)"; }
+  osrev="$(git -C "$REPO_ROOT" rev-parse --short=12 HEAD 2>/dev/null || echo unknown)"
+  printf '%s\t%s\t%s\t%s\t%s\t%s\tbasalt-os %s\n' "$ts" "$comp" "$dev" "$sha" "$ref" "$src" "$osrev" >>"$BASALT_DEV_HOME/builds.tsv"
+  for f in "${rpms[@]}"; do
+    nevr="$(rpm -qp --nosignature --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}' "$f" 2>/dev/null)"
+    printf '  %s\n' "$nevr"
+  done
+  rm -rf "$out"
+  log "$comp $dev is in $DEV_REPO (signed with $(cat "$GNUPG_DEV/keyid"))"
+}
+
+cmd_list() {
+  local d f
+  command -v rpm >/dev/null || die "rpm is needed on the build host"
+  for d in "$DEV_REPO/$FEDORA_RELEASE/$ARCH" "$DEV_REPO/$FEDORA_RELEASE/source"; do
+    [[ -d "$d" ]] || continue
+    printf '%s:\n' "$d"
+    for f in "$d"/*.rpm; do
+      [[ -e "$f" ]] || continue
+      printf '  %s\n' "$(rpm -qp --nosignature --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}' "$f" 2>/dev/null)"
+    done
+  done
+  if [[ -s "$BASALT_DEV_HOME/builds.tsv" ]]; then
+    printf '\nbuilds (time, component, version, commit, ref, source, basalt-os):\n'
+    sed 's/^/  /' "$BASALT_DEV_HOME/builds.tsv"
+  fi
+}
+
+cmd_prune() {
+  local keep=3 d f name ts n removed=0 seen=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --keep) keep="${2:?--keep N}"; shift 2 ;;
+      *) die "unknown option $1" ;;
+    esac
+  done
+  [[ "$keep" =~ ^[1-9][0-9]*$ ]] || die "--keep takes a positive number"
+  command -v rpm >/dev/null || die "rpm is needed on the build host"
+  lock_home
+  for d in "$DEV_REPO/$FEDORA_RELEASE/$ARCH" "$DEV_REPO/$FEDORA_RELEASE/source"; do
+    [[ -d "$d" ]] || continue
+    # name, build time (from the ^devYYYYMMDDHHMMSS mark), file; newest first.
+    while IFS=$'\t' read -r name ts f; do
+      n="$(grep -c "^$name	" <<<"$seen" || true)"
+      seen+="$name	"$'\n'
+      if (( n >= keep )); then rm -f "$f"; log "removed $(basename "$f")"; removed=$((removed + 1)); fi
+    done < <(for f in "$d"/*.rpm; do
+      [[ -e "$f" ]] || continue
+      rpm -qp --nosignature --qf '%{NAME}\t%{VERSION}\t' "$f" 2>/dev/null
+      printf '%s\n' "$f"
+    done | awk -F'\t' 'match($2, /\^dev[0-9]+/) { print $1 "\t" substr($2, RSTART + 4, RLENGTH - 4) "\t" $3 }' | sort -t$'\t' -k1,1 -k2,2r)
+    seen=""
+  done
+  log "removed $removed file(s); refreshing the metadata"
+  dev_env "$REPO_ROOT/scripts/repo.sh" index
+}
+
+cmd_verify() {
+  [[ -s "$GNUPG_DEV/keyid" ]] || die "no development key in $GNUPG_DEV"
+  dev_env "$REPO_ROOT/scripts/repo.sh" verify
+}
+
+# --- developer's machine ---------------------------------------------------------------
+
+# Options shared by setup and pull: --host, --remote-dir, --from.
+HOST="$BASALT_DEV_HOST" REMOTE_DIR="$BASALT_DEV_REMOTE_DIR" FROM=""
+client_source() {
+  if [[ -n "$FROM" ]]; then printf '%s' "${FROM%/}"; return; fi
+  [[ -n "$HOST" ]] || die "name the build host: --host HOST or BASALT_DEV_HOST (or --from PATH)"
+  [[ "$HOST" =~ ^[A-Za-z0-9@._-]+$ ]] || die "bad host: $HOST"
+  printf '%s:%s' "$HOST" "${REMOTE_DIR%/}"
+}
+
+repo_file() {
+  cat <<EOF
+# basalt-dev: development builds from the developer's own build host,
+# signed with the basalt-dev key (docs/dev-repo.md). Only on the
+# developer's own machines. Turn it off: scripts/dev/dev-repo.sh disable
+[$DEV_REPO_ID]
+name=Basalt OS development builds \$releasever - \$basearch
+baseurl=file://$BASALT_DEV_DIR/\$releasever/\$basearch/
+enabled=1
+gpgcheck=1
+repo_gpgcheck=1
+gpgkey=file://$SYS_KEY
+metadata_expire=0
+EOF
+}
+
+# run_step DESCRIPTION CMD...: print the command; with --apply, run it.
+APPLY=0
+run_step() {
+  local what="$1"
+  shift
+  printf '\n# %s\n' "$what"
+  printf '%q ' "$@"
+  printf '\n'
+  if [[ $APPLY == 1 ]]; then "$@" || die "step failed: $what"; fi
+}
+
+cmd_pull() {
+  local s d="$BASALT_DEV_DIR" t
+  s="$(client_source)"
+  [[ -d "$d" && -w "$d" ]] || die "$d is missing or not writable by you (dev-repo.sh setup)"
+  t="$d/$FEDORA_RELEASE/$ARCH"
+  mkdir -p "$t"
+  log "pulling $s/$FEDORA_RELEASE/$ARCH/ into $t"
+  # Packages and metadata blobs first, then repomd.xml and its signature
+  # and the deletions, so dnf never reads metadata that names a missing
+  # file. Regular files only (-rt, no symlinks or devices).
+  rsync -rt --chmod=D0755,F0644 --exclude=repodata/repomd.xml --exclude=repodata/repomd.xml.asc \
+    "$s/$FEDORA_RELEASE/$ARCH/" "$t/" || die "rsync from $s failed"
+  rsync -rt --chmod=D0755,F0644 --delete-after "$s/$FEDORA_RELEASE/$ARCH/" "$t/" || die "rsync from $s failed"
+  rsync -t --chmod=F0644 "$s/$DEV_KEY_NAME" "$d/$DEV_KEY_NAME" || die "cannot copy $DEV_KEY_NAME from $s"
+  if [[ -f "$SYS_KEY" ]]; then
+    [[ "$(fpr_of "$d/$DEV_KEY_NAME")" == "$(fpr_of "$SYS_KEY")" ]] ||
+      log "WARNING: the build host's key differs from $SYS_KEY: dnf will refuse the repository until you check why"
+    check_metadata "$SYS_KEY" "$t"
+  fi
+  date -u +%Y-%m-%dT%H:%M:%SZ >"$d/PULLED"
+  log "packages in $t:"
+  find "$t" -maxdepth 1 -name '*.rpm' -printf '  %f\n' | sort >&2
+}
+
+# check_metadata KEY DIR: verify DIR/repodata/repomd.xml with KEY only.
+check_metadata() {
+  local g rc=0
+  g="$(mktemp -d)"
+  GNUPGHOME="$g" gpg --batch --quiet --import "$1" 2>/dev/null
+  GNUPGHOME="$g" gpg --batch --quiet --verify "$2/repodata/repomd.xml.asc" "$2/repodata/repomd.xml" 2>/dev/null || rc=$?
+  GNUPGHOME="$g" gpgconf --kill gpg-agent 2>/dev/null || true
+  rm -rf "$g"
+  [[ $rc == 0 ]] || die "the metadata signature in $2 does not verify with $1"
+  log "metadata signature verified with $1"
+}
+
+cmd_setup() {
+  local fpr="" user group tmp got
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --host) HOST="${2:?--host HOST}"; shift 2 ;;
+      --remote-dir) REMOTE_DIR="${2:?--remote-dir DIR}"; shift 2 ;;
+      --from) FROM="${2:?--from PATH}"; shift 2 ;;
+      --fingerprint) fpr="${2:?--fingerprint FPR}"; shift 2 ;;
+      --apply) APPLY=1; shift ;;
+      *) die "unknown option $1" ;;
+    esac
+  done
+  [[ "$(id -u)" != 0 ]] || die "run setup as your own user: it calls sudo for the root steps"
+  fpr="${fpr//[[:space:]]/}"
+  fpr="${fpr^^}"
+  [[ "$fpr" =~ ^[0-9A-F]{40}$ ]] || die "--fingerprint takes the 40 hex digit fingerprint that dev-repo.sh key printed on the build host"
+  not_release_key "$fpr"
+  user="$(id -un)" group="$(id -gn)"
+  [[ $APPLY == 1 ]] || printf 'Dry run: the commands setup --apply runs, in order.\n'
+  run_step "1. the repository directory, owned by you (root)" \
+    sudo install -d -o "$user" -g "$group" -m 0755 "$BASALT_DEV_DIR"
+  local pull=("$0" pull)
+  if [[ -n "$FROM" ]]; then
+    pull+=(--from "$FROM")
+  else
+    client_source >/dev/null || exit 1
+    pull+=(--host "$HOST" --remote-dir "$REMOTE_DIR")
+  fi
+  run_step "2. the first pull (as you)" env BASALT_DEV_DIR="$BASALT_DEV_DIR" "${pull[@]}"
+  if [[ $APPLY == 1 ]]; then
+    got="$(fpr_of "$BASALT_DEV_DIR/$DEV_KEY_NAME")"
+    [[ "$got" == "$fpr" ]] || die "the pulled key is $got, not $fpr: nothing installed"
+    log "the pulled key matches $fpr"
+  fi
+  run_step "3. the development key, for dnf (root)" \
+    sudo install -o root -g root -m 0644 "$BASALT_DEV_DIR/$DEV_KEY_NAME" "$SYS_KEY"
+  if [[ $APPLY == 1 ]]; then
+    # Checked again on the root-owned copy, which no user process can change.
+    got="$(fpr_of "$SYS_KEY")"
+    [[ "$got" == "$fpr" ]] || { sudo rm -f "$SYS_KEY"; die "the installed key is $got, not $fpr: removed"; }
+    check_metadata "$SYS_KEY" "$BASALT_DEV_DIR/$FEDORA_RELEASE/$ARCH"
+  fi
+  tmp="$(mktemp)"
+  repo_file >"$tmp"
+  printf '\n# 4. %s (root), with this content:\n' "$SYS_REPO"
+  sed 's/^/#   /' "$tmp"
+  run_step "4. write $SYS_REPO" sudo install -o root -g root -m 0644 "$tmp" "$SYS_REPO"
+  rm -f "$tmp"
+  if [[ $APPLY == 1 ]]; then
+    printf '\nDone. Next: sudo dnf upgrade --refresh (takes the dev builds of what is installed),\nor sudo dnf install PACKAGE. Back to the released versions: %s disable --apply\n' "$0"
+  else
+    printf '\nNothing was changed. Run again with --apply to do it.\n'
+  fi
+}
+
+# dev_installed: names of installed packages that are dev builds.
+dev_installed() {
+  rpm -qa --qf '%{NAME}\t%{VERSION}\n' | awk -F'\t' '$2 ~ /\^dev[0-9]/ { print $1 }' | sort -u
+}
+
+cmd_status() {
+  printf 'repository file: %s\n' "$( [[ -f "$SYS_REPO" ]] && grep -m1 '^enabled=' "$SYS_REPO" || echo missing)"
+  if [[ -f "$SYS_KEY" ]]; then printf 'key:             %s\n' "$(fpr_of "$SYS_KEY")"; else printf 'key:             missing\n'; fi
+  printf 'local tree:      %s (last pull %s)\n' "$BASALT_DEV_DIR" "$(cat "$BASALT_DEV_DIR/PULLED" 2>/dev/null || echo never)"
+  find "$BASALT_DEV_DIR/$FEDORA_RELEASE/$ARCH" -maxdepth 1 -name '*.rpm' -printf '  %f\n' 2>/dev/null | sort
+  printf 'installed dev builds:\n'
+  rpm -qa --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' | grep -F '^dev' | sort | sed 's/^/  /' || printf '  none\n'
+}
+
+set_enabled() {
+  [[ -f "$SYS_REPO" ]] || die "$SYS_REPO is missing (dev-repo.sh setup)"
+  run_step "$SYS_REPO: enabled=$1 (root)" sudo sed -i "s/^enabled=[01]\$/enabled=$1/" "$SYS_REPO"
+}
+
+cmd_toggle() {
+  local what="$1" names
+  shift
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --apply) APPLY=1; shift ;;
+      *) die "unknown option $1" ;;
+    esac
+  done
+  [[ "$(id -u)" != 0 ]] || die "run it as your own user: it calls sudo for the root steps"
+  if [[ "$what" == enable ]]; then
+    set_enabled 1
+    return
+  fi
+  set_enabled 0
+  mapfile -t names < <(dev_installed)
+  if [[ ${#names[@]} -gt 0 ]]; then
+    # distro-sync moves each package to the newest version the enabled
+    # repositories (basalt, basalt-testing) have: here, a downgrade.
+    run_step "return the dev builds to the released versions (root; dnf asks before it changes anything)" \
+      sudo dnf distro-sync --refresh "${names[@]}"
+  else
+    printf '\n# no dev builds installed\n'
+  fi
+  [[ $APPLY == 1 ]] || printf '\nNothing was changed. Run again with --apply to do it.\n'
+}
+
+case "${1:-}" in
+  key) cmd_key ;;
+  build) shift; cmd_build "$@" ;;
+  list) cmd_list ;;
+  prune) shift; cmd_prune "$@" ;;
+  verify) cmd_verify ;;
+  setup) shift; cmd_setup "$@" ;;
+  pull)
+    shift
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --host) HOST="${2:?--host HOST}"; shift 2 ;;
+        --remote-dir) REMOTE_DIR="${2:?--remote-dir DIR}"; shift 2 ;;
+        --from) FROM="${2:?--from PATH}"; shift 2 ;;
+        *) die "unknown option $1" ;;
+      esac
+    done
+    cmd_pull ;;
+  status) cmd_status ;;
+  disable | enable) w="$1"; shift; cmd_toggle "$w" "$@" ;;
+  -h | --help | help | "") usage ;;
+  *) die "unknown command $1 (dev-repo.sh help)" ;;
+esac
