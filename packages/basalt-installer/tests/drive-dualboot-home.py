@@ -148,7 +148,12 @@ def main():
     # 3. The old scan's cost on this /home, cold cache.
     if a.old_walk:
         log("timing the pre-0.2.5 attribute scan over this /home (cold cache)")
-        r.do(f"curl -fsS -o /root/oldwalk {a.old_walk} && chmod 0755 /root/oldwalk", timeout=120)
+        # The live system may have no curl: plain HTTP/1.0 over bash's /dev/tcp.
+        m = re.match(r"http://([^:/]+):(\d+)(/.*)", a.old_walk)
+        host, port, path = m.group(1), m.group(2), m.group(3)
+        r.do(f"exec 3<>/dev/tcp/{host}/{port} && printf 'GET {path} HTTP/1.0\\r\\n\\r\\n' >&3 && cat <&3 > /root/oldwalk.http && exec 3<&- && "
+             "len=$(grep -a -i -m1 '^content-length:' /root/oldwalk.http | tr -dc 0-9) && "
+             "tail -c $len /root/oldwalk.http > /root/oldwalk && chmod 0755 /root/oldwalk && rm -f /root/oldwalk.http", timeout=120)
         _, text = r.do("sync; echo 3 > /proc/sys/vm/drop_caches; /root/oldwalk /run/h", timeout=7200)
         r.note("old scan: " + text.strip().splitlines()[-1])
 
