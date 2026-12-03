@@ -441,7 +441,10 @@ the files in `packages/basalt-installer/live/desktop/`.
   the Intel GuC and Alder/Raptor Lake-S DMC files, an amdgpu file or the
   nouveau GSP files for Turing, Ampere and Ada. The NVIDIA firmware is
   the largest part (about 100 MiB of the ISO, two GSP releases for two
-  GPU families).
+  GPU families; Intel about 14 MiB, AMD about 30 MiB). An installed
+  system on the standard profile gets the same three packages from
+  `linux-firmware`'s weak dependencies, which the installer installs; the
+  minimal profile has no firmware.
 - The boot menu has three entries: the live desktop (the default), the
   graphical installer with software rendering (`basalt.inst.ui=gui`) and
   the text installer (`basalt.inst.ui=tui`). The installer entries start
