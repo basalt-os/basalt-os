@@ -155,12 +155,16 @@ published_check() {
       printf "[%s]\nname=%s\nbaseurl=https://obpkg.org/%s/\$releasever/\$basearch/\ngpgcheck=1\nrepo_gpgcheck=1\ngpgkey=file:///key.asc\n" \
         "$r" "$r" "$r" >"/etc/yum.repos.d/$r.repo"
     done
-    pub=$(dnf -q repoquery --disablerepo="*" --enablerepo=basalt --enablerepo=basalt-testing \
-      --latest-limit=1 --qf "%{evr}\n" "$PKG" 2>/dev/null | sort -u | tail -1)
+    # -y imports the key for the metadata check; a failed query fails the build.
+    pub=$(dnf -y -q repoquery --disablerepo="*" --enablerepo=basalt --enablerepo=basalt-testing \
+      --latest-limit=1 --qf "%{evr}\n" "$PKG" 2>/tmp/dnf.err) || { cat /tmp/dnf.err >&2; exit 1; }
     if [ -z "$pub" ]; then echo "$PKG: not published, nothing to compare"; exit 0; fi
-    rc=0; rpmdev-vercmp "$EVR" "$pub" >/dev/null || rc=$?
-    echo "$PKG: published $pub, dev build $EVR"
-    [ "$rc" = 11 ] || { echo "the dev build does not sort above the published $pub (use --base)" >&2; exit 1; }'
+    # One line per repository that has it: the dev build must be newer than each.
+    for p in $pub; do
+      rc=0; rpmdev-vercmp "$EVR" "$p" >/dev/null || rc=$?
+      echo "$PKG: published $p, dev build $EVR"
+      [ "$rc" = 11 ] || { echo "the dev build does not sort above the published $p (use --base)" >&2; exit 1; }
+    done'
 }
 
 cmd_build() {
@@ -234,7 +238,7 @@ cmd_build() {
   osrev="$(git -C "$REPO_ROOT" rev-parse --short=12 HEAD 2>/dev/null || echo unknown)"
   printf '%s\t%s\t%s\t%s\t%s\t%s\tbasalt-os %s\n' "$ts" "$comp" "$dev" "$sha" "$ref" "$src" "$osrev" >>"$BASALT_DEV_HOME/builds.tsv"
   for f in "${rpms[@]}"; do
-    nevr="$(rpm -qp --nosignature --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}' "$f" 2>/dev/null)"
+    nevr="$(rpm -qp --nosignature --qf '%{NAME}-%{VERSION}-%{RELEASE}.%|SOURCERPM?{%{ARCH}}:{src}|' "$f" 2>/dev/null)"
     printf '  %s\n' "$nevr"
   done
   rm -rf "$out"
@@ -249,7 +253,7 @@ cmd_list() {
     printf '%s:\n' "$d"
     for f in "$d"/*.rpm; do
       [[ -e "$f" ]] || continue
-      printf '  %s\n' "$(rpm -qp --nosignature --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}' "$f" 2>/dev/null)"
+      printf '  %s\n' "$(rpm -qp --nosignature --qf '%{NAME}-%{VERSION}-%{RELEASE}.%|SOURCERPM?{%{ARCH}}:{src}|' "$f" 2>/dev/null)"
     done
   done
   if [[ -s "$BASALT_DEV_HOME/builds.tsv" ]]; then
@@ -385,6 +389,8 @@ cmd_setup() {
   not_release_key "$fpr"
   user="$(id -un)" group="$(id -gn)"
   [[ $APPLY == 1 ]] || printf 'Dry run: the commands setup --apply runs, in order.\n'
+  command -v rsync >/dev/null || run_step "0. rsync, which pull uses (root; dnf asks first)" sudo dnf install rsync
+  command -v gpg >/dev/null || die "gpg is needed (gnupg2)"
   run_step "1. the repository directory, owned by you (root)" \
     sudo install -d -o "$user" -g "$group" -m 0755 "$BASALT_DEV_DIR"
   local pull=("$0" pull)
