@@ -12,6 +12,10 @@
 #                                                            /home with FILES (300000) small files: the /home is
 #                                                            left as it was, the relabel takes seconds
 #                                                            (OLD_WALK=FILE also times the pre-0.2.5 scan)
+#   packages/basalt-installer/tests/install-test.sh othersys-sb
+#                                                            Basalt OS on two disks, Secure Boot on: the second
+#                                                            install's menu boots the first (REPRODUCE_OLD=1 also
+#                                                            runs the pre-0.2.5 entry by hand and records the halt)
 #   packages/basalt-installer/tests/install-test.sh kickstart  the same checks on a kickstart install of the same
 #                                                            repository (scripts/iso.sh build with SITE_DIR), for comparison
 #
@@ -97,6 +101,23 @@ run_dualboot_home() {
   return "$rc"
 }
 
+run_othersys_sb() {
+  local vmdir="$BUILD_DIR/installer-test/othersys-sb" rc=0
+  [[ -f "$iso" ]] || die "no lab ISO at $iso (install-test.sh iso)"
+  [[ -c /dev/kvm ]] || die "no /dev/kvm"
+  sudo rm -rf "$vmdir"
+  mkdir -p "$vmdir"
+  log "installer other system under Secure Boot test in $FEDORA_IMAGE (logs: $vmdir/logs)"
+  $PODMAN run --rm --name basalt-inst-test-othersys-sb --network=host --security-opt label=disable --device /dev/kvm \
+    -v "$tests:/t:ro" -v "$iso:/vm/live.iso:ro" -v "$REPO_DIR:/repo:ro" -v "$LAB_DIR/keys:/keys:ro" \
+    -v "$vmdir:/work" -e REPO_PORT="$REPO_PORT" -e HOST_OWNER="$(id -u):$(id -g)" \
+    -e REPRODUCE_OLD="${REPRODUCE_OLD:-1}" -e INSTALL_TIMEOUT="${INSTALL_TIMEOUT:-3600}" \
+    -e VM_MEMORY_MB="${VM_MEMORY_MB:-4096}" -e VM_VCPUS="${VM_VCPUS:-4}" \
+    "$FEDORA_IMAGE" /t/vm-othersys-sb-test.sh || rc=$?
+  sudo rm -rf "$vmdir/state"
+  return "$rc"
+}
+
 run_kickstart() {
   local vmdir="$BUILD_DIR/installer-test/kickstart" ks_iso rc=0
   ks_iso="$BUILD_DIR/iso/$(iso_name server "netinst-$SITE_NAME").iso"
@@ -121,5 +142,6 @@ case "${1:-}" in
   iso) build_iso ;;
   tui | gui | hold) run_vm "$1" ;;
   dualboot-home) run_dualboot_home ;;
-  *) sed -n '2,29p' "$0"; exit 2 ;;
+  othersys-sb) run_othersys_sb ;;
+  *) sed -n '2,33p' "$0"; exit 2 ;;
 esac
