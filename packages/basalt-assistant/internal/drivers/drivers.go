@@ -53,6 +53,7 @@ var (
 	PCIIDs       = "/usr/share/hwdata/pci.ids"
 	RepoFile     = "/etc/yum.repos.d/basalt-nonfree.repo"
 	RepoOverride = "/etc/dnf/repos.override.d"
+	BootIDFile   = "/proc/sys/kernel/random/boot_id"
 )
 
 // Support of an NVIDIA GPU by the driver basalt-nonfree ships.
@@ -295,9 +296,12 @@ type State struct {
 	Snapshot         string `json:"snapshot,omitempty"`
 	Proposal         string `json:"proposal,omitempty"`
 	HeldKernel       string `json:"held_kernel,omitempty"`
-	ThisBoot         string `json:"this_boot,omitempty"` // nvidia or nouveau
-	ThisBootReason   string `json:"this_boot_reason,omitempty"`
-	Loaded           bool   `json:"loaded"`
+	// TrialBoot: the start that is the driver's trial (its boot id), set
+	// by basalt-nvidia-boot; empty while the trial waits for a restart.
+	TrialBoot      string `json:"trial_boot,omitempty"`
+	ThisBoot       string `json:"this_boot,omitempty"` // nvidia or nouveau
+	ThisBootReason string `json:"this_boot_reason,omitempty"`
+	Loaded         bool   `json:"loaded"`
 	// Read only when an install could follow (a supported GPU, no driver
 	// yet): the installed kernels, the channel the driver would come from
 	// and what that channel has (docs/nvidia.md, Installing).
@@ -343,6 +347,7 @@ func state(ctx context.Context, s Sys) State {
 		st.Mode = "active"
 	}
 	st.Since, st.Reason, st.Snapshot, st.Proposal, st.HeldKernel = kv["since"], kv["reason"], kv["snapshot"], kv["proposal"], kv["held_kernel"]
+	st.TrialBoot = kv["trial_boot"]
 	b := keyValues(s.read(BootFile))
 	st.ThisBoot, st.ThisBootReason = b["driver"], b["reason"]
 	_, err := os.Stat(filepath.Join(s.Root, "sys/module/nvidia"))
@@ -441,7 +446,12 @@ type Report struct {
 	License        License        `json:"license"`
 	Notices        []string       `json:"notices"`
 	Docs           string         `json:"docs"`
+	// Page is the desktop's view of all of the above (page.go).
+	Page Page `json:"page"`
 }
+
+// BootID is this start's id (empty when unreadable).
+func BootID(s Sys) string { return s.read(BootIDFile) }
 
 // NotCheckedHere is the blocker of a report built in the confined domain
 // without root's report.
@@ -479,6 +489,7 @@ func Build(ctx context.Context, s Sys, withLicense bool) Report {
 			r.Recommendation = Recommendation{Action: "unknown", Kernel: s.Kernel(), Blockers: []string{NotCheckedHere}}
 		}
 		r.Notices = append(notices(r), "Not checked here: "+NotCheckedHere+".")
+		r.Page = PageOf(r, BootID(s))
 		return r
 	}
 	r := Report{Time: time.Now().UTC(), GPUs: Detect(s), State: state(ctx, s), SecureBoot: secureBoot(ctx, s), Docs: Docs,
@@ -491,6 +502,7 @@ func Build(ctx context.Context, s Sys, withLicense bool) Report {
 	}
 	r.Recommendation = Recommend(r.GPUs, r.State, r.SecureBoot, s.Kernel(), s.Graphical())
 	r.Notices = notices(r)
+	r.Page = PageOf(r, BootID(s))
 	return r
 }
 

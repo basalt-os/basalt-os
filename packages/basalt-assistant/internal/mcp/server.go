@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -135,7 +136,7 @@ func (s *Server) Tools() []Tool {
 			Description: "Store the disk report's proposed cleanup (journal vacuum, package cache, a snapshot) as a proposal. Nothing is executed.",
 			InputSchema: obj(map[string]any{}), Annotations: prop, handler: s.proposeDisk},
 		{Name: "basalt_propose_driver_install", Title: "Propose the NVIDIA driver", write: true,
-			Description: "Store a proposal to install the recommended NVIDIA driver from basalt-nonfree (driver.install: repository on, packages, nouveau off, a trial start that falls back to nouveau on failure). Nothing is executed: the person reads the NVIDIA license and confirms with `sudo basalt apply <id>` or in Settings, Additional drivers.",
+			Description: "Point the person to the NVIDIA driver install (driver.install: repository on, packages, nouveau off, a trial start that falls back to nouveau on failure). Nothing is stored or executed: an agent never accepts the NVIDIA license for the person, so the install starts in Settings, Additional drivers (or `sudo basalt drivers install nvidia` in a terminal), where the person reads and accepts the license.",
 			InputSchema: obj(map[string]any{"variant": map[string]any{"type": "string", "enum": []string{"display", "compute"},
 				"description": "display (desktop, the default on a graphical system) or compute (servers: CUDA only)"}}), Annotations: prop, handler: s.proposeDriver},
 		{Name: "basalt_propose_action", Title: "Propose a typed action", write: true,
@@ -150,9 +151,13 @@ func (s *Server) Tools() []Tool {
 
 func kinds() []string {
 	return []string{action.SELinuxFcontext, action.SELinuxRestorecon, action.SELinuxPort, action.SELinuxBoolean,
-		action.UnitRestart, action.FileRestore, action.SnapshotRollback, action.SnapshotDelete, action.JournalVacuum, action.DnfClean,
-		action.DriverInstall}
+		action.UnitRestart, action.FileRestore, action.SnapshotRollback, action.SnapshotDelete, action.JournalVacuum, action.DnfClean}
 }
+
+// personOnly are the kinds an MCP client may never store: the driver
+// carries the person's acceptance of the NVIDIA license, and enrolling a
+// key is the person's own decision at the console.
+var personOnly = map[string]bool{action.DriverInstall: true, action.DriverRemove: true, action.MOKEnroll: true}
 
 // Serve handles requests until EOF.
 func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
@@ -319,14 +324,20 @@ func (s *Server) drivers(ctx context.Context, _ map[string]any) (string, any, er
 	return b.String(), r, nil
 }
 
+// proposeDriver stores nothing: the install carries the person's
+// acceptance of the NVIDIA license, which only the person gives
+// (Settings, Additional drivers, or the command line). It says whether an
+// install is possible and where the person starts it.
 func (s *Server) proposeDriver(ctx context.Context, args map[string]any) (string, any, error) {
 	r := s.driversReport(ctx)
-	p, err := drivers.InstallProposal(r, "mcp", strArg(args, "variant"))
-	if err != nil {
+	if _, err := drivers.InstallProposal(r, "mcp", strArg(args, "variant")); err != nil {
 		return err.Error() + "\nNothing was stored.\n", map[string]any{"stored": false}, nil
 	}
-	return s.store(ctx, p)
+	return PersonOnlyDriver + "\nNothing was stored.\n", map[string]any{"stored": false, "where": "Settings, Additional drivers"}, nil
 }
+
+// PersonOnlyDriver is why an agent cannot store a driver change.
+const PersonOnlyDriver = "The NVIDIA driver can be installed here. The person starts it in Settings, Additional drivers (or sudo basalt drivers install nvidia), where they read and accept the NVIDIA Driver License Agreement; an agent never accepts it for them, enrolls a key or starts the install."
 
 func (s *Server) snapshots(ctx context.Context, _ map[string]any) (string, any, error) {
 	snaps := s.Env.Snapshots(ctx)
@@ -491,6 +502,12 @@ func (s *Server) proposeDisk(ctx context.Context, _ map[string]any) (string, any
 
 func (s *Server) proposeAction(ctx context.Context, args map[string]any) (string, any, error) {
 	a := action.Action{Kind: strArg(args, "kind"), Params: map[string]string{}}
+	if personOnly[a.Kind] {
+		return "", nil, fmt.Errorf("%s is the person's own decision: %s", a.Kind, PersonOnlyDriver)
+	}
+	if !slices.Contains(kinds(), a.Kind) {
+		return "", nil, fmt.Errorf("%q is not an action an MCP client may propose (%s)", a.Kind, strings.Join(kinds(), ", "))
+	}
 	if m, ok := args["params"].(map[string]any); ok {
 		for k, v := range m {
 			a.Params[k] = fmt.Sprint(v)

@@ -107,3 +107,35 @@ func TestProtocolAndProposeOnly(t *testing.T) {
 		t.Errorf("audit: %d %v", n, err)
 	}
 }
+
+// An agent never accepts the NVIDIA license, enrolls a key or starts the
+// driver install: the typed actions of Settings, Additional drivers are
+// refused, and the driver tool stores nothing.
+func TestDriverChangesArePersonOnly(t *testing.T) {
+	dir := t.TempDir()
+	fake := &runner.Fake{Default: &runner.Result{}}
+	al := audit.New(dir+"/audit.jsonl", "basalt-mcp")
+	al.Journal = false
+	env := &diag.Env{R: fake, Confined: true, Now: time.Now, Decide: decide.NewRules(al, nil), SnapshotDir: dir,
+		Glob: func(string) []string { return nil }}
+	s := &Server{Env: env, Store: proposal.Store{Dir: dir + "/proposals"}, Audit: al, Decide: env.Decide, Version: "test"}
+	hash := "$6$saltstring$svn8UoSVapNtMuq1ukKS4tPQd8iKwSMHWjl/O817G3uBnIFNjnQJuesI68u4OTLiBFdcbYEdFCoEOfaS35inz1"
+	for _, args := range []map[string]any{
+		{"kind": "mok.enroll", "params": map[string]any{"cert": "basalt-module-ca", "hash": hash}, "reason": "x"},
+		{"kind": "driver.install", "params": map[string]any{"driver": "nvidia", "variant": "display", "kernel": "7.3.6-200.fc44.x86_64",
+			"license": "c692fb14ad4f499c6aee1b9e144e6905148c420e6225b17cb2937366c1e507ad"}, "reason": "x"},
+		{"kind": "driver.remove", "params": map[string]any{"driver": "nvidia", "variant": "display"}, "reason": "x"},
+		{"kind": "repo.enable", "params": map[string]any{"repo": "basalt-nonfree-testing", "consent": "preview-builds-1"}, "reason": "x"},
+	} {
+		if _, _, err := s.proposeAction(context.Background(), args); err == nil {
+			t.Errorf("%s: stored for an agent", args["kind"])
+		}
+	}
+	text, data, err := s.proposeDriver(context.Background(), map[string]any{})
+	if err != nil || data.(map[string]any)["stored"] != false || !strings.Contains(text, "Nothing was stored") {
+		t.Errorf("driver tool: %q %v %v", text, data, err)
+	}
+	if ps, _ := s.Store.List(""); len(ps) != 0 {
+		t.Errorf("stored %d proposals", len(ps))
+	}
+}
