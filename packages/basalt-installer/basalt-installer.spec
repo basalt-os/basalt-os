@@ -3,8 +3,8 @@
 # and a graphical frontend (Quickshell) in the -gui subpackage.
 
 Name:           basalt-installer
-Version:        0.2.4
-Release:        2%{?dist}
+Version:        0.2.5
+Release:        1%{?dist}
 Summary:        Basalt OS installer: plan engine, text and graphical frontends
 
 # Apache-2.0: this package. Bundled Go modules: tui-kit, Bubble Tea, Bubbles,
@@ -113,6 +113,20 @@ done
 %{_datadir}/basalt-installer/gui/
 
 %changelog
+* Thu Dec 03 2026 Basalt OS project <noreply@basalt-os.org> - 0.2.5-1
+- The attribute scan before the SELinux relabel visits only what setfiles
+  labels: its starting points, each on its own file system. It no longer
+  walks an adopted /home (hours on a large home, with no output, and it
+  cleared the immutable and append-only attributes of files there until
+  the step ended). It uses statx, reports its count every 5 seconds, and
+  puts cleared attributes back when the step fails or the installation is
+  cancelled, also when the API service is stopped.
+- Long steps show that they run: setfiles -p counts labeled files, the
+  engine prints a line after 30 quiet seconds, the text and graphical
+  installers show the elapsed time of the running step.
+- The safety check refuses relabels and attribute scans that would reach
+  an adopted /home beyond the new user's directory and the mount point.
+
 * Mon Nov 16 2026 Basalt OS project <noreply@basalt-os.org> - 0.2.4-2
 - Built with the official Go 1.27.4 (checksum pinned in
   scripts/go-toolchain.conf). 0.2.4-1 was built with Go 1.27.1, which has

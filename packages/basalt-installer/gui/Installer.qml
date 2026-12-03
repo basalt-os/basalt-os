@@ -25,6 +25,8 @@ Item {
     property bool succeeded: false
     property real fraction: 0
     property string stepTitle: ""
+    property double stepStarted: 0
+    property double nowMs: 0
     property string stepCommand: ""
     property var tail: []
     property string logPath: ""
@@ -229,6 +231,7 @@ Item {
         case "step_start":
             root.stepTitle = "Step " + e.index + " of " + e.total + ": " + e.title;
             root.stepCommand = e.command;
+            root.stepStarted = Date.now();
             break;
         case "output": {
             let t = root.tail.slice();
@@ -707,6 +710,11 @@ Item {
                     Rectangle { width: parent.width * root.fraction; height: parent.height; radius: 6; color: root.finished && !root.succeeded ? Theme.danger : Theme.accent }
                 }
                 Txt { width: parent.width; text: Math.round(root.fraction * 100) + " %   " + root.stepTitle; visible: !root.finished }
+                // A step that takes long shows its own clock, so a quiet one does not look frozen.
+                Timer { interval: 1000; repeat: true; running: root.running; triggeredOnStart: true; onTriggered: root.nowMs = Date.now() }
+                Txt { width: parent.width; role: "small"; color: Theme.textMuted
+                    visible: root.running && root.stepStarted > 0 && root.nowMs - root.stepStarted >= 10000
+                    text: { const s = Math.max(0, Math.floor((root.nowMs - root.stepStarted) / 1000)); return "Still working on this step: " + (s >= 60 ? Math.floor(s / 60) + " min " : "") + (s % 60) + " s"; } }
                 Txt { width: parent.width; role: "mono"; color: Theme.success; text: root.stepCommand ? "$ " + root.stepCommand : ""; visible: !root.finished; wrapMode: Text.WrapAnywhere }
                 Txt { width: parent.width; color: Theme.danger; text: root.failure; visible: root.failure !== "" }
                 Txt { width: parent.width; visible: root.finished && root.succeeded

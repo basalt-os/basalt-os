@@ -39,10 +39,16 @@ type Step struct {
 	// Retries reruns a failed command this many times, 2 seconds apart
 	// (device teardown that udev or the kernel may still hold briefly).
 	Retries int `json:"retries,omitempty"`
-	// KeepAttrsUnder makes the engine clear the append-only and immutable
-	// attributes of the files below this directory for the command and
-	// restore them afterwards (setfiles cannot relabel such files).
-	KeepAttrsUnder string `json:"keep_attrs_under,omitempty"`
+	// KeepAttrsIn makes the engine clear the append-only and immutable
+	// attributes of the files in these directories (host paths) for the
+	// command and restore them afterwards, also when the step fails or the
+	// installation is cancelled (setfiles cannot relabel such files). Each
+	// directory is scanned without leaving its file system, like setfiles
+	// walks it: name exactly the relabel's starting points.
+	KeepAttrsIn []string `json:"keep_attrs_in,omitempty"`
+	// KeepAttrsSkip lists paths that scan never enters, even on the same
+	// file system (the adopted /home).
+	KeepAttrsSkip []string `json:"keep_attrs_skip,omitempty"`
 	// Weight is the step's share of the progress bar (default 1).
 	Weight int `json:"weight"`
 	// Note explains a step whose reason is not obvious from the command.

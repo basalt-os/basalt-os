@@ -389,9 +389,86 @@ func TestCheckSafetyAdoptedHome(t *testing.T) {
 		{Title: "chown in chroot", Argv: []string{"chroot", "/mnt/sysroot", "chown", "edimar:edimar", "/home/edimar"}},
 		{Title: "install next to the user", Argv: []string{"chroot", "/mnt/sysroot", "install", "-d", "/home/other/.ssh"}},
 		{Title: "write on the home", Write: &FileWrite{Path: "/mnt/sysroot/home/edimar/.bashrc", Content: "x"}},
+		{Title: "relabel the home", Argv: []string{"chroot", "/mnt/sysroot", "setfiles", "-F", "-e", "/proc", "/etc/selinux/targeted/contexts/files/file_contexts", "/", "/home"}},
+		{Title: "restorecon the whole home", Argv: []string{"chroot", "/mnt/sysroot", "restorecon", "-R", "-F", "/home"}},
+		{Title: "restorecon another user", Argv: []string{"chroot", "/mnt/sysroot", "restorecon", "-R", "/home/edimar"}},
+		{Title: "scan the home", KeepAttrsIn: []string{"/mnt/sysroot/home"}},
+		{Title: "scan above the home", KeepAttrsIn: []string{"/mnt/sysroot"}},
 	} {
 		if err := CheckSafety(r, append(append([]Step{}, list...), bad)); err == nil {
 			t.Errorf("%q passed the safety check", bad.Title)
 		}
 	}
+}
+
+// The relabel of a dual boot with an adopted /home: setfiles and its
+// attribute scan stay on the new system, the existing /home is never a
+// starting point and is skipped by name; only the new user's directory is
+// labeled recursively.
+func TestRelabelScopeAdoptedHome(t *testing.T) {
+	f := facts("kvm", true)
+	f.Disks = append(f.Disks, homeDisk())
+	p := basePlan("/dev/vda")
+	p.Encryption.Enabled, p.Encryption.Scope = plan.Bool(false), ""
+	p.Home.Existing = &plan.ExistingHome{Device: "/dev/sda1", Passphrase: "home passphrase 1"}
+	p.Accounts.User = &plan.User{Name: "edimar", Password: "pw-1234567", HomeDir: "/home/edimar-basalt"}
+	p.Layout.Subvolumes = nil
+	p.ApplyDefaults()
+	_, list := generate(t, p, f)
+	var relabel *Step
+	for i := range list {
+		if len(list[i].Argv) > 2 && list[i].Argv[2] == "setfiles" {
+			relabel = &list[i]
+		}
+	}
+	if relabel == nil {
+		t.Fatal("no setfiles step")
+	}
+	for _, a := range relabel.Argv {
+		if strings.HasPrefix(a, "/home") {
+			t.Errorf("setfiles names %s: the adopted /home is not relabeled", a)
+		}
+	}
+	if len(relabel.KeepAttrsIn) == 0 || relabel.KeepAttrsIn[0] != "/mnt/sysroot" {
+		t.Fatalf("scan roots %v", relabel.KeepAttrsIn)
+	}
+	for _, r := range relabel.KeepAttrsIn {
+		if strings.HasPrefix(r, "/mnt/sysroot/home") {
+			t.Errorf("the attribute scan starts on the adopted /home: %s", r)
+		}
+	}
+	found := false
+	for _, x := range relabel.KeepAttrsSkip {
+		found = found || x == "/mnt/sysroot/home"
+	}
+	if !found {
+		t.Errorf("the adopted /home is not skipped by name: %v", relabel.KeepAttrsSkip)
+	}
+	mustFind(t, list, "chroot /mnt/sysroot restorecon -R -F /home/edimar-basalt")
+	mustFind(t, list, "chroot /mnt/sysroot restorecon -F /home")
+}
+
+// A /home encrypted by this installation is new: relabeled and scanned.
+func TestRelabelScopeNewEncryptedHome(t *testing.T) {
+	p := basePlan("/dev/vda")
+	p.Encryption.Scope = "home"
+	p.Layout.Subvolumes = nil
+	p.ApplyDefaults()
+	_, list := generate(t, p, facts("kvm", true))
+	for _, s := range list {
+		if len(s.Argv) > 2 && s.Argv[2] == "setfiles" {
+			if s.Argv[len(s.Argv)-1] != "/home" && !strings.Contains(strings.Join(s.Argv, " "), " /home ") {
+				t.Errorf("setfiles does not name the new /home: %v", s.Argv)
+			}
+			has := false
+			for _, r := range s.KeepAttrsIn {
+				has = has || r == "/mnt/sysroot/home"
+			}
+			if !has {
+				t.Errorf("the scan does not include the new /home: %v", s.KeepAttrsIn)
+			}
+			return
+		}
+	}
+	t.Fatal("no setfiles step")
 }

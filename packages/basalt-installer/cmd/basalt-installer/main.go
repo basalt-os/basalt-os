@@ -221,7 +221,11 @@ func cmdServe(args []string) error {
 			fmt.Fprintf(os.Stderr, "unattended installation: %s %s\n", st.State, st.Error)
 		}()
 	}
-	return srv.Listen(ctx, *sock, gid)
+	err = srv.Listen(ctx, *sock, gid)
+	// SIGTERM or SIGINT: an installation that runs is cancelled and rolled
+	// back before the process ends (the unit's TimeoutStopSec leaves room).
+	ss.Shutdown(6 * time.Minute)
+	return err
 }
 
 func cmdInstall(args []string) error {

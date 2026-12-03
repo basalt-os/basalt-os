@@ -376,7 +376,7 @@
        | basalt: disk=vda encrypt=1 unlock=tpm2 profile=minimal (auto, virtual machine: kvm) lockdown=1 finish=reboot installer=basalt-installer 0.1.0
 100. Label every file for SELinux (target policy)
      # every subvolume, /.snapshots and /boot by name: setfiles does not cross into another file system on its own; append-only and immutable files (the assistant's audit log) lose that attribute for the relabel and get it back
-     $ chroot /mnt/sysroot setfiles -F -e /proc -e /sys -e /dev -e /run -e /boot/efi /etc/selinux/targeted/contexts/files/file_contexts / /boot /.snapshots /home /srv /var/cache /var/lib/containers /var/lib/libvirt /var/lib/mysql /var/lib/pgsql /var/log /var/spool /var/tmp
+     $ chroot /mnt/sysroot setfiles -F -p -e /proc -e /sys -e /dev -e /run -e /boot/efi /etc/selinux/targeted/contexts/files/file_contexts / /boot /.snapshots /home /srv /var/cache /var/lib/containers /var/lib/libvirt /var/lib/mysql /var/lib/pgsql /var/log /var/spool /var/tmp
 101. Copy the install log into the installed system
      $ write /mnt/sysroot/var/log/basalt-installer/install.jsonl (mode 0600): the install log so far
 102. Label the install record
