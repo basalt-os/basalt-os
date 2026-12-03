@@ -60,7 +60,7 @@ func fakeSys(t *testing.T, devs []dev, files map[string]string, answers map[stri
 	}
 	// The channel has the driver and the module for the test kernel,
 	// unless a test answers the check itself (fakeChannel).
-	prefixes := map[string]runner.Result{"dnf -q -y repoquery": {Out: channelHas("7.2.8-200.fc44.x86_64", "7.2.8-200.fc44.x86_64")}}
+	prefixes := map[string]runner.Result{"dnf -y repoquery": {Out: channelHas("7.2.8-200.fc44.x86_64", "7.2.8-200.fc44.x86_64")}}
 	return Sys{Root: root, R: &runner.Fake{Answers: answers, Prefixes: prefixes, Default: &runner.Result{Code: 1}}, ReadFile: os.ReadFile,
 		Kernel: func() string { return "7.2.8-200.fc44.x86_64" }, Graphical: func() bool { return true }}
 }
@@ -76,17 +76,18 @@ var kernelsQuery = runner.Join([]string{"rpm", "-q", "--qf", "%{VERSION}-%{RELEA
 func channelHas(follows string, modules ...string) string {
 	v, r, _ := strings.Cut(strings.TrimSuffix(follows, ".x86_64"), "-")
 	r = strings.TrimSuffix(r, ".fc44")
-	out := "nvidia-driver|595.104.02|1.fc44\nnvidia-driver-compute|595.104.02|1.fc44\nbasalt-nvidia|0.1.0|1.fc44\n" +
-		"kmod-nvidia-open|595.104.02|" + v + "." + r + ".1.fc44\n"
+	out := "Updating and loading repositories:\n basalt-nonfree-testing   100% |  10.2 KiB/s |   2.3 KiB |  00m00s\nRepositories loaded.\n" +
+		"BASALT-PKG nvidia-driver 595.104.02 1.fc44\nBASALT-PKG nvidia-driver-compute 595.104.02 1.fc44\nBASALT-PKG basalt-nvidia 0.1.0 1.fc44\n" +
+		"BASALT-PKG kmod-nvidia-open 595.104.02 " + v + "." + r + ".1.fc44\n"
 	for _, k := range modules {
-		out += "kmod-nvidia-open-" + k + "|595.104.02|1.fc44\n"
+		out += "BASALT-PKG kmod-nvidia-open-" + k + " 595.104.02 1.fc44\n"
 	}
 	return out
 }
 
 // fakeChannel answers the channel check (any channel) with res.
 func fakeChannel(s Sys, res runner.Result) {
-	s.R.(*runner.Fake).Prefixes["dnf -q -y repoquery"] = res
+	s.R.(*runner.Fake).Prefixes["dnf -y repoquery"] = res
 }
 
 func must(t *testing.T, err error) {

@@ -147,18 +147,25 @@ func basearch() string {
 	return runtime.GOARCH
 }
 
+// checkMark starts each package line of the check, apart from dnf's
+// progress lines (not quiet: only then does dnf print the HTTP status of a
+// repository that does not answer).
+const checkMark = "BASALT-PKG "
+
 // CheckArgv is the read-only query of a channel: dnf reads only that
 // repository (signatures checked as on any install), fails instead of
 // skipping it when it does not answer, and lists the driver packages.
+// -y lets dnf import the release key named by the repository's gpgkey
+// for the metadata signature check.
 func CheckArgv(c Channel) []string {
 	id := c.ID
-	argv := []string{"dnf", "-q", "-y", "repoquery"}
+	argv := []string{"dnf", "-y", "repoquery"}
 	if !c.Defined {
 		argv = append(argv, "--repofrompath="+id+","+c.URL, "--setopt="+id+".gpgcheck=1", "--setopt="+id+".repo_gpgcheck=1",
 			"--setopt="+id+".gpgkey=file://"+ReleaseKeyFile)
 	}
 	return append(argv, "--repo="+id, "--setopt="+id+".skip_if_unavailable=0",
-		"--queryformat", "%{name}|%{version}|%{release}\n",
+		"--queryformat", checkMark+"%{name} %{version} %{release}\n",
 		"nvidia-driver", "nvidia-driver-compute", "basalt-nvidia", "kmod-nvidia-open", "kmod-nvidia-open-*")
 }
 
@@ -177,8 +184,11 @@ func CheckChannel(ctx context.Context, r runner.Reader, c Channel) RepoCheck {
 	rc.Status = RepoOK
 	follower := ""
 	for _, l := range strings.Split(res.Out, "\n") {
-		f := strings.Split(strings.TrimSpace(l), "|")
-		if len(f) != 3 || f[0] == "" {
+		if !strings.HasPrefix(l, checkMark) {
+			continue
+		}
+		f := strings.Fields(strings.TrimPrefix(l, checkMark))
+		if len(f) != 3 {
 			continue
 		}
 		name, vr := f[0], f[1]+"-"+f[2]

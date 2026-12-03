@@ -118,7 +118,7 @@ func TestInstallRefusedWithTheReason(t *testing.T) {
 		{"repository does not answer", "repo-unreachable", "did not answer (Curl error (6): Couldn't resolve host name", true,
 			runner.Result{Code: 1, Out: ">>> Curl error (6): Couldn't resolve host name for https://obpkg.org/basalt-nonfree-testing/44/x86_64/repodata/repomd.xml\n"}, []string{k736}},
 		{"driver missing in the channel", "packages-missing", "does not have nvidia-driver, basalt-nvidia", true,
-			runner.Result{Out: "kmod-nvidia-open|595.104.02|7.3.6.200.1.fc44\nkmod-nvidia-open-" + k736 + "|595.104.02|1.fc44\n"}, []string{k736}},
+			runner.Result{Out: "BASALT-PKG kmod-nvidia-open 595.104.02 7.3.6.200.1.fc44\nBASALT-PKG kmod-nvidia-open-" + k736 + " 595.104.02 1.fc44\n"}, []string{k736}},
 		{"a newer kernel installed", "kernel-newer", "Kernel 7.3.6-200.fc44.x86_64 is installed and newer than the kernel the driver follows (7.3.4-200.fc44.x86_64)", true, publishedToday, []string{k734, k736}},
 	}
 	for _, c := range cases {
@@ -149,9 +149,9 @@ func TestInstallRefusedWithTheReason(t *testing.T) {
 func TestStableNotPublishedPointsAtTesting(t *testing.T) {
 	s := laptop(t, false, k736, k736)
 	f := s.R.(*runner.Fake)
-	f.Prefixes["dnf -q -y repoquery --repo=basalt-nonfree "] = runner.Result{Code: 1, Out: ">>> Status code: 404 for x\n"}
-	f.Prefixes["dnf -q -y repoquery --repofrompath=basalt-nonfree-testing"] = runner.Result{Out: channelHas(k736, k736)}
-	f.Prefixes["dnf -q -y repoquery --repo=basalt-nonfree-testing"] = runner.Result{Out: channelHas(k736, k736)}
+	f.Prefixes["dnf -y repoquery --repo=basalt-nonfree "] = runner.Result{Code: 1, Out: ">>> Status code: 404 for x\n"}
+	f.Prefixes["dnf -y repoquery --repofrompath=basalt-nonfree-testing"] = runner.Result{Out: channelHas(k736, k736)}
+	f.Prefixes["dnf -y repoquery --repo=basalt-nonfree-testing"] = runner.Result{Out: channelHas(k736, k736)}
 	r := Build(context.Background(), s, false)
 	notes := strings.Join(r.Recommendation.Notes, " ")
 	if r.Recommendation.Reason != "repo-not-published" || r.State.TestingRepo == nil ||
