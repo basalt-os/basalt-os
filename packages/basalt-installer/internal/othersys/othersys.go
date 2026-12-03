@@ -25,6 +25,9 @@ type Loader struct {
 	FSUUID string `json:"fs_uuid"` // the FAT volume ID (XXXX-XXXX)
 	Path   string `json:"path"`    // /EFI/Microsoft/Boot/bootmgfw.efi
 	Class  string `json:"class"`   // windows, os
+	// GRUB is the vendor's own grubx64.efi next to its shim, if any: what
+	// the entry starts under Secure Boot (see Script).
+	GRUB string `json:"grub,omitempty"`
 }
 
 // names of well-known EFI vendor directories.
@@ -84,7 +87,11 @@ func Scan(root, dev, fsUUID string, skip []string) []Loader {
 				if name == "" {
 					name = e.Name()
 				}
-				out = append(out, Loader{Name: name, Dev: dev, FSUUID: fsUUID, Class: "os", Path: "/EFI/" + e.Name() + "/" + filepath.Base(f)})
+				ld := Loader{Name: name, Dev: dev, FSUUID: fsUUID, Class: "os", Path: "/EFI/" + e.Name() + "/" + filepath.Base(f)}
+				if g := findFile(dir, "grubx64.efi"); g != "" {
+					ld.GRUB = "/EFI/" + e.Name() + "/" + filepath.Base(g)
+				}
+				out = append(out, ld)
 				break
 			}
 		}
@@ -127,6 +134,20 @@ func contains(list []string, s string) bool {
 
 // Script is the /etc/grub.d script that adds a chainload entry for each
 // loader (grub2-mkconfig runs it and copies its output into grub.cfg).
+//
+// Secure Boot: Basalt's GRUB was started by shim, and shim checks at
+// ExitBootServices that the loader it started verified the kernel through
+// shim's protocol. A second shim chainloaded from here installs its own
+// protocol, the other system's GRUB verifies its kernel with that one, and
+// the first shim then halts the machine ("Bootloader has not verified
+// loaded image. System is compromised. halting."). So with Secure Boot on
+// (GRUB sets shim_lock=y when it verifies through shim) a Linux entry
+// starts the vendor's grubx64.efi directly: our shim verifies it (it
+// boots when signed by a key the shim trusts: Fedora's, or the firmware's
+// db, or the MOK list) and that GRUB verifies its kernel through our shim,
+// the same chain as Basalt's own boot. Without a grubx64.efi the entry
+// says to use the firmware boot menu instead of halting the machine.
+// Windows' boot manager does not use shim: chainloaded as before.
 func Script(list []Loader) string {
 	var b strings.Builder
 	b.WriteString("#!/usr/bin/sh\n# Written by the Basalt OS installer: the other systems found on this machine's\n" +
@@ -143,10 +164,34 @@ func Script(list []Loader) string {
 			class = "--class " + l.Class + " " + class
 		}
 		fmt.Fprintf(&b, "menuentry '%s' %s {\n\tinsmod part_gpt\n\tinsmod fat\n\tinsmod chain\n"+
-			"\tsearch --no-floppy --fs-uuid --set=root %s\n\tchainloader %s\n}\n", strings.ReplaceAll(title, "'", ""), class, l.FSUUID, l.Path)
+			"\tsearch --no-floppy --fs-uuid --set=root %s\n", strings.ReplaceAll(title, "'", ""), class, l.FSUUID)
+		b.WriteString(chainBody(l))
+		b.WriteString("}\n")
 	}
 	b.WriteString("EOF\n")
 	return b.String()
+}
+
+var safeEFIPath = regexp.MustCompile(`^/EFI(/[A-Za-z0-9._-]{1,64}){1,3}$`)
+
+// chainBody is the part of a menu entry that starts the loader.
+func chainBody(l Loader) string {
+	if l.Class != "os" {
+		return fmt.Sprintf("\tchainloader %s\n", l.Path)
+	}
+	secure := "\techo 'Secure Boot is on: start this system from the firmware boot menu.'\n" +
+		"\techo 'Its loader cannot be started from this menu without halting the machine.'\n" +
+		"\tsleep --interruptible 10\n"
+	if l.GRUB != "" && safeEFIPath.MatchString(l.GRUB) {
+		if strings.EqualFold(l.GRUB, l.Path) {
+			return fmt.Sprintf("\tchainloader %s\n", l.Path)
+		}
+		secure = fmt.Sprintf("\t\tchainloader %s\n", l.GRUB)
+	} else {
+		secure = strings.ReplaceAll(secure, "\t", "\t\t")
+	}
+	return "\tif [ \"${shim_lock}\" = y ]; then\n" + secure +
+		fmt.Sprintf("\telse\n\t\tchainloader %s\n\tfi\n", l.Path)
 }
 
 // Partition is an EFI system partition to search: device, FAT volume ID
@@ -224,3 +269,69 @@ func HasVendorDir(ctx context.Context, work, dev, vendor string) (bool, error) {
 	}
 	return found, nil
 }
+
+// fedoraStub finds the /boot UUID in Fedora's ESP stub grub.cfg
+// ("search --no-floppy --fs-uuid --set=dev UUID").
+var fedoraStub = regexp.MustCompile(`(?m)^\s*search\s.*--fs-uuid\s+--set=dev\s+([0-9A-Fa-f-]{4,40})\s*$`)
+
+// FedoraBootUUID mounts an EFI system partition read-only under work and
+// returns the file system UUID of the /boot that EFI/fedora/grub.cfg
+// points at ("" when there is no such stub), then unmounts it.
+func FedoraBootUUID(ctx context.Context, work, dev string) (string, error) {
+	if err := os.MkdirAll(work, 0o700); err != nil {
+		return "", err
+	}
+	dir, err := os.MkdirTemp(work, "esp-stub-")
+	if err != nil {
+		return "", err
+	}
+	defer os.Remove(dir)
+	if b, err := exec.CommandContext(ctx, "mount", "-t", "vfat", "-o", "ro,nosuid,nodev,noexec", dev, dir).CombinedOutput(); err != nil {
+		return "", fmt.Errorf("%s could not be read: %v: %s", dev, err, strings.TrimSpace(string(b)))
+	}
+	uuid := ""
+	if efi := findDir(dir, "EFI"); efi != "" {
+		if fed := findEntry(efi, "fedora", true); fed != "" {
+			if cfg := findFile(fed, "grub.cfg"); cfg != "" {
+				uuid = StubBootUUID(cfg)
+			}
+		}
+	}
+	if b, err := exec.CommandContext(ctx, "umount", dir).CombinedOutput(); err != nil {
+		return uuid, fmt.Errorf("unmount %s: %v: %s", dir, err, strings.TrimSpace(string(b)))
+	}
+	return uuid, nil
+}
+
+// StubBootUUID reads the /boot UUID from a Fedora ESP stub grub.cfg file.
+func StubBootUUID(path string) string {
+	b, err := os.ReadFile(path)
+	if err != nil || len(b) > 64<<10 {
+		return ""
+	}
+	if m := fedoraStub.FindSubmatch(b); m != nil {
+		return string(m[1])
+	}
+	return ""
+}
+
+// FindBootEntry returns the number (Boot0003 -> "0003") of a firmware boot
+// entry in `efibootmgr -v` output that has this label and starts this
+// loader from the partition with this PARTUUID, or "". Both output styles
+// are read: "HD(...)/\EFI\fedora\shimx64.efi" and "HD(...)/File(\EFI\...)".
+func FindBootEntry(out, label, partUUID, loader string) string {
+	partUUID, loader = strings.ToLower(partUUID), strings.ToLower(loader)
+	for _, line := range strings.Split(out, "\n") {
+		m := bootLine.FindStringSubmatch(line)
+		if m == nil || strings.TrimSpace(m[2]) != label {
+			continue
+		}
+		rest := strings.ToLower(m[3])
+		if partUUID != "" && strings.Contains(rest, ","+partUUID+",") && strings.Contains(rest, loader) {
+			return m[1]
+		}
+	}
+	return ""
+}
+
+var bootLine = regexp.MustCompile(`^Boot([0-9A-Fa-f]{4})\*?\s+([^\t]*?)\s*\t(.*)$`)

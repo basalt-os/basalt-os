@@ -63,6 +63,9 @@ Usage:
   basalt-installer other-systems --out FILE [--work DIR] DEV=FSUUID[:skip,...]...
                                                      search EFI system partitions (read-only) for other
                                                      systems' boot loaders; write GRUB menu entries
+  basalt-installer boot-entry --disk D --part N --label L --loader P
+                                                     add a firmware boot entry unless the same one is
+                                                     there (a reinstall over the same ESP)
   basalt-installer log verify FILE                   check an install log's hash chain
   basalt-installer version
 `
@@ -94,6 +97,8 @@ func main() {
 		err = cmdFacts()
 	case "other-systems":
 		err = cmdOtherSystems(os.Args[2:])
+	case "boot-entry":
+		err = cmdBootEntry(os.Args[2:])
 	case "client":
 		err = cmdClient(os.Args[2:])
 	case "log":
@@ -451,6 +456,41 @@ func cmdFacts() error {
 	b, _ := json.MarshalIndent(f, "", "  ")
 	fmt.Println(string(b))
 	return nil
+}
+
+// cmdBootEntry is the install step that adds the firmware boot entry. When
+// an entry with the same label already starts the same loader from the
+// same partition (an installation over a half-finished one that reuses its
+// ESP), it is kept and no duplicate is added. Entries are only ever added:
+// none is deleted or reordered.
+func cmdBootEntry(args []string) error {
+	fs := flag.NewFlagSet("boot-entry", flag.ContinueOnError)
+	disk := fs.String("disk", "", "disk of the EFI system partition")
+	part := fs.Int("part", 0, "partition number of the EFI system partition")
+	label := fs.String("label", "", "entry label")
+	loader := fs.String("loader", "", `loader path on the ESP (\EFI\fedora\shimx64.efi)`)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *disk == "" || *part <= 0 || *label == "" || *loader == "" {
+		return errors.New("boot-entry: --disk, --part, --label and --loader are required")
+	}
+	dev := steps.PartitionPath(*disk, *part)
+	uuid, err := exec.Command("blkid", "-s", "PARTUUID", "-o", "value", dev).Output()
+	if err != nil {
+		return fmt.Errorf("boot-entry: PARTUUID of %s: %v", dev, err)
+	}
+	cur, err := exec.Command("efibootmgr", "-v").Output()
+	if err != nil {
+		return fmt.Errorf("boot-entry: efibootmgr -v: %v", err)
+	}
+	if n := othersys.FindBootEntry(string(cur), *label, strings.TrimSpace(string(uuid)), *loader); n != "" {
+		fmt.Printf("Boot%s %q already starts %s from %s: kept, no duplicate added\n", n, *label, *loader, dev)
+		return nil
+	}
+	cmd := exec.Command("efibootmgr", "--create", "--disk", *disk, "--part", fmt.Sprint(*part), "--label", *label, "--loader", *loader)
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	return cmd.Run()
 }
 
 // cmdOtherSystems is the install step that lists the other systems in the

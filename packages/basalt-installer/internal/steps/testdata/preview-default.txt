@@ -270,8 +270,8 @@
  87. Generate the GRUB configuration
      $ chroot /mnt/sysroot grub2-mkconfig -o /boot/grub2/grub.cfg
  88. Add a firmware boot entry (may fail)
-     # the firmware's fallback path (\EFI\BOOT\BOOTX64.EFI, also Fedora's shim) boots the disk without it
-     $ efibootmgr --create --disk /dev/vda --part 1 --label 'Basalt OS' --loader '\EFI\fedora\shimx64.efi'
+     # efibootmgr --create, unless the same entry is already there (a reinstall over the same ESP); the firmware's fallback path (\EFI\BOOT\BOOTX64.EFI, also Fedora's shim) boots the disk without it
+     $ basalt-installer boot-entry --disk /dev/vda --part 1 --label 'Basalt OS' --loader '\EFI\fedora\shimx64.efi'
 
 == unlock
  89. Seal a key in the TPM, bound to the Secure Boot state (PCR 7)

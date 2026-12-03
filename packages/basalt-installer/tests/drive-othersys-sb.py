@@ -237,7 +237,8 @@ def main():
     con.send(b"c", 1)
     con.buf = b""
     con.send("echo SHIMLOCK=[$shim_lock] LOCKDOWN=[$lockdown]\r", 2)
-    mm = re.search(r"SHIMLOCK=\[(\w*)\] LOCKDOWN=\[(\w*)\]", con.text())
+    # GRUB redraws the command line: the echoed text may lose its first letters.
+    mm = re.search(r"IMLOCK=\[(\w*)\] LOCKDOWN=\[(\w*)\]", con.text())
     note("GRUB variables under Secure Boot: " + (mm.group(0) if mm else "not read: " + con.text()[-300:]))
     check(bool(mm) and mm.group(1) == "y", "GRUB sets shim_lock=y with Secure Boot on")
 

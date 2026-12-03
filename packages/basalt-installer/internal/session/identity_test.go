@@ -53,16 +53,44 @@ func TestSameMachineState(t *testing.T) {
 func TestSharedESPWithFedoraRefused(t *testing.T) {
 	ss := New(Options{ESPHasFedora: func(_ context.Context, dev string) (bool, error) { return dev == "/dev/sda1", nil }})
 	p := plan.Plan{Target: plan.Target{Disk: "/dev/sda", ESP: "/dev/sda1"}}
-	if err := ss.checkSharedESP(context.Background(), p); err == nil || !strings.Contains(err.Error(), "EFI/fedora") {
+	if err := ss.checkSharedESP(context.Background(), p, probe.Facts{}); err == nil || !strings.Contains(err.Error(), "EFI/fedora") {
 		t.Fatalf("%v", err)
 	}
 	p.Target.ESP = "/dev/sda2"
-	if err := ss.checkSharedESP(context.Background(), p); err != nil {
+	if err := ss.checkSharedESP(context.Background(), p, probe.Facts{}); err != nil {
 		t.Fatal(err)
 	}
 	ss = New(Options{ESPHasFedora: func(context.Context, string) (bool, error) { return false, errors.New("not FAT") }})
-	if err := ss.checkSharedESP(context.Background(), p); err == nil {
+	if err := ss.checkSharedESP(context.Background(), p, probe.Facts{}); err == nil {
 		t.Fatal("an ESP that cannot be read is not shared")
+	}
+}
+
+// Reinstalling over a half-finished installation: its ESP holds EFI/fedora,
+// whose stub points at the /boot the plan reuses and formats. That ESP is
+// the one to share; one whose stub points elsewhere is still refused.
+func TestSharedESPOfTheReplacedBoot(t *testing.T) {
+	f := probe.Facts{Disks: []probe.Disk{{Path: "/dev/sda", Partitions: []probe.Partition{
+		{Path: "/dev/sda8", Type: probe.TypeESP, FSType: "vfat"},
+		{Path: "/dev/sda9", FSType: "ext4", UUID: "a3027c47-daeb-434c-b8ca-bf202bc49c7e"},
+		{Path: "/dev/sda10", FSType: "btrfs"},
+	}}}}
+	ss := New(Options{
+		ESPHasFedora:  func(context.Context, string) (bool, error) { return true, nil },
+		ESPFedoraBoot: func(context.Context, string) (string, error) { return "A3027C47-DAEB-434C-B8CA-BF202BC49C7E", nil },
+	})
+	p := plan.Plan{Target: plan.Target{Disk: "/dev/sda", ESP: "/dev/sda8", Boot: "/dev/sda9", System: "/dev/sda10"}}
+	if err := ss.checkSharedESP(context.Background(), p, f); err != nil {
+		t.Fatalf("the replaced system's ESP refused: %v", err)
+	}
+	ss.opt.ESPFedoraBoot = func(context.Context, string) (string, error) { return "0f0f0f0f-other", nil }
+	if err := ss.checkSharedESP(context.Background(), p, f); err == nil {
+		t.Fatal("another Fedora's ESP accepted")
+	}
+	p.Target.Boot = ""
+	ss.opt.ESPFedoraBoot = func(context.Context, string) (string, error) { return "a3027c47-daeb-434c-b8ca-bf202bc49c7e", nil }
+	if err := ss.checkSharedESP(context.Background(), p, f); err == nil {
+		t.Fatal("accepted without a reused /boot")
 	}
 }
 
@@ -75,5 +103,29 @@ func TestUnattendedNeedsTheSerial(t *testing.T) {
 	r := newRig(t, basePlan, "basalt.inst.plan=PLAN basalt.inst.confirm=vda")
 	if a := r.run(t); a.State != AutoRefused || !strings.Contains(a.Error, "give QM0001") {
 		t.Fatalf("kernel name accepted: %+v", a)
+	}
+}
+
+// A plan that reuses the /boot of a half-finished installation picks that
+// installation's ESP by itself; without a reused /boot nothing changes.
+func TestReplacedESPPicked(t *testing.T) {
+	f := probe.Facts{Disks: []probe.Disk{{Path: "/dev/sda", Partitions: []probe.Partition{
+		{Path: "/dev/sda1", Type: probe.TypeESP, FSType: "vfat"},
+		{Path: "/dev/sda8", Type: probe.TypeESP, FSType: "vfat"},
+		{Path: "/dev/sda9", FSType: "ext4", UUID: "a3027c47-daeb-434c-b8ca-bf202bc49c7e"},
+	}}}}
+	ss := New(Options{ESPFedoraBoot: func(_ context.Context, dev string) (string, error) {
+		if dev == "/dev/sda8" {
+			return "a3027c47-daeb-434c-b8ca-bf202bc49c7e", nil
+		}
+		return "", nil
+	}})
+	p := plan.Plan{Target: plan.Target{Disk: "/dev/sda", Boot: "/dev/sda9", System: "/dev/sda10"}}
+	if esp := ss.replacedESP(context.Background(), p, f); esp != "/dev/sda8" {
+		t.Fatalf("got %q", esp)
+	}
+	p.Target.Boot = ""
+	if esp := ss.replacedESP(context.Background(), p, f); esp != "" {
+		t.Fatalf("got %q without a reused /boot", esp)
 	}
 }
