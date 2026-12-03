@@ -348,6 +348,11 @@ func state(ctx context.Context, s Sys) State {
 	}
 	st.Since, st.Reason, st.Snapshot, st.Proposal, st.HeldKernel = kv["since"], kv["reason"], kv["snapshot"], kv["proposal"], kv["held_kernel"]
 	st.TrialBoot = kv["trial_boot"]
+	if st.Installed == "" && st.Mode != "none" {
+		// The driver was removed: basalt-nvidia's state file stays in
+		// /var/lib but describes nothing installed any more.
+		st.Mode, st.Since, st.Reason, st.TrialBoot, st.HeldKernel = "none", "", "", "", ""
+	}
 	b := keyValues(s.read(BootFile))
 	st.ThisBoot, st.ThisBootReason = b["driver"], b["reason"]
 	_, err := os.Stat(filepath.Join(s.Root, "sys/module/nvidia"))

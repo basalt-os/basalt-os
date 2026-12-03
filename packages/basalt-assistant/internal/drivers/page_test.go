@@ -3,6 +3,8 @@ package drivers
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -258,5 +260,22 @@ func TestStepKeys(t *testing.T) {
 	}
 	if action.StepKey(inst, "snapshot") != "snapshot" || action.StepKey(inst, "checks") != "checks" || action.StepKey(inst, "other") != "" {
 		t.Error("applier steps")
+	}
+}
+
+// After the driver is removed, the state file basalt-nvidia leaves behind
+// says nothing: the page offers the install again.
+func TestRemovedDriverStateIgnored(t *testing.T) {
+	s := laptop(t, true, k736, k736)
+	fakeChannel(s, runner.Result{Out: channelHas(k736, k736)})
+	if err := os.MkdirAll(filepath.Join(s.Root, filepath.Dir(StateFile)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(s.Root, StateFile), []byte("mode=fallback\nreason=no NVIDIA GPU that this driver supports was found\nsnapshot=6\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := Build(context.Background(), s, false)
+	if r.State.Mode != "none" || r.State.Reason != "" || r.Page.State != PageReady {
+		t.Errorf("%+v %+v", r.State, r.Page)
 	}
 }
