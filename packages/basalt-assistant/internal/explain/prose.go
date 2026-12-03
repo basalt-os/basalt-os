@@ -573,7 +573,7 @@ func EffectIn(tr i18n.Tr, a action.Action) string {
 	case action.DnfClean:
 		return tr.T("remove the cached package files")
 	case action.DriverInstall:
-		return fmt.Sprintf(tr.T("turn on the basalt-nonfree repository, install the NVIDIA driver with the signed kernel module for kernel %s and turn nouveau off from the next start"), p["kernel"])
+		return fmt.Sprintf(tr.T("turn on the %s repository, install the NVIDIA driver with the signed kernel module for kernel %s and turn nouveau off from the next start"), action.DriverChannel(p), p["kernel"])
 	case action.UpdateCheck:
 		return tr.T("download the newest list of packages")
 	case action.UpdateInstall:

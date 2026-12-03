@@ -55,12 +55,39 @@ func fakeSys(t *testing.T, devs []dev, files map[string]string, answers map[stri
 	if _, ok := answers[repoquery]; !ok {
 		answers[repoquery] = runner.Result{Out: "basalt-nonfree-release\n"}
 	}
-	return Sys{Root: root, R: &runner.Fake{Answers: answers, Default: &runner.Result{Code: 1}}, ReadFile: os.ReadFile,
+	if _, ok := answers[kernelsQuery]; !ok {
+		answers[kernelsQuery] = runner.Result{Out: "7.2.8-200.fc44.x86_64\n"}
+	}
+	// The channel has the driver and the module for the test kernel,
+	// unless a test answers the check itself (fakeChannel).
+	prefixes := map[string]runner.Result{"dnf -q -y repoquery": {Out: channelHas("7.2.8-200.fc44.x86_64", "7.2.8-200.fc44.x86_64")}}
+	return Sys{Root: root, R: &runner.Fake{Answers: answers, Prefixes: prefixes, Default: &runner.Result{Code: 1}}, ReadFile: os.ReadFile,
 		Kernel: func() string { return "7.2.8-200.fc44.x86_64" }, Graphical: func() bool { return true }}
 }
 
 // repoquery is the question whether a repository offers basalt-nonfree-release.
 var repoquery = runner.Join([]string{"dnf", "-q", "--cacheonly", "repoquery", "--available", "--queryformat", "%{name}\n", "basalt-nonfree-release"})
+
+// kernelsQuery lists the installed kernels.
+var kernelsQuery = runner.Join([]string{"rpm", "-q", "--qf", "%{VERSION}-%{RELEASE}.%{ARCH}\n", "kernel-core"})
+
+// channelHas is the check's answer of a channel with the driver, modules
+// for the kernels given and kmod-nvidia-open following the first one.
+func channelHas(follows string, modules ...string) string {
+	v, r, _ := strings.Cut(strings.TrimSuffix(follows, ".x86_64"), "-")
+	r = strings.TrimSuffix(r, ".fc44")
+	out := "nvidia-driver|595.104.02|1.fc44\nnvidia-driver-compute|595.104.02|1.fc44\nbasalt-nvidia|0.1.0|1.fc44\n" +
+		"kmod-nvidia-open|595.104.02|" + v + "." + r + ".1.fc44\n"
+	for _, k := range modules {
+		out += "kmod-nvidia-open-" + k + "|595.104.02|1.fc44\n"
+	}
+	return out
+}
+
+// fakeChannel answers the channel check (any channel) with res.
+func fakeChannel(s Sys, res runner.Result) {
+	s.R.(*runner.Fake).Prefixes["dnf -q -y repoquery"] = res
+}
 
 func must(t *testing.T, err error) {
 	t.Helper()
@@ -135,8 +162,9 @@ func TestHybridLaptop(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines, _ := p.Commands()
-	want := []string{"dnf -y install basalt-nonfree-release", "dnf config-manager setopt basalt-nonfree.enabled=1",
-		"dnf -y install --skip-unavailable nvidia-driver kmod-nvidia-open-7.2.8-200.fc44.x86_64", "basalt-nvidia arm"}
+	want := []string{"basalt __drivers check basalt-nonfree 7.2.8-200.fc44.x86_64 display",
+		"dnf -y install basalt-nonfree-release", "dnf config-manager setopt basalt-nonfree.enabled=1",
+		"dnf -y install nvidia-driver kmod-nvidia-open-7.2.8-200.fc44.x86_64", "basalt-nvidia arm"}
 	if strings.Join(lines, "\n") != strings.Join(want, "\n") {
 		t.Errorf("commands:\n%s", strings.Join(lines, "\n"))
 	}
@@ -256,7 +284,7 @@ func TestNonfreeNotPublished(t *testing.T) {
 		r := Build(context.Background(), fakeSys(t, []dev{intelIGPU, rtx4060Laptop}, nil, map[string]runner.Result{repoquery: res}), false)
 		rec := r.Recommendation
 		if r.State.NonfreeAvailable || rec.Action != "unavailable" || len(rec.Packages) != 0 || len(rec.Changes) != 0 ||
-			!strings.Contains(strings.Join(rec.Notes, " "), "not available yet") {
+			!strings.Contains(strings.Join(rec.Notes, " "), "not available yet") || rec.Reason != "no-definition" {
 			t.Errorf("%s: %+v %+v", name, r.State, rec)
 		}
 		if _, err := InstallProposal(r, "cli", ""); err == nil || !strings.Contains(err.Error(), "not available yet") {
