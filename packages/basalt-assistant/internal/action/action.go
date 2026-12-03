@@ -40,7 +40,7 @@ const (
 	SnapshotDelete    = "snapshot.delete"    // snapper delete N
 	JournalVacuum     = "journal.vacuum"     // journalctl --vacuum-size
 	DnfClean          = "dnf.clean"          // dnf clean packages
-	DriverInstall     = "driver.install"     // basalt-nonfree on, NVIDIA driver installed, trial boot armed
+	DriverInstall     = "driver.install"     // a basalt-nonfree channel on, NVIDIA driver installed, trial boot armed
 	UpdateCheck       = "update.check"       // dnf -y makecache --refresh (look: run without a proposal)
 	UpdateInstall     = "update.install"     // download, then install exactly the previewed updates
 	UpdateRollback    = "update.rollback"    // basalt-rollback to the snapshot taken before an update
@@ -126,6 +126,14 @@ const MaxUpdatePackages = 1500
 // driver.install carries it as the "license" parameter: the person was
 // shown exactly this text.
 const NvidiaLicenseSHA256 = "c692fb14ad4f499c6aee1b9e144e6905148c420e6225b17cb2937366c1e507ad"
+
+// DriverChannel is the channel a driver.install takes the driver from.
+func DriverChannel(p map[string]string) string {
+	if p["channel"] == "" {
+		return sources.ChanNonfree
+	}
+	return p["channel"]
+}
 
 // Driver variants of driver.install: the display stack and compute, or
 // compute only (servers).
@@ -376,6 +384,22 @@ func (a Action) Validate() error {
 		if p["license"] != NvidiaLicenseSHA256 {
 			return fmt.Errorf("license %q is not the NVIDIA Driver License Agreement the assistant shows", p["license"])
 		}
+		// The channel the driver comes from: basalt-nonfree, or its
+		// testing channel on a system that follows basalt-testing (the
+		// person consented to preview builds there). A proposal stored
+		// before channels existed has none and means basalt-nonfree.
+		switch p["channel"] {
+		case "", sources.ChanNonfree:
+			if p["consent"] != "" {
+				return fmt.Errorf("driver.install from basalt-nonfree takes no consent")
+			}
+		case sources.ChanNonfreeTesting:
+			if p["consent"] != sources.TestingConsentToken {
+				return fmt.Errorf("the NVIDIA driver from %s needs the person's consent to preview builds (consent %q)", p["channel"], sources.TestingConsentToken)
+			}
+		default:
+			return fmt.Errorf("channel %q (basalt-nonfree or basalt-nonfree-testing)", p["channel"])
+		}
 	case UpdateCheck:
 	case UpdateInstall:
 		if p["scope"] != "all" && p["scope"] != "security" {
@@ -521,12 +545,20 @@ func (a Action) Commands() ([]runner.Command, error) {
 		return []runner.Command{{Argv: []string{"dnf", "clean", "packages"}, Description: "remove cached package files"}}, nil
 	case DriverInstall:
 		pkg := driverPackages[p["variant"]]
+		ch := DriverChannel(p)
 		return []runner.Command{
+			// Read only: the channel answers and has every package the
+			// install needs, for this kernel. It stops the apply with a
+			// plain message before anything changes.
+			{Argv: []string{"basalt", "__drivers", "check", ch, p["kernel"], p["variant"]},
+				Description: "check that the " + ch + " repository answers and has " + pkg + " and the module for kernel " + p["kernel"] + " (nothing changes)"},
 			{Argv: []string{"dnf", "-y", "install", "basalt-nonfree-release"},
-				Description: "install the definition of the basalt-nonfree repository (it comes off)"},
-			{Argv: []string{"dnf", "config-manager", "setopt", "basalt-nonfree.enabled=1"},
-				Description: "turn the basalt-nonfree repository on"},
-			{Argv: []string{"dnf", "-y", "install", "--skip-unavailable", pkg, "kmod-nvidia-open-" + p["kernel"]},
+				Description: "install the definition of the basalt-nonfree channels (they come off)"},
+			{Argv: []string{"dnf", "config-manager", "setopt", ch + ".enabled=1"},
+				Description: "turn the " + ch + " repository on"},
+			// No --skip-unavailable: a package that is missing stops here,
+			// with dnf's own message, instead of an install that did nothing.
+			{Argv: []string{"dnf", "-y", "install", pkg, "kmod-nvidia-open-" + p["kernel"]},
 				Description: "install " + pkg + " (NVIDIA's userspace, unmodified, and the signed open kernel modules; nouveau goes off) and the module for the running kernel " + p["kernel"]},
 			{Argv: []string{"basalt-nvidia", "arm"},
 				Description: "make the next start a trial: it checks the driver and goes back to nouveau if it fails"},
@@ -738,7 +770,7 @@ func (a Action) Verify(since time.Time) []Check {
 	case DriverInstall:
 		pkg := driverPackages[p["variant"]]
 		return []Check{
-			{Description: "the basalt-nonfree repository is on", Argv: []string{"dnf", "repo", "list", "--enabled"}, Want: []string{"basalt-nonfree"}},
+			{Description: "the " + DriverChannel(p) + " repository is on", Argv: []string{"dnf", "repo", "list", "--enabled"}, Want: []string{DriverChannel(p)}},
 			{Description: pkg + " is installed", Argv: []string{"rpm", "-q", pkg}},
 			{Description: "nouveau is off from the next start", Argv: []string{"modprobe", "-c"}, Want: []string{"blacklist nouveau"}},
 			{Description: "an installed kernel has the signed NVIDIA module", Argv: []string{"basalt-nvidia", "status", "--json"}, Absent: []string{`"kernels_with_module":""`}},

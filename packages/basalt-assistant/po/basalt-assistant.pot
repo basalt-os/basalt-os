@@ -119,7 +119,7 @@ msgstr ""
 msgid "yes"
 msgstr ""
 
-#: internal/apply/apply.go:89 internal/cli/cli.go:1134
+#: internal/apply/apply.go:89 internal/cli/cli.go:1136
 msgid "ok"
 msgstr ""
 
@@ -177,318 +177,328 @@ msgstr ""
 msgid "%s is still staged: it installs when the computer restarts into it."
 msgstr ""
 
-#: internal/cli/cli.go:1047
+#: internal/cli/cli.go:1049
 #, c-format
 msgid "%s is closed without changing anything (recorded in the audit log)."
 msgstr ""
 
-#: internal/cli/cli.go:1136
+#: internal/cli/cli.go:1138
 msgid "FAILED"
 msgstr ""
 
-#: internal/cli/cli.go:1146
+#: internal/cli/cli.go:1148
 #, c-format
 msgid "%d hour"
 msgid_plural "%d hours"
 msgstr[0] ""
 msgstr[1] ""
 
-#: internal/cli/cli.go:1149
+#: internal/cli/cli.go:1151
 #, c-format
 msgid "%d minute"
 msgid_plural "%d minutes"
 msgstr[0] ""
 msgstr[1] ""
 
-#: internal/cli/cli.go:392
+#: internal/cli/cli.go:394
 msgid "This is a preview. Run the same command with sudo to store the proposal and apply it."
 msgstr ""
 
-#: internal/cli/cli.go:432
+#: internal/cli/cli.go:434
 msgid "Everything looks fine."
 msgstr ""
 
-#: internal/cli/cli.go:434
+#: internal/cli/cli.go:436
 #, c-format
 msgid "%d thing needs your attention:"
 msgid_plural "%d things need your attention:"
 msgstr[0] ""
 msgstr[1] ""
 
-#: internal/cli/cli.go:455
+#: internal/cli/cli.go:457
 msgid "System"
 msgstr ""
 
-#: internal/cli/cli.go:458
+#: internal/cli/cli.go:460
 #, c-format
 msgid "%s (protecting the system)"
 msgstr ""
 
-#: internal/cli/cli.go:462 internal/cli/cli.go:464
+#: internal/cli/cli.go:464 internal/cli/cli.go:466
 msgid "Services"
 msgstr ""
 
-#: internal/cli/cli.go:462
+#: internal/cli/cli.go:464
 msgid "none failed"
 msgstr ""
 
-#: internal/cli/cli.go:464
+#: internal/cli/cli.go:466
 #, c-format
 msgid "failed: %s"
 msgstr ""
 
-#: internal/cli/cli.go:467 internal/cli/cli.go:469
+#: internal/cli/cli.go:469 internal/cli/cli.go:471
 msgid "Denials"
 msgstr ""
 
-#: internal/cli/cli.go:467
+#: internal/cli/cli.go:469
 msgid "none in the last 24 hours"
 msgstr ""
 
-#: internal/cli/cli.go:469
+#: internal/cli/cli.go:471
 #, c-format
 msgid "%d in the last 24 hours"
 msgstr ""
 
-#: internal/cli/cli.go:471
+#: internal/cli/cli.go:473
 #, c-format
 msgid "%.1f %% used, %s free"
 msgstr ""
 
-#: internal/cli/cli.go:471
+#: internal/cli/cli.go:473
 msgid "Disk /"
 msgstr ""
 
-#: internal/cli/cli.go:474 internal/cli/cli.go:476 internal/cli/cli.go:478
+#: internal/cli/cli.go:476 internal/cli/cli.go:478 internal/cli/cli.go:480
 msgid "Snapshots"
 msgstr ""
 
-#: internal/cli/cli.go:474
+#: internal/cli/cli.go:476
 msgid "only root can list them (sudo basalt status)"
 msgstr ""
 
-#: internal/cli/cli.go:476 internal/cli/cli.go:537
+#: internal/cli/cli.go:478 internal/cli/cli.go:539
 msgid "none"
 msgstr ""
 
-#: internal/cli/cli.go:478
+#: internal/cli/cli.go:480
 #, c-format
 msgid "%d, newest %s"
 msgstr ""
 
-#: internal/cli/cli.go:483
+#: internal/cli/cli.go:485
 msgid "none waiting"
 msgstr ""
 
-#: internal/cli/cli.go:485
+#: internal/cli/cli.go:487
 msgid "only root can check (sudo basalt status)"
 msgstr ""
 
-#: internal/cli/cli.go:487
+#: internal/cli/cli.go:489
 msgid "pending: reboot to use the rolled-back root"
 msgstr ""
 
-#: internal/cli/cli.go:489
+#: internal/cli/cli.go:491
 msgid "Rollback"
 msgstr ""
 
-#: internal/cli/cli.go:493
+#: internal/cli/cli.go:495
 msgid "active"
 msgstr ""
 
-#: internal/cli/cli.go:495
+#: internal/cli/cli.go:497
 msgid "inactive"
 msgstr ""
 
-#: internal/cli/cli.go:497 internal/report/render.go:148
+#: internal/cli/cli.go:499 internal/report/render.go:148
 msgid "failed"
 msgstr ""
 
-#: internal/cli/cli.go:499
+#: internal/cli/cli.go:501
 msgid "Assistant"
 msgstr ""
 
-#: internal/cli/cli.go:499
+#: internal/cli/cli.go:501
 #, c-format
 msgid "background service %s, %d proposal waiting"
 msgid_plural "background service %s, %d proposals waiting"
 msgstr[0] ""
 msgstr[1] ""
 
-#: internal/cli/cli.go:502 internal/cli/cli.go:504
+#: internal/cli/cli.go:504 internal/cli/cli.go:506
 msgid "Audit log"
 msgstr ""
 
-#: internal/cli/cli.go:502
+#: internal/cli/cli.go:504
 #, c-format
 msgid "CHAIN BROKEN: %v (basalt audit verify)"
 msgstr ""
 
-#: internal/cli/cli.go:504
+#: internal/cli/cli.go:506
 #, c-format
 msgid "%d record, chain intact"
 msgid_plural "%d records, chain intact"
 msgstr[0] ""
 msgstr[1] ""
 
-#: internal/cli/cli.go:602
+#: internal/cli/cli.go:604
 #, c-format
 msgid "SELinux blocked nothing in the last %s. Nothing to do."
 msgstr ""
 
-#: internal/cli/cli.go:605
+#: internal/cli/cli.go:607
 #, c-format
 msgid "SELinux blocked %d kind of access in the last %s. Each one is explained below."
 msgid_plural "SELinux blocked %d kinds of access in the last %s. Each one is explained below."
 msgstr[0] ""
 msgstr[1] ""
 
-#: internal/cli/cli.go:681
+#: internal/cli/cli.go:683
 #, c-format
 msgid "Checked as root. The hint %s is closed and stored as proposal %s, which you can apply."
 msgstr ""
 
-#: internal/cli/cli.go:859
+#: internal/cli/cli.go:861
 msgid "There are no proposals."
 msgstr ""
 
-#: internal/cli/cli.go:861
+#: internal/cli/cli.go:863
 msgid "Nothing is waiting for your decision."
 msgstr ""
 
-#: internal/cli/cli.go:869
+#: internal/cli/cli.go:871
 msgid "[review]: the assistant is not sure, read it first. [hint]: confirm it as root first. [report]: nothing to apply."
 msgstr ""
 
-#: internal/cli/cli.go:870
+#: internal/cli/cli.go:872
 msgid "Details: basalt show ID.   Then: sudo basalt apply ID, or sudo basalt ignore ID."
 msgstr ""
 
-#: internal/cli/cli.go:958
+#: internal/cli/cli.go:960
 msgid "it worked and every check passed"
 msgstr ""
 
-#: internal/cli/cli.go:960
+#: internal/cli/cli.go:962
 msgid "it did NOT verify"
 msgstr ""
 
-#: internal/cli/cli.go:962
+#: internal/cli/cli.go:964
 #, c-format
 msgid "Applied on %s UTC: %s (snapshots %d before, %d after; audit record #%d)"
 msgstr ""
 
-#: internal/cli/drivers.go:136
+#: internal/cli/drivers.go:101
+msgid "No snapshot from before the NVIDIA driver install is known on this system."
+msgstr ""
+
+#: internal/cli/drivers.go:173
 msgid "Graphics hardware"
 msgstr ""
 
-#: internal/cli/drivers.go:138
+#: internal/cli/drivers.go:175
 msgid "No display controller was found."
 msgstr ""
 
-#: internal/cli/drivers.go:146
+#: internal/cli/drivers.go:183
 #, c-format
 msgid "driver now: %s"
 msgstr ""
 
-#: internal/cli/drivers.go:148
+#: internal/cli/drivers.go:185
 msgid "shows the boot screen"
 msgstr ""
 
-#: internal/cli/drivers.go:156
+#: internal/cli/drivers.go:193
 #, c-format
 msgid "Recommended: the NVIDIA driver %s (proprietary) for %s."
 msgstr ""
 
-#: internal/cli/drivers.go:157
+#: internal/cli/drivers.go:194
 msgid "What changes if you install it:"
 msgstr ""
 
-#: internal/cli/drivers.go:161
+#: internal/cli/drivers.go:198
 #, c-format
 msgid "Packages: %s"
 msgstr ""
 
-#: internal/cli/drivers.go:163
+#: internal/cli/drivers.go:200
+#, c-format
+msgid "From: %s (%s)"
+msgstr ""
+
+#: internal/cli/drivers.go:203
 #, c-format
 msgid "The NVIDIA driver %s is installed (%s)."
 msgstr ""
 
-#: internal/cli/drivers.go:165
+#: internal/cli/drivers.go:205
 #, c-format
 msgid "The NVIDIA driver %s is installed but switched off since %s: %s. nouveau is used."
 msgstr ""
 
-#: internal/cli/drivers.go:167
+#: internal/cli/drivers.go:209
 msgid "Driver installation is coming soon: the basalt-nonfree repository is not published yet."
 msgstr ""
 
-#: internal/cli/drivers.go:169
+#: internal/cli/drivers.go:211
+#, c-format
+msgid "The NVIDIA driver %s for %s cannot be installed now."
+msgstr ""
+
+#: internal/cli/drivers.go:214
 msgid "No NVIDIA GPU: the drivers already installed are the right ones."
 msgstr ""
 
-#: internal/cli/drivers.go:175
+#: internal/cli/drivers.go:220
 msgid "Before installing:"
 msgstr ""
 
-#: internal/cli/drivers.go:181
+#: internal/cli/drivers.go:226
 msgid "waiting for the first start to check it"
 msgstr ""
 
-#: internal/cli/drivers.go:183
+#: internal/cli/drivers.go:228
 msgid "in use"
 msgstr ""
 
-#: internal/cli/drivers.go:185
+#: internal/cli/drivers.go:230
 msgid "off, nouveau is used"
 msgstr ""
 
-#: internal/cli/drivers.go:187
+#: internal/cli/drivers.go:232
 msgid "not set up"
 msgstr ""
 
-#: internal/cli/drivers.go:189
+#: internal/cli/drivers.go:234
 #, c-format
 msgid "State: %s."
 msgstr ""
 
-#: internal/cli/drivers.go:191
+#: internal/cli/drivers.go:236
 #, c-format
 msgid "This start uses: %s %s"
 msgstr ""
 
-#: internal/cli/drivers.go:194
+#: internal/cli/drivers.go:239
 #, c-format
 msgid "Kernel %s waits for its NVIDIA module; the computer keeps starting an older kernel."
 msgstr ""
 
-#: internal/cli/drivers.go:197
+#: internal/cli/drivers.go:242
 #, c-format
 msgid "Secure Boot: %s."
 msgstr ""
 
-#: internal/cli/drivers.go:205
+#: internal/cli/drivers.go:250
 msgid "Read the license: basalt drivers license nvidia"
 msgstr ""
 
-#: internal/cli/drivers.go:206
+#: internal/cli/drivers.go:251
 msgid "Install it: sudo basalt drivers install nvidia --apply"
 msgstr ""
 
-#: internal/cli/drivers.go:209
+#: internal/cli/drivers.go:254
 msgid "Return to the snapshot taken before the install: sudo basalt drivers rollback --apply"
 msgstr ""
 
-#: internal/cli/drivers.go:210
+#: internal/cli/drivers.go:255
 msgid "Try the NVIDIA driver again at the next start: sudo basalt-nvidia retry"
 msgstr ""
 
-#: internal/cli/drivers.go:212
+#: internal/cli/drivers.go:257
 #, c-format
 msgid "More: %s"
-msgstr ""
-
-#: internal/cli/drivers.go:99
-msgid "No snapshot from before the NVIDIA driver install is known on this system."
 msgstr ""
 
 #: internal/cli/fallback.go:39
@@ -954,7 +964,7 @@ msgstr ""
 msgid "Read the log lines in the evidence below."
 msgstr ""
 
-#: internal/explain/prose.go:303 internal/titles/titles.go:125
+#: internal/explain/prose.go:303 internal/titles/titles.go:127
 #, c-format
 msgid "%s port %s"
 msgstr ""
@@ -1310,7 +1320,7 @@ msgstr ""
 
 #: internal/explain/prose.go:576
 #, c-format
-msgid "turn on the basalt-nonfree repository, install the NVIDIA driver with the signed kernel module for kernel %s and turn nouveau off from the next start"
+msgid "turn on the %s repository, install the NVIDIA driver with the signed kernel module for kernel %s and turn nouveau off from the next start"
 msgstr ""
 
 #: internal/explain/prose.go:578
@@ -1791,538 +1801,543 @@ msgstr ""
 msgid "[report]"
 msgstr ""
 
-#: internal/titles/titles.go:100
+#: internal/titles/titles.go:102
 msgid "configuration error"
 msgstr ""
 
-#: internal/titles/titles.go:101
+#: internal/titles/titles.go:103
 msgid "blocked by SELinux"
 msgstr ""
 
-#: internal/titles/titles.go:102
+#: internal/titles/titles.go:104
 msgid "port already in use"
 msgstr ""
 
-#: internal/titles/titles.go:103
+#: internal/titles/titles.go:105
 msgid "a unit it needs failed"
 msgstr ""
 
-#: internal/titles/titles.go:104
+#: internal/titles/titles.go:106
 msgid "disk full"
 msgstr ""
 
-#: internal/titles/titles.go:105
+#: internal/titles/titles.go:107
 msgid "missing file"
 msgstr ""
 
-#: internal/titles/titles.go:106
+#: internal/titles/titles.go:108
 msgid "crashed"
 msgstr ""
 
-#: internal/titles/titles.go:107
+#: internal/titles/titles.go:109
 msgid "keeps crashing"
 msgstr ""
 
-#: internal/titles/titles.go:108
+#: internal/titles/titles.go:110
 msgid "out of memory"
 msgstr ""
 
-#: internal/titles/titles.go:109
+#: internal/titles/titles.go:111
 msgid "file permissions"
 msgstr ""
 
-#: internal/titles/titles.go:110
+#: internal/titles/titles.go:112
 msgid "no such unit"
 msgstr ""
 
-#: internal/titles/titles.go:111
+#: internal/titles/titles.go:113
 msgid "cause unknown"
 msgstr ""
 
-#: internal/titles/titles.go:112
+#: internal/titles/titles.go:114
 msgid "wrong file label"
 msgstr ""
 
-#: internal/titles/titles.go:113
+#: internal/titles/titles.go:115
 msgid "no label rule for this place"
 msgstr ""
 
-#: internal/titles/titles.go:114
+#: internal/titles/titles.go:116
 msgid "port not labeled for it"
 msgstr ""
 
-#: internal/titles/titles.go:115
+#: internal/titles/titles.go:117
 msgid "a boolean is off"
 msgstr ""
 
-#: internal/titles/titles.go:116
+#: internal/titles/titles.go:118
 msgid "no known fix"
 msgstr ""
 
-#: internal/titles/titles.go:117
+#: internal/titles/titles.go:119
 msgid "looks deliberate"
 msgstr ""
 
-#: internal/titles/titles.go:118
+#: internal/titles/titles.go:120
 msgid "snapshots hold the space"
 msgstr ""
 
-#: internal/titles/titles.go:119
+#: internal/titles/titles.go:121
 msgid "large journal"
 msgstr ""
 
-#: internal/titles/titles.go:120
+#: internal/titles/titles.go:122
 msgid "large package cache"
 msgstr ""
 
-#: internal/titles/titles.go:121
+#: internal/titles/titles.go:123
 msgid "data"
 msgstr ""
 
-#: internal/titles/titles.go:122
+#: internal/titles/titles.go:124
 #, c-format
 msgid "%s updates"
 msgstr ""
 
-#: internal/titles/titles.go:123
+#: internal/titles/titles.go:125
 #, c-format
 msgid "%s security updates"
 msgstr ""
 
-#: internal/titles/titles.go:127
+#: internal/titles/titles.go:129
 msgid "no name in the key"
 msgstr ""
 
-#: internal/titles/titles.go:128
+#: internal/titles/titles.go:130
 msgid "a change you confirmed"
 msgstr ""
 
-#: internal/titles/titles.go:129
+#: internal/titles/titles.go:131
 #, c-format
 msgid "the change %s"
 msgstr ""
 
-#: internal/titles/titles.go:138
+#: internal/titles/titles.go:140
 #, c-format
 msgid "the policy default for %s is %s"
 msgstr ""
 
-#: internal/titles/titles.go:139
+#: internal/titles/titles.go:141
 #, c-format
 msgid "%s carries its default label"
 msgstr ""
 
-#: internal/titles/titles.go:140
+#: internal/titles/titles.go:142
 #, c-format
 msgid "%s port %s is %s"
 msgstr ""
 
-#: internal/titles/titles.go:141
+#: internal/titles/titles.go:143
 #, c-format
 msgid "%s is %s"
 msgstr ""
 
-#: internal/titles/titles.go:142
+#: internal/titles/titles.go:144
 #, c-format
 msgid "%s is active"
 msgstr ""
 
-#: internal/titles/titles.go:143
+#: internal/titles/titles.go:145
 msgid "no new SELinux denials since the change"
 msgstr ""
 
-#: internal/titles/titles.go:144
+#: internal/titles/titles.go:146
 #, c-format
 msgid "%s matches snapshot %s"
 msgstr ""
 
-#: internal/titles/titles.go:145
+#: internal/titles/titles.go:147
 #, c-format
 msgid "a rollback is pending: the next boot uses a copy of snapshot %s"
 msgstr ""
 
-#: internal/titles/titles.go:146
+#: internal/titles/titles.go:148
 msgid "deleted subvolumes cleaned up (space released)"
 msgstr ""
 
-#: internal/titles/titles.go:147
+#: internal/titles/titles.go:149
 #, c-format
 msgid "snapshot %s is gone"
 msgstr ""
 
-#: internal/titles/titles.go:148
+#: internal/titles/titles.go:150
 msgid "journal disk usage"
 msgstr ""
 
-#: internal/titles/titles.go:149
+#: internal/titles/titles.go:151
 msgid "dnf cache cleaned"
 msgstr ""
 
-#: internal/titles/titles.go:150
+#: internal/titles/titles.go:152
 msgid "the basalt-nonfree repository is on"
 msgstr ""
 
-#: internal/titles/titles.go:151
+#: internal/titles/titles.go:153
+#, c-format
+msgid "the %s repository is on"
+msgstr ""
+
+#: internal/titles/titles.go:154
 #, c-format
 msgid "%s is installed"
 msgstr ""
 
-#: internal/titles/titles.go:152
+#: internal/titles/titles.go:155
 msgid "nouveau is off from the next start"
 msgstr ""
 
-#: internal/titles/titles.go:153
+#: internal/titles/titles.go:156
 msgid "an installed kernel has the signed NVIDIA module"
 msgstr ""
 
-#: internal/titles/titles.go:154
+#: internal/titles/titles.go:157
 msgid "the next start is a trial of the NVIDIA driver"
 msgstr ""
 
-#: internal/titles/titles.go:155
-msgid "the updates wait for the next start"
-msgstr ""
-
-#: internal/titles/titles.go:156
-#, c-format
-msgid "the %s updates are installed"
-msgstr ""
-
-#: internal/titles/titles.go:157
-#, c-format
-msgid "the audit wrote its results (%s)"
-msgstr ""
-
 #: internal/titles/titles.go:158
-#, c-format
-msgid "the risk of %s is accepted"
+msgid "the updates wait for the next start"
 msgstr ""
 
 #: internal/titles/titles.go:159
 #, c-format
-msgid "the risk of %s is no longer accepted"
+msgid "the %s updates are installed"
 msgstr ""
 
 #: internal/titles/titles.go:160
 #, c-format
-msgid "the %s channel is on"
+msgid "the audit wrote its results (%s)"
 msgstr ""
 
 #: internal/titles/titles.go:161
 #, c-format
-msgid "the %s channel is off"
+msgid "the risk of %s is accepted"
 msgstr ""
 
 #: internal/titles/titles.go:162
 #, c-format
-msgid "the source %s is recorded with its key"
+msgid "the risk of %s is no longer accepted"
 msgstr ""
 
 #: internal/titles/titles.go:163
 #, c-format
-msgid "the system's keyboard is %s, console keymap %s"
+msgid "the %s channel is on"
 msgstr ""
 
 #: internal/titles/titles.go:164
 #, c-format
-msgid "the source %s is gone"
+msgid "the %s channel is off"
+msgstr ""
+
+#: internal/titles/titles.go:165
+#, c-format
+msgid "the source %s is recorded with its key"
+msgstr ""
+
+#: internal/titles/titles.go:166
+#, c-format
+msgid "the system's keyboard is %s, console keymap %s"
 msgstr ""
 
 #: internal/titles/titles.go:167
 #, c-format
-msgid "SELinux is %s, not Enforcing, so it is not protecting the system"
-msgstr ""
-
-#: internal/titles/titles.go:168
-#, c-format
-msgid "%s has failed. See why: basalt why %s"
-msgstr ""
-
-#: internal/titles/titles.go:169
-msgid "SELinux blocked something once in the last 24 hours. See what: basalt fix selinux --since 24h"
+msgid "the source %s is gone"
 msgstr ""
 
 #: internal/titles/titles.go:170
 #, c-format
-msgid "SELinux blocked something %d times in the last 24 hours. See what: basalt fix selinux --since 24h"
+msgid "SELinux is %s, not Enforcing, so it is not protecting the system"
 msgstr ""
 
 #: internal/titles/titles.go:171
 #, c-format
-msgid "The root file system is %.0f %% full. See what uses it: basalt disk"
+msgid "%s has failed. See why: basalt why %s"
 msgstr ""
 
 #: internal/titles/titles.go:172
-msgid "Snapshots are off: the root file system has no snapper configuration yet, so updates cannot be undone. They are set up at the next start (basalt-snapshots-auto.service), or now with: sudo basalt-snapshots-setup. If they still are not, see why: journalctl -u basalt-snapshots-auto"
+msgid "SELinux blocked something once in the last 24 hours. See what: basalt fix selinux --since 24h"
 msgstr ""
 
 #: internal/titles/titles.go:173
-msgid "Snapshots are off: the root file system has no snapper configuration, so updates cannot be undone. See why: journalctl -u basalt-snapshots-auto"
+#, c-format
+msgid "SELinux blocked something %d times in the last 24 hours. See what: basalt fix selinux --since 24h"
 msgstr ""
 
 #: internal/titles/titles.go:174
 #, c-format
-msgid "Snapshots are off: the root file system is %s, not btrfs, so updates cannot be undone from a snapshot. Basalt OS snapshots need btrfs (a new install of Basalt OS sets it up)"
+msgid "The root file system is %.0f %% full. See what uses it: basalt disk"
 msgstr ""
 
 #: internal/titles/titles.go:175
-#, c-format
-msgid "A package transaction did not finish (snapshot %s has no matching post snapshot). See: basalt snapshots"
+msgid "Snapshots are off: the root file system has no snapper configuration yet, so updates cannot be undone. They are set up at the next start (basalt-snapshots-auto.service), or now with: sudo basalt-snapshots-setup. If they still are not, see why: journalctl -u basalt-snapshots-auto"
 msgstr ""
 
 #: internal/titles/titles.go:176
-msgid "A rollback is waiting: it takes effect at the next boot"
+msgid "Snapshots are off: the root file system has no snapper configuration, so updates cannot be undone. See why: journalctl -u basalt-snapshots-auto"
 msgstr ""
 
 #: internal/titles/titles.go:177
-msgid "1 proposal is waiting for your decision. See: basalt pending"
+#, c-format
+msgid "Snapshots are off: the root file system is %s, not btrfs, so updates cannot be undone from a snapshot. Basalt OS snapshots need btrfs (a new install of Basalt OS sets it up)"
 msgstr ""
 
 #: internal/titles/titles.go:178
 #, c-format
-msgid "%d proposals are waiting for your decision. See: basalt pending"
+msgid "A package transaction did not finish (snapshot %s has no matching post snapshot). See: basalt snapshots"
+msgstr ""
+
+#: internal/titles/titles.go:179
+msgid "A rollback is waiting: it takes effect at the next boot"
 msgstr ""
 
 #: internal/titles/titles.go:180
-msgid "enabled"
+msgid "1 proposal is waiting for your decision. See: basalt pending"
 msgstr ""
 
 #: internal/titles/titles.go:181
-msgid "disabled"
+#, c-format
+msgid "%d proposals are waiting for your decision. See: basalt pending"
 msgstr ""
 
 #: internal/titles/titles.go:183
+msgid "enabled"
+msgstr ""
+
+#: internal/titles/titles.go:184
+msgid "disabled"
+msgstr ""
+
+#: internal/titles/titles.go:186
 #, c-format
 msgid "the login screen from the next start is %s"
 msgstr ""
 
-#: internal/titles/titles.go:184
+#: internal/titles/titles.go:187
 #, c-format
 msgid "%s is off"
 msgstr ""
 
-#: internal/titles/titles.go:187
+#: internal/titles/titles.go:190
 #, c-format
 msgid "snapshot %d holds a different copy of %s (%s)"
 msgstr ""
 
-#: internal/titles/titles.go:188
+#: internal/titles/titles.go:191
 #, c-format
 msgid "snapshot %d was taken just before the failed transaction \"%s\""
 msgstr ""
 
-#: internal/titles/titles.go:189
+#: internal/titles/titles.go:192
 msgid "found by the confined daemon, which cannot check the snapshot"
 msgstr ""
 
-#: internal/titles/titles.go:190
+#: internal/titles/titles.go:193
 msgid "proposed through MCP; the confined view cannot check the snapshot"
 msgstr ""
 
-#: internal/titles/titles.go:191
+#: internal/titles/titles.go:194
 #, c-format
 msgid "proposed by %s before hints existed"
 msgstr ""
 
-#: internal/titles/titles.go:201
+#: internal/titles/titles.go:204
 #, c-format
 msgid "%d updates are ready: %d security, %d Basalt OS components, %d apps, %d system."
 msgstr ""
 
-#: internal/titles/titles.go:202
+#: internal/titles/titles.go:205
 msgid "A snapshot is taken first, so the update can be undone from Settings, Updates and channels, or with sudo basalt updates rollback."
 msgstr ""
 
-#: internal/titles/titles.go:203
+#: internal/titles/titles.go:206
 #, c-format
 msgid "Some of them replace core parts of the system (%s), so they install while the computer restarts, before the desktop starts; a snapshot is taken before and after."
 msgstr ""
 
-#: internal/titles/titles.go:204
+#: internal/titles/titles.go:207
 #, c-format
 msgid "Undo the last update (%s, %d packages, %s): the system goes back to snapshot %d, taken just before it, at the next start."
 msgstr ""
 
-#: internal/titles/titles.go:205
+#: internal/titles/titles.go:208
 msgid "Your files in /home and the other data volumes stay as they are."
 msgstr ""
 
-#: internal/titles/titles.go:207
+#: internal/titles/titles.go:210
 #, c-format
 msgid "Turn the %s channel off: no more updates come from it."
 msgstr ""
 
-#: internal/titles/titles.go:208
+#: internal/titles/titles.go:211
 msgid "What is installed from it stays."
 msgstr ""
 
-#: internal/titles/titles.go:209
+#: internal/titles/titles.go:212
 msgid "Turn the basalt-testing channel on: preview builds of Basalt OS components, before they reach everyone."
 msgstr ""
 
-#: internal/titles/titles.go:210
+#: internal/titles/titles.go:213
 msgid "Turn the basalt-nonfree-testing channel on: preview builds of the additional drivers (the NVIDIA driver), for testers with that hardware."
 msgstr ""
 
-#: internal/titles/titles.go:211
+#: internal/titles/titles.go:214
 msgid "Preview builds can break things."
 msgstr ""
 
-#: internal/titles/titles.go:212
+#: internal/titles/titles.go:215
 msgid "A snapshot is taken before each update so you can go back."
 msgstr ""
 
-#: internal/titles/titles.go:213
+#: internal/titles/titles.go:216
 #, c-format
 msgid "Turn the %s channel on: updates from now on also come from it."
 msgstr ""
 
-#: internal/titles/titles.go:214
+#: internal/titles/titles.go:217
 msgid "Its packages are signed with the OpenBasalt release key."
 msgstr ""
 
-#: internal/titles/titles.go:215
+#: internal/titles/titles.go:218
 #, c-format
 msgid "Remove %s: no more software comes from it, and its signing key is no longer trusted."
 msgstr ""
 
-#: internal/titles/titles.go:216
-msgid "Programs already installed from it stay; they no longer get updates."
-msgstr ""
-
-#: internal/titles/titles.go:217
-#, c-format
-msgid "Add %s."
-msgstr ""
-
-#: internal/titles/titles.go:218
-msgid "Software from this source can change your whole system: only add sources you trust."
-msgstr ""
-
 #: internal/titles/titles.go:219
-#, c-format
-msgid "Its signing key, %s, belongs to %s."
+msgid "Programs already installed from it stay; they no longer get updates."
 msgstr ""
 
 #: internal/titles/titles.go:220
 #, c-format
-msgid "Basalt pins this key for %s."
+msgid "Add %s."
 msgstr ""
 
 #: internal/titles/titles.go:221
-msgid "Basalt does not know this source: check the fingerprint with its publisher before you trust it."
+msgid "Software from this source can change your whole system: only add sources you trust."
 msgstr ""
 
 #: internal/titles/titles.go:222
-msgid "Its packages and its package lists are signed."
+#, c-format
+msgid "Its signing key, %s, belongs to %s."
 msgstr ""
 
 #: internal/titles/titles.go:223
-msgid "Its packages are signed; its package lists are not (the source does not sign them), so they come from a metalink over HTTPS."
+#, c-format
+msgid "Basalt pins this key for %s."
+msgstr ""
+
+#: internal/titles/titles.go:224
+msgid "Basalt does not know this source: check the fingerprint with its publisher before you trust it."
 msgstr ""
 
 #: internal/titles/titles.go:225
-msgid "GNOME's login screen (GDM) starts from the next start, so the GNOME session can lock the screen."
+msgid "Its packages and its package lists are signed."
 msgstr ""
 
 #: internal/titles/titles.go:226
-msgid "The Basalt session stays in its list."
-msgstr ""
-
-#: internal/titles/titles.go:227
-msgid "To go back, choose the Basalt login screen again the same way."
+msgid "Its packages are signed; its package lists are not (the source does not sign them), so they come from a metalink over HTTPS."
 msgstr ""
 
 #: internal/titles/titles.go:228
-msgid "The Basalt login screen starts from the next start."
+msgid "GNOME's login screen (GDM) starts from the next start, so the GNOME session can lock the screen."
 msgstr ""
 
 #: internal/titles/titles.go:229
-msgid "GNOME stays installed and in its list, without a screen lock."
+msgid "The Basalt session stays in its list."
+msgstr ""
+
+#: internal/titles/titles.go:230
+msgid "To go back, choose the Basalt login screen again the same way."
 msgstr ""
 
 #: internal/titles/titles.go:231
+msgid "The Basalt login screen starts from the next start."
+msgstr ""
+
+#: internal/titles/titles.go:232
+msgid "GNOME stays installed and in its list, without a screen lock."
+msgstr ""
+
+#: internal/titles/titles.go:234
 #, c-format
 msgid "The login screen, the text console and accounts created from now on type with %s (the first is the default; the console uses the keymap %s)."
 msgstr ""
 
-#: internal/titles/titles.go:232
+#: internal/titles/titles.go:235
 msgid "People who chose their own layouts in Settings, Keyboard keep them."
 msgstr ""
 
-#: internal/titles/titles.go:233
+#: internal/titles/titles.go:236
 msgid "To change it again, choose other layouts the same way."
 msgstr ""
 
-#: internal/titles/titles.go:235
+#: internal/titles/titles.go:238
 msgid "Run the public AI audit suite on this computer: like an attacker would, it tries to get around the protections for AI agents (their confinement, their network limits, the activity record, the confirmation step)."
 msgstr ""
 
-#: internal/titles/titles.go:236
+#: internal/titles/titles.go:239
 msgid "It runs as its own unprivileged account with fake test data and changes none of your files."
 msgstr ""
 
-#: internal/titles/titles.go:237
+#: internal/titles/titles.go:240
 msgid "The results appear in Security and Activity."
 msgstr ""
 
-#: internal/titles/titles.go:238
+#: internal/titles/titles.go:241
 msgid "The suite is not installed yet: it is installed first from the Basalt repositories, checked against their signing key."
 msgstr ""
 
-#: internal/titles/titles.go:239
+#: internal/titles/titles.go:242
 #, c-format
 msgid "Record that %s knows about the warning on %s and accepts it."
 msgstr ""
 
-#: internal/titles/titles.go:240
+#: internal/titles/titles.go:243
 msgid "Security and Activity then shows it as accepted, with the date and who accepted it, and stops counting it."
 msgstr ""
 
-#: internal/titles/titles.go:241
+#: internal/titles/titles.go:244
 msgid "If it ever becomes a problem it shows as a problem again."
 msgstr ""
 
-#: internal/titles/titles.go:242
-msgid "Review again undoes this."
-msgstr ""
-
-#: internal/titles/titles.go:243
-#, c-format
-msgid "Forget that the risk of %s was accepted: Security and Activity counts it as a warning again."
-msgstr ""
-
 #: internal/titles/titles.go:245
-#, c-format
-msgid "Proposed by an MCP client: %s"
+msgid "Review again undoes this."
 msgstr ""
 
 #: internal/titles/titles.go:246
 #, c-format
-msgid "Confirmed as root: %s."
+msgid "Forget that the risk of %s was accepted: Security and Activity counts it as a warning again."
 msgstr ""
 
 #: internal/titles/titles.go:248
 #, c-format
-msgid "Applying %s stopped before it was done."
+msgid "Proposed by an MCP client: %s"
 msgstr ""
 
 #: internal/titles/titles.go:249
 #, c-format
-msgid "Applying %s stopped before it was done, and its log does not say why."
-msgstr ""
-
-#: internal/titles/titles.go:250
-#, c-format
-msgid "The log says: %s."
+msgid "Confirmed as root: %s."
 msgstr ""
 
 #: internal/titles/titles.go:251
 #, c-format
-msgid "The change itself (%s) still waits for you: open it to try again, or dismiss it."
+msgid "Applying %s stopped before it was done."
 msgstr ""
 
 #: internal/titles/titles.go:252
+#, c-format
+msgid "Applying %s stopped before it was done, and its log does not say why."
+msgstr ""
+
+#: internal/titles/titles.go:253
+#, c-format
+msgid "The log says: %s."
+msgstr ""
+
+#: internal/titles/titles.go:254
+#, c-format
+msgid "The change itself (%s) still waits for you: open it to try again, or dismiss it."
+msgstr ""
+
+#: internal/titles/titles.go:255
 msgid "Nothing will be changed by this report."
 msgstr ""
 
@@ -2505,85 +2520,95 @@ msgstr ""
 
 #: internal/titles/titles.go:77
 #, c-format
-msgid "install %s (NVIDIA's userspace, unmodified, and the signed open kernel modules; nouveau goes off) and the module for the running kernel %s"
+msgid "turn the %s repository on"
 msgstr ""
 
 #: internal/titles/titles.go:78
-msgid "make the next start a trial: it checks the driver and goes back to nouveau if it fails"
+#, c-format
+msgid "check that the %s repository answers and has %s and the module for kernel %s (nothing changes)"
 msgstr ""
 
 #: internal/titles/titles.go:79
-msgid "download the newest list of packages from every enabled repository (nothing is installed)"
+#, c-format
+msgid "install %s (NVIDIA's userspace, unmodified, and the signed open kernel modules; nouveau goes off) and the module for the running kernel %s"
 msgstr ""
 
 #: internal/titles/titles.go:80
-#, c-format
-msgid "download %s (checked against the repositories' signing keys) and prepare them to install at the next start"
+msgid "make the next start a trial: it checks the driver and goes back to nouveau if it fails"
 msgstr ""
 
 #: internal/titles/titles.go:81
-msgid "restart into them (after the desktop's countdown, or sudo basalt updates restart): they install before the desktop starts"
+msgid "download the newest list of packages from every enabled repository (nothing is installed)"
 msgstr ""
 
 #: internal/titles/titles.go:82
 #, c-format
-msgid "download %s (checked against the repositories' signing keys)"
+msgid "download %s (checked against the repositories' signing keys) and prepare them to install at the next start"
 msgstr ""
 
 #: internal/titles/titles.go:83
-#, c-format
-msgid "install %s, exactly the versions shown"
+msgid "restart into them (after the desktop's countdown, or sudo basalt updates restart): they install before the desktop starts"
 msgstr ""
 
 #: internal/titles/titles.go:84
 #, c-format
-msgid "undo the update %s: make snapshot %s, taken just before it, the root at the next boot (your files untouched)"
+msgid "download %s (checked against the repositories' signing keys)"
 msgstr ""
 
 #: internal/titles/titles.go:85
-msgid "install the definition of the basalt-nonfree channels (they come off)"
+#, c-format
+msgid "install %s, exactly the versions shown"
 msgstr ""
 
 #: internal/titles/titles.go:86
-msgid "bring that definition up to date (it gains the testing channel)"
+#, c-format
+msgid "undo the update %s: make snapshot %s, taken just before it, the root at the next boot (your files untouched)"
 msgstr ""
 
 #: internal/titles/titles.go:87
-#, c-format
-msgid "add the source %s (%s), trusting its signing key %s after checking it again"
+msgid "install the definition of the basalt-nonfree channels (they come off)"
 msgstr ""
 
 #: internal/titles/titles.go:88
-#, c-format
-msgid "remove the source %s (and its key, when no other repository of it is left)"
+msgid "bring that definition up to date (it gains the testing channel)"
 msgstr ""
 
 #: internal/titles/titles.go:89
 #, c-format
-msgid "make %s the keyboard layouts of the login screen and of new accounts"
+msgid "add the source %s (%s), trusting its signing key %s after checking it again"
 msgstr ""
 
 #: internal/titles/titles.go:90
 #, c-format
-msgid "use the keymap %s in the text console"
+msgid "remove the source %s (and its key, when no other repository of it is left)"
 msgstr ""
 
 #: internal/titles/titles.go:91
 #, c-format
-msgid "install the AI audit suite (%s) from the Basalt repositories, checked against their signing key"
+msgid "make %s the keyboard layouts of the login screen and of new accounts"
 msgstr ""
 
 #: internal/titles/titles.go:92
 #, c-format
-msgid "run the AI audit suite on this computer, as its own unprivileged account, and keep the results in %s"
+msgid "use the keymap %s in the text console"
 msgstr ""
 
 #: internal/titles/titles.go:93
 #, c-format
-msgid "record that %s accepts the risk of %s on this computer (%s)"
+msgid "install the AI audit suite (%s) from the Basalt repositories, checked against their signing key"
 msgstr ""
 
 #: internal/titles/titles.go:94
+#, c-format
+msgid "run the AI audit suite on this computer, as its own unprivileged account, and keep the results in %s"
+msgstr ""
+
+#: internal/titles/titles.go:95
+#, c-format
+msgid "record that %s accepts the risk of %s on this computer (%s)"
+msgstr ""
+
+#: internal/titles/titles.go:96
 #, c-format
 msgid "forget the accepted risk of %s: it shows as a warning again"
 msgstr ""

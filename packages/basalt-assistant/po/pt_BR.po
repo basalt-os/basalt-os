@@ -1533,8 +1533,8 @@ msgstr "remover os pacotes guardados em cache"
 
 #: internal/explain/prose.go:576
 #, c-format
-msgid "turn on the basalt-nonfree repository, install the NVIDIA driver with the signed kernel module for kernel %s and turn nouveau off from the next start"
-msgstr "ligar o repositório basalt-nonfree, instalar o driver NVIDIA com o módulo do kernel assinado para o kernel %s e desligar o nouveau a partir da próxima inicialização"
+msgid "turn on the %s repository, install the NVIDIA driver with the signed kernel module for kernel %s and turn nouveau off from the next start"
+msgstr "ligar o repositório %s, instalar o driver NVIDIA com o módulo do kernel assinado para o kernel %s e desligar o nouveau a partir da próxima inicialização"
 
 #: internal/explain/prose.go:578
 msgid "download the newest list of packages"
@@ -2508,3 +2508,23 @@ msgstr "desligar o %s como tela de login"
 
 msgid "make %s the login screen from the next start"
 msgstr "fazer do %s a tela de login a partir do próximo início"
+
+#, c-format
+msgid "From: %s (%s)"
+msgstr "De: %s (%s)"
+
+#, c-format
+msgid "The NVIDIA driver %s for %s cannot be installed now."
+msgstr "O driver NVIDIA %s para %s não pode ser instalado agora."
+
+#, c-format
+msgid "the %s repository is on"
+msgstr "o repositório %s está ligado"
+
+#, c-format
+msgid "turn the %s repository on"
+msgstr "ligar o repositório %s"
+
+#, c-format
+msgid "check that the %s repository answers and has %s and the module for kernel %s (nothing changes)"
+msgstr "verificar que o repositório %s responde e tem %s e o módulo para o kernel %s (nada muda)"

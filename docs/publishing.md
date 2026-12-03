@@ -138,7 +138,23 @@ scripts/release/upload.sh /tmp/nonfree-testing-out
 ```
 
 Testers turn it on in Settings, Updates and channels (docs/updates.md),
-which asks for their consent to preview builds.
+which asks for their consent to preview builds. A system that follows
+basalt-testing gets the driver from this channel (`basalt drivers`,
+docs/nvidia.md, Installing).
+
+New Fedora kernels need their modules quickly: a new install takes the
+newest kernel of Fedora's updates, and `basalt drivers` offers the driver
+only when the channel has the module for the running kernel.
+`scripts/release/nonfree-kernels.sh` (no secrets; meant to run on a
+schedule, like metadata-expiry.sh) fails when, in a
+published channel, the newest kernel of Fedora's fedora and updates
+repositories has no module or `kmod-nvidia-open` does not follow it, and
+warns about an updates-testing kernel without a module. Build with
+`NONFREE_TESTING_KERNELS=1`, so the module is ready before the kernel
+reaches updates. A build lists the kernels it builds in `KERNELS`; a module
+already published for one of them is kept byte-identical by
+merge-published.sh (the newly built one is dropped), so building again for
+an older kernel costs only a signature.
 
 ## Build
 

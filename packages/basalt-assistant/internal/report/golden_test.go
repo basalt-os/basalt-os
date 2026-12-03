@@ -216,6 +216,11 @@ func scenarios() map[string]*proposal.Proposal {
 		dp.Title, dp.Facts, dp.Severity = "install the NVIDIA driver 595.104.02 for NVIDIA GeForce RTX 4060 Laptop GPU", f, 1
 		dp.Actions = []action.Action{act(action.DriverInstall, "driver", "nvidia", "variant", v, "kernel", "7.2.8-200.fc44.x86_64",
 			"license", action.NvidiaLicenseSHA256)}
+		if v == "display" {
+			// A laptop that follows basalt-testing takes the driver from
+			// basalt-nonfree-testing.
+			dp.Actions[0].Params["channel"], dp.Actions[0].Params["consent"] = "basalt-nonfree-testing", "preview-builds-1"
+		}
 		dp.Evidence = []string{"GPU 0000:01:00.0: NVIDIA GeForce RTX 4060 Laptop GPU (10de:28a0, 3d), kernel driver now: nouveau"}
 		ps[name] = dp
 	}

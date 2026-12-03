@@ -10,7 +10,7 @@
 %global debug_package %{nil}
 
 Name:           basalt-assistant
-Version:        0.13.5
+Version:        0.13.6
 Release:        1%{?dist}
 Summary:        Basalt OS system assistant: diagnosis, proposals, confirmed changes, audit
 # The command runner is adapted from tui-kit (MIT).
@@ -215,6 +215,16 @@ fi
 %ghost %verify(not md5 size mode mtime) %{_sharedstatedir}/selinux/%{selinuxtype}/active/modules/200/%{modulename}
 
 %changelog
+* Thu Dec 03 2026 Basalt OS project <noreply@basalt-os.org> - 0.13.6-1
+- basalt drivers: the NVIDIA driver comes from the basalt-nonfree channel
+  that follows the system (basalt-nonfree-testing on a system that follows
+  basalt-testing), and the channel is asked what it has before anything
+  is offered: a repository that is not published or does not answer,
+  missing driver packages, no module for the running kernel and an
+  installed kernel newer than the one the driver follows each get their
+  own message and no install. The install's first step checks the same
+  and stops before anything changes; dnf no longer skips a missing package.
+
 * Mon Nov 23 2026 Basalt OS project <noreply@basalt-os.org> - 0.13.5-1
 - The update check runs dnf makecache with -y, so dnf imports the keys
   named by the repositories' gpgkey files, and it fails when a
