@@ -145,8 +145,8 @@ docs/nvidia.md, Installing).
 New Fedora kernels need their modules quickly: a new install takes the
 newest kernel of Fedora's updates, and `basalt drivers` offers the driver
 only when the channel has the module for the running kernel.
-`scripts/release/nonfree-kernels.sh` (scheduled in
-`.github/workflows/nonfree-kernels.yml`, no secrets) fails when, in a
+`scripts/release/nonfree-kernels.sh` (no secrets; meant to run on a
+schedule, like metadata-expiry.sh) fails when, in a
 published channel, the newest kernel of Fedora's fedora and updates
 repositories has no module or `kmod-nvidia-open` does not follow it, and
 warns about an updates-testing kernel without a module. Build with

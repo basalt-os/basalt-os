@@ -231,11 +231,10 @@ repository, and so does every update of a system without the driver. When
 that kernel has no module yet, `basalt drivers` says so (`no-module`) and
 offers no install, which could not succeed. So the modules must be
 published as soon as Fedora publishes a kernel, best while it is still in
-`updates-testing`: `scripts/release/nonfree-kernels.sh`, run every six
-hours by the workflow `.github/workflows/nonfree-kernels.yml`, reads
-Fedora's kernels and the published channels and fails when the newest
-stable kernel has no module, or `kmod-nvidia-open` does not follow it
-(publishing.md).
+`updates-testing`: `scripts/release/nonfree-kernels.sh`, meant to run on
+a schedule, reads Fedora's kernels and the published channels and fails
+when the newest stable kernel has no module, or `kmod-nvidia-open` does
+not follow it (publishing.md).
 
 ## Laptops with two GPUs
 
