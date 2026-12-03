@@ -148,7 +148,7 @@ def main():
          f"for i in $(seq 0 {dirs - 1}); do mkdir d$i && (cd d$i && seq -f f%g 1000 | xargs touch); done && "
          "echo secret > /run/h/edimar/vault/locked.txt && echo entry > /run/h/edimar/logs/journal.log && "
          "echo hello > /run/h/edimar/.bashrc && chown -R 1000:1000 /run/h/edimar && "
-         "chattr +i /run/h/edimar/vault/locked.txt && chattr +a /run/h/edimar/logs/journal.log && sync",
+         "chattr +i /run/h/edimar/vault/locked.txt && chattr +a /run/h/edimar/logs/journal.log && sync && cd /",
          timeout=1800)
     r.note(f"populated /home in {time.time() - t0:.0f}s")
     _, text = r.do(MANIFEST.format(out="/root/home0.txt"), timeout=900)
@@ -170,7 +170,7 @@ def main():
         _, text = r.do("sync; echo 3 > /proc/sys/vm/drop_caches; /root/oldwalk /run/h", timeout=7200)
         r.note("old scan: " + text.strip().splitlines()[-1])
 
-    r.do("umount /run/h && cryptsetup close labhome")
+    r.do("cd / && umount /run/h && cryptsetup close labhome")
 
     # 4. The installation.
     pub = open(a.ssh_pubkey).read().strip()
@@ -236,7 +236,7 @@ finish: none
     r.note("new user directory: " + " | ".join(nd.strip().splitlines()))
     r.check(nd.startswith("1000:1000"), "the new user's directory belongs to 1000:1000")
     r.check("user_home_dir_t" in nd, "the new user's directory is labeled user_home_dir_t")
-    r.do("umount /run/h && cryptsetup close labhome")
+    r.do("cd / && umount /run/h && cryptsetup close labhome")
 
     # 6. The installed system and the other partition.
     _, parts = r.do("lsblk -nro NAME,FSTYPE,PARTLABEL /dev/vda")
