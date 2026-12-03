@@ -320,6 +320,7 @@ gpgcheck=1
 repo_gpgcheck=1
 gpgkey=file://$SYS_KEY
 metadata_expire=0
+skip_if_unavailable=False
 EOF
 }
 

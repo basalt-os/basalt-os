@@ -128,7 +128,15 @@ gpgcheck=1
 repo_gpgcheck=1
 gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-basalt-dev
 metadata_expire=0
+skip_if_unavailable=False
 ```
+
+`skip_if_unavailable=False` makes a bad tree stop dnf with an error: with
+it set to true, dnf 5 reports the bad metadata signature, leaves basalt-dev
+out and goes on, so an install would quietly resolve against the released
+repositories instead (and may downgrade a dev build to satisfy a
+dependency). The cost: while `/srv/basalt-dev` is missing or broken, every
+dnf command fails until you pull again or disable the repository.
 
 After each new build:
 
