@@ -177,7 +177,7 @@ func CheckChannel(ctx context.Context, r runner.Reader, c Channel) RepoCheck {
 	if !res.OK() {
 		rc.Status, rc.Detail = RepoUnreachable, firstProblem(res)
 		if strings.Contains(res.Out, "Status code: 404") {
-			rc.Status, rc.Detail = RepoNotPublished, c.URL+"repodata/repomd.xml answers 404 (not found)"
+			rc.Status, rc.Detail = RepoNotPublished, c.URL+"repodata/repomd.xml answers 404"
 		}
 		return rc
 	}

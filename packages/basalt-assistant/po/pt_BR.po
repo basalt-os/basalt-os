@@ -2514,10 +2514,6 @@ msgid "From: %s (%s)"
 msgstr "De: %s (%s)"
 
 #, c-format
-msgid "No NVIDIA module for your kernel %s yet: the NVIDIA driver cannot be installed now."
-msgstr "Ainda não há módulo NVIDIA para o seu kernel %s: o driver NVIDIA não pode ser instalado agora."
-
-#, c-format
 msgid "The NVIDIA driver %s for %s cannot be installed now."
 msgstr "O driver NVIDIA %s para %s não pode ser instalado agora."
 

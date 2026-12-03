@@ -433,75 +433,70 @@ msgstr ""
 
 #: internal/cli/drivers.go:211
 #, c-format
-msgid "No NVIDIA module for your kernel %s yet: the NVIDIA driver cannot be installed now."
-msgstr ""
-
-#: internal/cli/drivers.go:213
-#, c-format
 msgid "The NVIDIA driver %s for %s cannot be installed now."
 msgstr ""
 
-#: internal/cli/drivers.go:216
+#: internal/cli/drivers.go:214
 msgid "No NVIDIA GPU: the drivers already installed are the right ones."
 msgstr ""
 
-#: internal/cli/drivers.go:222
+#: internal/cli/drivers.go:220
 msgid "Before installing:"
 msgstr ""
 
-#: internal/cli/drivers.go:228
+#: internal/cli/drivers.go:226
 msgid "waiting for the first start to check it"
 msgstr ""
 
-#: internal/cli/drivers.go:230
+#: internal/cli/drivers.go:228
 msgid "in use"
 msgstr ""
 
-#: internal/cli/drivers.go:232
+#: internal/cli/drivers.go:230
 msgid "off, nouveau is used"
 msgstr ""
 
-#: internal/cli/drivers.go:234
+#: internal/cli/drivers.go:232
 msgid "not set up"
 msgstr ""
 
-#: internal/cli/drivers.go:236
+#: internal/cli/drivers.go:234
 #, c-format
 msgid "State: %s."
 msgstr ""
 
-#: internal/cli/drivers.go:238
+#: internal/cli/drivers.go:236
 #, c-format
 msgid "This start uses: %s %s"
 msgstr ""
 
-#: internal/cli/drivers.go:241
+#: internal/cli/drivers.go:239
 #, c-format
 msgid "Kernel %s waits for its NVIDIA module; the computer keeps starting an older kernel."
 msgstr ""
 
-#: internal/cli/drivers.go:244
+#: internal/cli/drivers.go:242
 #, c-format
 msgid "Secure Boot: %s."
 msgstr ""
 
-#: internal/cli/drivers.go:252
+#: internal/cli/drivers.go:250
 msgid "Read the license: basalt drivers license nvidia"
 msgstr ""
 
-#: internal/cli/drivers.go:253
+#: internal/cli/drivers.go:251
 msgid "Install it: sudo basalt drivers install nvidia --apply"
 msgstr ""
 
-#: internal/cli/drivers.go:256
+#: internal/cli/drivers.go:254
 msgid "Return to the snapshot taken before the install: sudo basalt drivers rollback --apply"
 msgstr ""
 
-#: internal/cli/drivers.go:257
+#: internal/cli/drivers.go:255
 msgid "Try the NVIDIA driver again at the next start: sudo basalt-nvidia retry"
 msgstr ""
 
-#: internal/cli/drivers.go:259
+#: internal/cli/drivers.go:257
 #, c-format
 msgid "More: %s"
 msgstr ""

@@ -207,8 +207,6 @@ func (a *app) writeDrivers(r drivers.Report) {
 		switch rec.Reason {
 		case "", "no-definition":
 			say(i18n.T("Driver installation is coming soon: the basalt-nonfree repository is not published yet."))
-		case "no-module":
-			say(fmt.Sprintf(i18n.T("No NVIDIA module for your kernel %s yet: the NVIDIA driver cannot be installed now."), rec.Kernel))
 		default:
 			say(fmt.Sprintf(i18n.T("The NVIDIA driver %s for %s cannot be installed now."), rec.Version, rec.GPU))
 		}
