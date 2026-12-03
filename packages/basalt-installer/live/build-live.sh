@@ -214,8 +214,26 @@ $PODMAN run --rm --privileged --network=host --security-opt label=disable \
       got="$(getfattr --absolute-names --only-values -h -n security.selinux "/tmp/check$f" 2>&1 | tr -d "\\0")"
       case "$got" in *":$t:"*) echo "label $f: $got" ;; *) echo "label $f: $got (expected $t)" >&2; bad=1 ;; esac
     done
+    # The live desktop must carry the GPU firmware real hardware needs
+    # (intel-gpu-firmware, amd-gpu-firmware, nvidia-gpu-firmware): without
+    # it i915 declares recent Intel GPUs wedged and the session never
+    # starts, while virtual GPUs need none, so no VM test notices. One file
+    # per family, compressed or not: Intel GuC and Alder/Raptor Lake-S DMC,
+    # any amdgpu file, nouveau GSP for Turing, Ampere and Ada (the Ada one
+    # is a symbolic link to the Ampere file, followed here).
+    fwbad=0
+    if [ "$PROFILE" = desktop ]; then
+      fwdir=/tmp/check/usr/lib/firmware
+      for fw in i915/tgl_guc_70.bin i915/adls_dmc_ver2_01.bin "amdgpu/*.bin" \
+                "nvidia/tu102/gsp/gsp-*.bin" "nvidia/ga102/gsp/gsp-*.bin" "nvidia/ad102/gsp/gsp-*.bin"; do
+        got=""
+        for f in $fwdir/$fw $fwdir/$fw.*; do [ -s "$f" ] && { got="${f#$fwdir/}"; break; }; done
+        if [ -n "$got" ]; then echo "firmware $fw: $got"; else echo "firmware $fw: missing" >&2; fwbad=1; fi
+      done
+    fi
     umount /tmp/check
     [ "$bad" = 0 ] || { echo "SELinux labels missing in the live image" >&2; exit 1; }
+    [ "$fwbad" = 0 ] || { echo "GPU firmware missing in the live desktop image (live/desktop/mkosi.conf.d)" >&2; exit 1; }
 
     # The Basalt repository (the installer reads it as "media") and plans.
     cp -a "/repo/$RELEASE" "$iso/basalt/repo/"

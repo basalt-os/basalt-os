@@ -24,3 +24,14 @@ menuentry 'Try Basalt OS @VERSION@ (live desktop)' --class basalt --class gnu-li
 	linux /images/vmlinuz @CMDLINE@
 	initrd /images/initrd.img
 }
+# The installer without the desktop session, for machines where the session
+# cannot start (a GPU the live system has no driver for): the graphical
+# installer draws in software (pixman), the text one needs no graphics.
+menuentry 'Install Basalt OS @VERSION@ (graphical installer, software rendering)' --class basalt --class gnu-linux --class os {
+	linux /images/vmlinuz @CMDLINE@ basalt.inst.ui=gui
+	initrd /images/initrd.img
+}
+menuentry 'Install Basalt OS @VERSION@ (text installer)' --class basalt --class gnu-linux --class os {
+	linux /images/vmlinuz @CMDLINE@ basalt.inst.ui=tui
+	initrd /images/initrd.img
+}
