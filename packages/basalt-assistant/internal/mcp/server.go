@@ -336,7 +336,10 @@ func (s *Server) proposeDriver(ctx context.Context, args map[string]any) (string
 	return PersonOnlyDriver + "\nNothing was stored.\n", map[string]any{"stored": false, "where": "Settings, Additional drivers"}, nil
 }
 
-// PersonOnlyDriver is why an agent cannot store a driver change.
+// personOnlyWhy is why an agent cannot store a driver change.
+const personOnlyWhy = "an agent never accepts the NVIDIA license for the person, enrolls a key or starts the install; the person does it in Settings, Additional drivers (or with sudo basalt drivers in a terminal)"
+
+// PersonOnlyDriver is what the driver tool answers when an install can work.
 const PersonOnlyDriver = "The NVIDIA driver can be installed here. The person starts it in Settings, Additional drivers (or sudo basalt drivers install nvidia), where they read and accept the NVIDIA Driver License Agreement; an agent never accepts it for them, enrolls a key or starts the install."
 
 func (s *Server) snapshots(ctx context.Context, _ map[string]any) (string, any, error) {
@@ -503,7 +506,7 @@ func (s *Server) proposeDisk(ctx context.Context, _ map[string]any) (string, any
 func (s *Server) proposeAction(ctx context.Context, args map[string]any) (string, any, error) {
 	a := action.Action{Kind: strArg(args, "kind"), Params: map[string]string{}}
 	if personOnly[a.Kind] {
-		return "", nil, fmt.Errorf("%s is the person's own decision: %s", a.Kind, PersonOnlyDriver)
+		return "", nil, fmt.Errorf("%s is the person's own decision: %s", a.Kind, personOnlyWhy)
 	}
 	if !slices.Contains(kinds(), a.Kind) {
 		return "", nil, fmt.Errorf("%q is not an action an MCP client may propose (%s)", a.Kind, strings.Join(kinds(), ", "))
