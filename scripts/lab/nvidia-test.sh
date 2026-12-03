@@ -11,6 +11,11 @@
 #                                              into the lab repository, REPO_DIR/nonfree
 #   scripts/lab/nvidia-test.sh mok             enroll the lab module CA in the VM (MokManager)
 #   scripts/lab/nvidia-test.sh install         the assistant's driver.install, applied like a person does
+#   scripts/lab/nvidia-test.sh refuse REASON   with a fake NVIDIA GPU in sysfs (a mount namespace, see
+#                                              fake_gpu): basalt drivers says "unavailable" with REASON
+#                                              (repo-not-published, no-module, ...) and refuses the install
+#   scripts/lab/nvidia-test.sh install-cli     the same fake GPU: the proposal of
+#                                              `basalt drivers install nvidia`, applied like a person does
 #   scripts/lab/nvidia-test.sh modules         signatures accepted, unsigned copy refused, nouveau
 #                                              out of the initramfs, files byte-identical (rpm -V)
 #   scripts/lab/nvidia-test.sh kernels         the kernel guard: dnf holds a newer kernel; a kernel
@@ -45,6 +50,44 @@ apply_proposal() {
   code="$(vm "basalt show $id" | sed -n 's/.*--confirm \([0-9a-f]\{8\}\).*/\1/p' | head -1)"
   [[ -n "$code" ]] || die "no confirmation code for $id"
   vm "basalt apply $id --yes --confirm $code"
+}
+
+# fake_gpu CMD: run CMD in the VM in a mount namespace whose
+# /sys/bus/pci/devices also holds an NVIDIA GeForce RTX 4060 Laptop GPU
+# (10de:28a0, class 0x030200, not the boot display), next to the VM's own
+# devices. Only the detection sees it; nothing else in the VM changes.
+fake_gpu() {
+  vm "set -e; d=/run/basalt-nv-fakegpu; if [ ! -d \$d ]; then mkdir -p \$d; for x in /sys/bus/pci/devices/*; do ln -s \$x \$d/; done; \
+    mkdir \$d/0000:7f:00.0; echo 0x030200 >\$d/0000:7f:00.0/class; echo 0x10de >\$d/0000:7f:00.0/vendor; \
+    echo 0x28a0 >\$d/0000:7f:00.0/device; echo 0 >\$d/0000:7f:00.0/boot_vga; fi; \
+    unshare -m sh -c 'mount --bind /run/basalt-nv-fakegpu /sys/bus/pci/devices && $1'"
+}
+
+phase_refuse() {
+  local want="${1:?usage: nvidia-test.sh refuse REASON}" out
+  fake_gpu 'basalt drivers' || true
+  out="$(fake_gpu 'basalt drivers --json')"
+  python3 -c 'import json,sys; d=json.load(sys.stdin); r=d["recommendation"]; print("action:", r["action"], "reason:", r.get("reason"), "channel:", (d["state"].get("channel") or {}).get("id"))' <<<"$out"
+  python3 -c 'import json,sys; r=json.load(sys.stdin)["recommendation"]; sys.exit(0 if r["action"]=="unavailable" and r.get("reason")==sys.argv[1] else 1)' "$want" <<<"$out" ||
+    die "FAILED: basalt drivers does not report unavailable ($want)"
+  log "ok: basalt drivers reports unavailable ($want)"
+  out="$(fake_gpu 'basalt drivers install nvidia' 2>&1 || true)"
+  echo "$out"
+  grep -q '^basalt: ' <<<"$out" || die "FAILED: basalt drivers install nvidia did not refuse"
+  log "ok: basalt drivers install nvidia refuses with the reason"
+}
+
+phase_install_cli() {
+  local id
+  fake_gpu 'basalt drivers' || true
+  id="$(fake_gpu 'basalt drivers install nvidia --json' | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')"
+  [[ -n "$id" ]] || die "no proposal"
+  vm "basalt show $id"
+  apply_proposal "$id"
+  expect "the next start is a trial" 'basalt-nvidia status --json | grep -q "\"mode\":\"trial\""'
+  expect "the snapshot of the apply is recorded" "grep -q '^proposal=$id' /var/lib/basalt-nvidia/state"
+  vm 'basalt-nvidia status' || true
+  log "SELinux denials this boot: $(denials)"
 }
 
 phase_keys() {
@@ -210,11 +253,13 @@ case "$cmd" in
   repo) phase_repo "$@" ;;
   mok) phase_mok ;;
   install) phase_install ;;
+  refuse) phase_refuse "$@" ;;
+  install-cli) phase_install_cli ;;
   modules) phase_modules ;;
   kernels) phase_kernels ;;
   trial) phase_trial ;;
   hang) phase_hang ;;
   rollback) phase_rollback ;;
   all) phase_install; phase_modules; phase_kernels; phase_trial; phase_hang; phase_rollback ;;
-  *) sed -n '2,25p' "$0"; exit 2 ;;
+  *) sed -n '2,30p' "$0"; exit 2 ;;
 esac

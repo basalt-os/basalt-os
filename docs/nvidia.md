@@ -61,17 +61,42 @@ kept as `nvidia-gpus.json` in basalt-assistant, with its license):
 
 | The GPU is | What happens |
 |---|---|
-| supported by this driver with the open kernel modules (Turing and newer) | the NVIDIA driver is recommended, once the basalt-nonfree repository is published (until then: "not available yet", see below) |
+| supported by this driver with the open kernel modules (Turing and newer) | the NVIDIA driver is recommended when its channel has it and a module for the running kernel (otherwise `unavailable` with the reason, see below) |
 | one of the 580 legacy branch (Maxwell, Pascal, Volta, for example a GeForce GTX 1070) | nothing is installed: the open modules do not support these GPUs and Basalt OS does not package NVIDIA's closed kernel module; nouveau drives them |
 | older (470 branch and before) | nouveau drives it |
 | not in the list | nothing is recommended (the GPU may be newer than the driver) |
 
-The driver is offered only when `basalt-nonfree-release` can be installed:
-it is installed already, or an enabled repository offers it (dnf's cached
-metadata, read without network). Until the basalt-nonfree repository is
-published, `basalt drivers` reports the action `unavailable` ("Driver
-installation is coming soon"), proposes nothing, and the desktop page says
-that driver installation is coming soon, without an Install button.
+The driver is offered only when an install can work, and `basalt drivers`
+checks that before it proposes anything:
+
+1. `basalt-nonfree-release` can be installed: it is installed already, or
+   an enabled repository offers it (dnf's cached metadata, read without
+   network).
+2. The channel answers and has the driver. The channel follows the
+   system: `basalt-nonfree-testing` on a system that follows
+   `basalt-testing` (turned on by the person, or by the installer of a
+   testing image) or where `basalt-nonfree-testing` is already on,
+   `basalt-nonfree` otherwise. dnf reads that repository alone, with its
+   signature checks and without skipping it when it does not answer
+   (`dnf repoquery --repo=<channel>`; root's report and `basalt drivers`
+   need the network for it).
+3. The channel has the module for the running kernel, and no installed
+   kernel is newer than the kernel `kmod-nvidia-open` follows (the driver
+   would hold it, so dnf would refuse the install).
+
+Otherwise `basalt drivers` reports the action `unavailable` with a reason
+and says what to do; nothing is proposed and nothing changes:
+
+| Reason | What it says |
+|---|---|
+| `no-definition` | no enabled repository offers `basalt-nonfree-release`: driver installation is coming soon |
+| `repo-not-published` | the channel's repository is not published (404); on a stable system, when `basalt-nonfree-testing` has the driver, how to turn that channel on |
+| `repo-unreachable` | the repository did not answer (dnf's error): check the network and ask again |
+| `packages-missing` | the channel lacks the driver package, `basalt-nvidia` or `kmod-nvidia-open` |
+| `no-module` | no NVIDIA module for your kernel yet: wait for it (ask again later; nouveau keeps working), or, when an older installed kernel has a module, start that kernel and remove the newer one first |
+| `kernel-newer` | an installed kernel is newer than the one the driver follows: wait for its module, or remove that kernel first |
+
+The desktop page shows the same notes, without an Install button.
 
 On a machine with a 580 branch GPU, RPM Fusion's `akmod-nvidia-580xx`
 builds the closed module on the machine; with Secure Boot on it needs your
@@ -97,15 +122,21 @@ The install is the assistant's `driver.install` action (assistant.md). It
 takes a snapshot, then runs exactly:
 
 ```
+basalt __drivers check <channel> <running kernel> display
 dnf -y install basalt-nonfree-release
-dnf config-manager setopt basalt-nonfree.enabled=1
-dnf -y install --skip-unavailable nvidia-driver kmod-nvidia-open-<running kernel>
+dnf config-manager setopt <channel>.enabled=1
+dnf -y install nvidia-driver kmod-nvidia-open-<running kernel>
 basalt-nvidia arm
 ```
 
-(`nvidia-driver-compute` on a system without a graphical target.) The
-proposal carries the SHA-256 of the Agreement that was shown; the assistant
-refuses any other value. The packages also take their own snapshots before
+(`nvidia-driver-compute` and `compute` on a system without a graphical
+target.) The first step reads the channel again, as `basalt drivers` did,
+and stops the apply with the reason before anything changes; the dnf
+install fails on a missing package instead of skipping it. The proposal
+carries the channel, the SHA-256 of the Agreement that was shown (the
+assistant refuses any other value) and, for `basalt-nonfree-testing`, the
+consent to preview builds the person gave when the system started to
+follow a testing channel. The packages also take their own snapshots before
 and after the transaction, like every dnf transaction.
 
 Requirement: with Secure Boot on, the Basalt kernel module CA must be
@@ -193,6 +224,18 @@ default boot entry without its signed module. Two layers make sure of it:
 
 `basalt drivers` and the desktop show a held kernel. The cost of the hold:
 a kernel update, security fixes included, waits for its module.
+
+Both layers come with the driver: before it is installed nothing holds a
+kernel. A new install takes the newest kernel of Fedora's `updates`
+repository, and so does every update of a system without the driver. When
+that kernel has no module yet, `basalt drivers` says so (`no-module`) and
+offers no install, which could not succeed. So the modules must be
+published as soon as Fedora publishes a kernel, best while it is still in
+`updates-testing`: `scripts/release/nonfree-kernels.sh`, run every six
+hours by the workflow `.github/workflows/nonfree-kernels.yml`, reads
+Fedora's kernels and the published channels and fails when the newest
+stable kernel has no module, or `kmod-nvidia-open` does not follow it
+(publishing.md).
 
 ## Laptops with two GPUs
 
