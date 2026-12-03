@@ -7,6 +7,11 @@
 #   packages/basalt-installer/tests/install-test.sh tui        install via the text installer (serial)
 #   packages/basalt-installer/tests/install-test.sh gui        install via the graphical installer (screenshots)
 #   packages/basalt-installer/tests/install-test.sh hold       boot the live ISO and keep it running (debugging)
+#   packages/basalt-installer/tests/install-test.sh dualboot-home
+#                                                            install next to another partition, adopting a LUKS
+#                                                            /home with FILES (300000) small files: the /home is
+#                                                            left as it was, the relabel takes seconds
+#                                                            (OLD_WALK=FILE also times the pre-0.2.5 scan)
 #   packages/basalt-installer/tests/install-test.sh kickstart  the same checks on a kickstart install of the same
 #                                                            repository (scripts/iso.sh build with SITE_DIR), for comparison
 #
@@ -70,6 +75,28 @@ run_vm() {
   return "$rc"
 }
 
+run_dualboot_home() {
+  local vmdir="$BUILD_DIR/installer-test/dualboot-home" rc=0 extra=()
+  [[ -f "$iso" ]] || die "no lab ISO at $iso (install-test.sh iso)"
+  [[ -c /dev/kvm ]] || die "no /dev/kvm"
+  sudo rm -rf "$vmdir"
+  mkdir -p "$vmdir"
+  if [[ -n "${OLD_WALK:-}" ]]; then
+    mkdir -p "$vmdir/extra" && cp "$OLD_WALK" "$vmdir/extra/oldwalk" && chmod 0755 "$vmdir/extra/oldwalk"
+    extra=(-v "$vmdir/extra:/extra:ro")
+  fi
+  log "installer dual boot /home test in $FEDORA_IMAGE (logs: $vmdir/logs)"
+  $PODMAN run --rm --name basalt-inst-test-dualboot-home --network=host --security-opt label=disable --device /dev/kvm \
+    -v "$tests:/t:ro" -v "$iso:/vm/live.iso:ro" -v "$REPO_DIR:/repo:ro" -v "$LAB_DIR/keys:/keys:ro" "${extra[@]}" \
+    -v "$vmdir:/work" -e REPO_PORT="$REPO_PORT" -e HOST_OWNER="$(id -u):$(id -g)" \
+    -e FILES="${FILES:-300000}" -e MAX_RELABEL="${MAX_RELABEL:-120}" -e INSTALL_TIMEOUT="${INSTALL_TIMEOUT:-3600}" \
+    -e VM_MEMORY_MB="${VM_MEMORY_MB:-4096}" -e VM_VCPUS="${VM_VCPUS:-4}" \
+    "$FEDORA_IMAGE" /t/vm-dualboot-home-test.sh || rc=$?
+  # The disks hold the lab install.
+  sudo rm -rf "$vmdir/state"
+  return "$rc"
+}
+
 run_kickstart() {
   local vmdir="$BUILD_DIR/installer-test/kickstart" ks_iso rc=0
   ks_iso="$BUILD_DIR/iso/$(iso_name server "netinst-$SITE_NAME").iso"
@@ -93,5 +120,6 @@ case "${1:-}" in
   kickstart) run_kickstart ;;
   iso) build_iso ;;
   tui | gui | hold) run_vm "$1" ;;
-  *) sed -n '2,24p' "$0"; exit 2 ;;
+  dualboot-home) run_dualboot_home ;;
+  *) sed -n '2,29p' "$0"; exit 2 ;;
 esac
