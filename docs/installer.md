@@ -187,7 +187,8 @@ boot); every frontend offers them and the plan records them.
   boot, or also the TPM when chosen; the passphrase slot stays) and fstab,
   creates only the new user's directory and labels only that directory
   (and the /home mount point) for SELinux: the other files keep their
-  contents, owners and labels.
+  contents, owners, labels, attributes and change times. The relabel of
+  the new system never walks that /home (see What an installation does).
 
 ## What an installation does
 
@@ -239,6 +240,36 @@ lists them all. In order:
    cross into another file system on its own; append-only and immutable
    files lose that attribute for the relabel and get it back), then
    everything is unmounted and closed.
+
+The relabel and the attribute scan before it follow one rule: they visit
+the new system only. setfiles is given the system's starting points (`/`,
+`/boot`, `/.snapshots`, every subvolume, and `/home` only when this
+installation created and encrypted it) and does not cross into another
+file system. Before it runs, the engine clears the append-only and
+immutable attributes that would make setfiles fail (the assistant's audit
+log), and that scan walks the same starting points, each without leaving
+its own file system (`KeepAttrsIn`), and never enters `/boot/efi`,
+`/proc`, `/sys`, `/dev`, `/run` or an adopted /home, which are also named
+as never to be entered (`KeepAttrsSkip`). An adopted /home is therefore
+never walked: only the new user's directory is labeled (`restorecon -R`)
+and the mount point itself (`restorecon` without `-R`). The safety check
+refuses a plan whose relabel or scan would reach further into it. Before
+0.2.5 the scan walked the whole target, adopted /home included, opening
+every file: hours on a home with millions of files, with no output.
+
+The attributes are put back when the step ends, whether it succeeded,
+failed or was cancelled (Cancel, SIGINT or SIGTERM to `basalt-installer
+install`, or stopping `basalt-installer-api.service`, which cancels the
+installation and waits for its rollback). A power loss during that step
+cannot be handled: the install log lists every file whose attribute was
+cleared, with the `chattr` command that restores it. Those files are part
+of the new, unfinished system, which a new installation formats.
+
+Long steps show that they run: the scan reports its count every 5
+seconds, setfiles prints its count of labeled files (`-p`, shown every 10
+seconds), the engine prints a line when a command has been silent for 30
+seconds, and the text and graphical installers show how long the current
+step has been running.
 
 ## The recovery key
 
@@ -541,6 +572,18 @@ Nothing is vendored into the repository.
   the lab ISO's debug shell (`basalt.inst.debug-shell`,
   `tests/liveshell.py`): it must be enforcing with 0 AVC denials for the
   whole installation, or the test fails.
+- Dual boot with an adopted /home (`install-test.sh dualboot-home`): the
+  lab ISO's root shell gives the target disk another system's partition
+  and free space and makes a second disk a LUKS2 /home with 300000 small
+  files, one immutable and one append-only; the installation goes next to
+  the other partition and adopts that /home with a new user in
+  `/home/<name>-basalt`. The test checks that the relabel step stays
+  under `MAX_RELABEL` seconds, that every existing entry of the /home
+  keeps its inode, change time, label, owner, mode and attributes, that
+  the new directory is the user's and labeled `user_home_dir_t`, that no
+  `/.autorelabel` is left for the first boot, and that the other
+  partition is intact. `OLD_WALK` times the pre-0.2.5 scan for
+  comparison.
 
 ## Translations
 
