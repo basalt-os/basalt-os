@@ -107,6 +107,19 @@ def main():
     r = Run(sh, a.out)
 
     log("waiting for the live system's root shell")
+    # Type nothing before the shell is there: the same port shows the
+    # firmware and the GRUB menu first, and a key there stops the countdown.
+    sh.s.settimeout(1)
+    seen, end = b"", time.time() + 900
+    while time.time() < end and not re.search(rb"(\]#|root@[^\s]*[:\s]).{0,40}$", seen[-300:], re.S):
+        try:
+            data = sh.s.recv(65536)
+            if not data:
+                raise SystemExit("the shell port closed")
+            seen += data
+        except OSError:
+            pass
+    sh.s.settimeout(0.5)
     for _ in range(200):
         rc, _ = sh.run("systemctl is-system-running --wait >/dev/null; test -b /dev/vda && test -b /dev/vdb", timeout=30)
         if rc == 0:
