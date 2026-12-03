@@ -324,7 +324,7 @@ skip_if_unavailable=False
 EOF
 }
 
-# run_step DESCRIPTION CMD...: print the command; with --apply, run it.
+# run_step DESCRIPTION COMMAND [ARG]: print the command; with --apply, run it.
 APPLY=0
 run_step() {
   local what="$1"
