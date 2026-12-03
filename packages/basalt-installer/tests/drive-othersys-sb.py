@@ -189,7 +189,8 @@ def main():
         lines.append("NOTE " + what)
         log(what)
 
-    con = Console(a.console)
+    # The console socket is opened only for the reboot: a connected socket
+    # that nobody reads stalls the guest's serial port (QEMU waits for it).
     sh = Shell(a.shell)
     log("waiting for the live system's root shell")
     wait_prompt(sh)
@@ -220,6 +221,7 @@ def main():
     note(f"entry '{title}' is item {index} of the menu (0-based, {nbls.strip()} BLS entries)")
 
     log("rebooting into the installed system (vda, the newest firmware entry)")
+    con = Console(a.console)
     con.pump(1)
     con.buf = b""
     sh.run("systemctl reboot", timeout=5)
