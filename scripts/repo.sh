@@ -77,12 +77,14 @@ case "${1:-}" in
     mkdir -p "$bin" "$src"
     if [[ $# -gt 0 ]]; then files=("$@"); else mapfile -t files < <(find "$RPM_DIR" -maxdepth 1 -name '*.rpm'); fi
     [[ ${#files[@]} -gt 0 ]] || die "no RPMs to publish (scripts/build-rpms.sh)"
-    # Development builds (version ^dev) belong in the basalt-dev
-    # repository only (scripts/dev/dev-repo.sh), never in one signed with
-    # another key.
+    # Development builds (version ^dev, or release .0.dev<time>.g<commit>
+    # for a package that keeps its upstream version) belong in the
+    # basalt-dev repository only (scripts/dev/dev-repo.sh), never in one
+    # signed with another key.
     if [[ "$REPO_KEY_NAME" != RPM-GPG-KEY-basalt-dev ]]; then
       for f in "${files[@]}"; do
-        [[ "$(basename "$f")" != *'^dev'* ]] || die "$(basename "$f") is a development build: only basalt-dev takes it"
+        ! basename "$f" | grep -qE '\^dev|\.0\.dev[0-9]{14}\.g[0-9a-f]{12}' ||
+          die "$(basename "$f") is a development build: only basalt-dev takes it"
       done
     fi
     for f in "${files[@]}"; do

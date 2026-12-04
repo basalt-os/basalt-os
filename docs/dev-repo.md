@@ -8,8 +8,9 @@ through the release signer and the public basalt-testing repository.
 
 It is not a release channel. Nothing in it is published, it is never
 mirrored, and no Basalt OS package or image refers to it. The release
-signer (`scripts/release/sign.sh`) refuses a package whose version has
-`^dev`, and `scripts/repo.sh publish` refuses one for any repository but
+signer (`scripts/release/sign.sh`) refuses a package that carries a dev
+mark (`^dev` in the Version, or `.0.dev<time>.g<commit>` in the Release),
+and `scripts/repo.sh publish` refuses one for any repository but
 basalt-dev, so a dev build copied into a release directory stops there.
 
 ## Trust model
@@ -99,6 +100,50 @@ installed system reads them) and refuses one that does not sort higher;
 `--base VERSION` sets the part before the caret by hand,
 `--no-published-check` skips the comparison (offline builds).
 
+### Packages that wrap a pinned upstream release
+
+Some packages of the basalt-os tree build an upstream release whose
+version their `build.sh` pins together with the archive's SHA-256, and
+check against the spec: scenefx (Fedora's package plus upstream fixes),
+swayfx and basalt-voice-piper. Their Version is the upstream one (a
+literal, or a `%global` of the spec such as `%{tag}`), and their build
+script refuses any other, so a dev build keeps it and carries the mark in
+the Release instead:
+
+```
+<spec's Release>.0.dev<UTC build time>.g<commit>%{?dist}
+```
+
+for example `scenefx-0.5-2.0.dev20261204120000.g3b0d9b7c1e2f.fc44` or
+`basalt-voice-piper-1.8.0-1.0.dev20261204120000.g3b0d9b7c1e2f.fc44`.
+`build` finds these packages itself: the spec's Version, with the spec's
+`%global` and `%define` macros expanded, is the value of a variable that
+`packages/NAME/build.sh` sets, and that script checks a SHA-256
+(`sha256sum -c`). A build script that pins only a part of the package
+(basalt-llm's llama.cpp, basalt-voice's whisper.cpp) does not count:
+those packages keep the caret scheme. `--base` does not apply to them.
+
+The `0` segment is there because rpm sorts a number above letters but
+compares letters with letters: `2.dev...` would sort below `2.fc44`
+("dev" before "fc"), `2.0.dev...` sorts above it.
+
+| Comparison | Result |
+|---|---|
+| Fedora's `scenefx-0.5-1.fc44` and the dev build `0.5-2.0.dev...` | the dev build is newer: `dnf upgrade` replaces Fedora's package |
+| the same Version-Release, `0.5-2.fc44` (ours once released, or a Fedora update) | the dev build is newer: it stays installed |
+| a `Requires: scenefx >= 0.5-2` (swayfx 0.6-2) | satisfied by the dev build |
+| two dev builds | the later build time is newer |
+| the dev build and `0.5-3.fc44`, `0.5-2.1.fc44`, `0.5.1-1.fc44` or `0.6-1.fc44` | the release is newer: `dnf upgrade` takes it |
+| the dev build and Fedora's `0.5-1.fc44` after `disable` | `dnf distro-sync` moves back to the newest released build, a downgrade |
+
+The second row is the counterpart of the caret scheme's last row: the
+official build of the very Release the dev build was made from does not
+replace it. Return to the released packages with `disable --apply`, or
+build again once the spec's Release has moved on. Here the published
+comparison also reads Fedora's repositories (fedora, updates): a dev build
+of a package Fedora ships must sort above Fedora's, or it would never be
+installed.
+
 ## Build host
 
 Needs podman (rootful, `sudo podman` by default, as for the other build
@@ -112,7 +157,7 @@ scripts), rpm, gpg, git and openssl. Everything lives under
 | `repo/<releasever>/source/` | source packages |
 | `repo/RPM-GPG-KEY-basalt-dev` | the public key |
 | `git/<component>/` | a cache of each component's source repository (`git/basalt-os/` for the packages of the basalt-os tree) |
-| `builds.tsv`, `logs/` | one line per build (time, component, version, commit, ref, source), build logs |
+| `builds.tsv`, `logs/` | one line per build (time, component, version, commit, ref, source; the version is Version-Release for a build marked in its Release), build logs |
 
 ```sh
 scripts/dev/dev-repo.sh key                                         # once; prints the fingerprint
@@ -120,10 +165,17 @@ scripts/dev/dev-repo.sh build basalt-shell --ref feat/some-branch   # a branch, 
 scripts/dev/dev-repo.sh build cotty --ref ~/src/cotty               # a local clone, at its HEAD (committed work only)
 scripts/dev/dev-repo.sh build basalt-assistant --ref feat/some-branch  # a package of the basalt-os tree, at a branch of basalt-os
 scripts/dev/dev-repo.sh build --changed --ref feat/some-branch      # every basalt-os package the branch changes
+scripts/dev/dev-repo.sh build scenefx --ref fix/some-branch --wait  # queue behind a build that is running
 scripts/dev/dev-repo.sh list
 scripts/dev/dev-repo.sh prune --keep 3
 scripts/dev/dev-repo.sh verify
 ```
+
+`build` and `prune` take a lock on `BASALT_DEV_HOME`, so two runs never
+sign or index the repository at the same time. Without `--wait` a second
+run fails at once and says so; with `--wait` it waits until the other run
+ends, with `--wait=SECONDS` up to that many seconds. A waiting build has
+fetched nothing yet: it builds the ref as it is when it gets the lock.
 
 Components from their own repositories: `basalt-shell` (with
 basalt-desktop, basalt-greeter and their subpackages) and `cotty` (with
@@ -143,18 +195,33 @@ case `build` refuses it and says why:
 - it ships dnf repository definitions or keys (`*.repo` files:
   basalt-release, basalt-nonfree-release), since a dev build would change
   what the machine trusts;
-- it builds kernel modules, or belongs to the non-free driver set or the
-  lab fixtures (`packages/nvidia`, `packages/lab`, `kmod-*`): modules need
-  the release module signing key, and those packages live in basalt-nonfree;
-- its Version is not a literal in the spec but comes from build time data
-  (basalt-knowledge, basalt-vsm-planner, basalt-audit-suite, swayfx), or
-  its Release is not a plain number with `%{?dist}`.
+- it builds kernel modules, or belongs to the NVIDIA driver set
+  (`packages/nvidia`: basalt-nvidia, `kmod-*` and the rest): under Secure
+  Boot the kernel loads only modules signed with a key it trusts, the
+  NVIDIA modules are signed with the basalt-nonfree module signing key,
+  and that key lives only on the release signer (docs/key-ceremony.md),
+  never on a build host. A dev build could only carry unsigned modules,
+  which the kernel refuses, or modules signed with another key, which
+  would have to be enrolled as a machine owner key and would then be
+  trusted for every module. basalt-nvidia ships the module signing
+  certificate itself, so a dev build of it would change which modules the
+  machine trusts. Those packages ship in basalt-nonfree; test them with
+  the release flow (docs/nvidia.md). The lab fixtures (`packages/lab`) are
+  not packages;
+- its Version is not a literal in the spec and no `build.sh` of its own
+  pins it, so it comes from build time data (basalt-knowledge,
+  basalt-vsm-planner: data packages of `scripts/data-package.sh`), or its
+  Release is not a plain number with `%{?dist}`.
+
+`scripts/dev/tests/dev-repo-test.sh` (run by `make ci-lint`) checks the
+ordering of both schemes with rpm's own comparison, which packages get
+which scheme, the refusals and the lock.
 
 `--ref` names a branch, tag or commit of basalt-os (fetched from
 `https://github.com/basalt-os/basalt-os.git`, or from `--src DIR|URL`),
 or a path to a local clone, built at its HEAD. The build checks the
 commit out in a throwaway tree under `BASALT_DEV_HOME/tmp`, writes the dev
-version into that tree's spec and runs the package's own
+version (or the dev Release) into that tree's spec and runs the package's own
 `packages/NAME/build.sh` from the same tree (as `scripts/build-rpms.sh`
 does), or, for a package with no build script, rpmbuild on the spec with
 every file next to it as a source and `tree/` as the tarball (as
@@ -237,7 +304,8 @@ scripts/dev/dev-repo.sh disable --apply
 ```
 
 sets `enabled=0` in `basalt-dev.repo` and runs `sudo dnf distro-sync
---refresh` for the installed packages with a dev version, which moves each
+--refresh` for the installed packages with a dev mark (in the Version or
+the Release), which moves each
 of them to the newest version the enabled repositories have (a downgrade to
 the released build; dnf asks first). `enable --apply` turns the repository
 on again. A package that exists only in basalt-dev has no released version
