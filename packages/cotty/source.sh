@@ -34,6 +34,12 @@ cotty_fetch() {
   COTTY_EPOCH="$(git -C "$work/git" show -s --format=%ct "$COTTY_COMMIT")"
   when="$(TZ=UTC date -u -d "@$COTTY_EPOCH" +%Y%m%d%H%M%S)"
   COTTY_VERSION="$COTTY_VERSION_BASE~git$when.${COTTY_COMMIT:0:12}"
+  # Development builds (scripts/dev/dev-repo.sh) set their own version;
+  # release builds refuse the override.
+  if [[ -n "${COTTY_VERSION_OVERRIDE:-}" ]]; then
+    [[ "$COTTY_VERSION_OVERRIDE" =~ ^[0-9][0-9A-Za-z.+~^]*$ ]] || die "bad COTTY_VERSION_OVERRIDE: $COTTY_VERSION_OVERRIDE"
+    COTTY_VERSION="$COTTY_VERSION_OVERRIDE"
+  fi
   # tar.umask 022: files 0644 and directories 0755 (git's default 0002 gives
   # group-writable modes that lintian flags in /usr/share/doc).
   git -C "$work/git" -c tar.umask=022 archive --format=tar.gz --prefix="cotty-$COTTY_VERSION/" \

@@ -103,6 +103,7 @@ eval/                        shared evaluation suite: labeled decision cases, tr
 packages/lab/                test fixtures for the lab (never published)
 kickstart/basalt-server.ks   the installer profile
 scripts/                     build-rpms.sh, repo.sh (signed repository), iso.sh (installer ISO)
+scripts/dev/dev-repo.sh       basalt-dev: unreleased builds for a developer's own machine, dev key (docs/dev-repo.md)
 scripts/lab/                 local VM lab: keys, network, repository server, install and tests
 docs/                        design, lab, milestone reports; docs/security/ the security model and controls catalog
 archive/bootc/               an earlier image-based (bootc) prototype, kept for reference
@@ -178,6 +179,14 @@ snapshots" in the GRUB menu and boot the snapshot taken before that update.
 It starts read-only with your data mounted; `basalt-rollback` keeps it, and
 the next reboot is back to normal. Release upgrades use `dnf system-upgrade`
 (see the design document).
+
+## Development builds
+
+To try a branch of a component (the desktop shell, cotty) on your own
+Basalt OS machine before it is released, build it into `basalt-dev`, a
+local repository signed with a development key, and let dnf take it from
+there: see [docs/dev-repo.md](docs/dev-repo.md). Only for your own
+machines; the release repositories and the release key are not involved.
 
 ## Lab
 

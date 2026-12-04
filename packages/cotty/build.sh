@@ -8,7 +8,8 @@
 #
 # COTTY_SRC=DIR|BUNDLE builds offline from a local clone or a git bundle
 # instead of fetching (the pinned commit must be there; COTTY_COMMIT_OVERRIDE
-# changes the pin). Neither is allowed in a release build. The Go modules
+# changes the pin; COTTY_VERSION_OVERRIDE replaces the snapshot version, for
+# development builds). None of them is allowed in a release build. The Go modules
 # are vendored in the container (go mod vendor, checked against go.sum) into
 # a second source archive, so rpmbuild runs without network.
 #
