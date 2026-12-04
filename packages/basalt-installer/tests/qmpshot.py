@@ -47,6 +47,41 @@ class QMP:
             return f"unknown ({e})"
 
 
+# QEMU key codes for typing text on the guest's keyboard (US layout).
+_SHIFTED = {"_": "minus", "$": "4", "{": "bracket_left", "}": "bracket_right", ":": "semicolon", "(": "9", ")": "0",
+            '"': "apostrophe", "!": "1", "@": "2", "#": "3", "%": "5", "&": "7", "*": "8", "+": "equal", "<": "comma",
+            ">": "dot", "?": "slash", "|": "backslash", "~": "grave_accent", "^": "6"}
+_PLAIN = {" ": "spc", "-": "minus", "=": "equal", "[": "bracket_left", "]": "bracket_right", "/": "slash", ".": "dot",
+          ",": "comma", ";": "semicolon", "'": "apostrophe", "\\": "backslash", "`": "grave_accent", "\n": "ret"}
+
+
+def keys_for(ch):
+    """The QMP send-key list for one character."""
+    def k(code):
+        return {"type": "qcode", "data": code}
+    if ch.isalpha() and ch.isascii():
+        return [k("shift"), k(ch.lower())] if ch.isupper() else [k(ch)]
+    if ch.isdigit():
+        return [k(ch)]
+    if ch in _PLAIN:
+        return [k(_PLAIN[ch])]
+    if ch in _SHIFTED:
+        return [k("shift"), k(_SHIFTED[ch])]
+    raise ValueError(f"no key for {ch!r}")
+
+
+def type_keys(qmp, text, pause=0.06):
+    """Type text on the guest's keyboard (PS/2 or USB, through QEMU)."""
+    for ch in text:
+        qmp.cmd("send-key", keys=keys_for(ch))
+        time.sleep(pause)
+
+
+def press(qmp, key, pause=0.5):
+    qmp.cmd("send-key", keys=[{"type": "qcode", "data": key}])
+    time.sleep(pause)
+
+
 def ppm_to_png(ppm, png):
     with open(ppm, "rb") as f:
         data = f.read()

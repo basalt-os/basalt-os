@@ -11,8 +11,8 @@ liveshell.py) in a VM with two disks: vda (serial basalt-disk) and vdb
 
 1. vdb becomes a LUKS2 /home with a user's directory (uid 1000).
 2. First installation on the whole of vda (encrypted, TPM), adopting that
-   /home with a new user in /home/lab-basalt. When it reaches the SELinux
-   relabel (late: the firmware entry, the user and its directory exist),
+   /home with a new user in /home/lab-basalt. When it reaches the
+   initramfs build (late: the firmware entry, the user and its directory exist),
    the VM is reset, as a power loss would: three partitions are left and
    no free space.
 3. The live ISO boots again. Second installation reusing the leftover
@@ -132,20 +132,22 @@ finish: none
 
     # --- the first installation, cut off --------------------------------------------------
     put_plan("plan1.yaml", plan("{disk: /dev/vda, wipe: true}"))
-    log("first installation (whole disk), to be cut off at the relabel")
-    do("nohup basalt-installer install --plan /root/plan1.yaml --confirm basalt-disk --no-finish "
-       "--recovery-key-out /root/key1.txt > /root/install1.out 2>&1 < /dev/null & echo started")
+    log("first installation (whole disk), to be cut off while it builds the initramfs")
+    do("(basalt-installer install --plan /root/plan1.yaml --confirm basalt-disk --no-finish "
+       "--recovery-key-out /root/key1.txt > /root/install1.out 2>&1; echo $? > /root/install1.done) < /dev/null > /dev/null 2>&1 & echo started")
+    # The initramfs build (dracut, tens of seconds) comes after the firmware
+    # entry, the user and its directory, and the TPM enrollment of the
+    # adopted /home: late, as the owner's interrupted installation was.
     t0, step = time.time(), ""
     while time.time() - t0 < a.install_timeout:
-        _, out = sh.run("grep -o '^\\[[0-9]*/[0-9]*\\] .*' /root/install1.out | tail -1", timeout=20)
-        step = out.strip().splitlines()[-1] if out.strip() else ""
-        if "Label every file for SELinux" in step:
+        _, out = sh.run("grep -o '^\\[[0-9]*/[0-9]*\\] .*' /root/install1.out | tail -1; cat /root/install1.done 2>/dev/null", timeout=20)
+        lines_ = [x for x in out.strip().splitlines() if x.strip()]
+        step = next((x for x in reversed(lines_) if x.startswith("[")), "")
+        if "Build the initramfs" in step or (lines_ and not lines_[-1].startswith("[")):
             break
-        if re.search(r"rollback|failed", step, re.I):
-            break
-        time.sleep(5)
+        time.sleep(1)
     note(f"first installation cut off at: {step}")
-    check("Label every file for SELinux" in step, "the first installation reached a late step (the relabel)")
+    check("Build the initramfs" in step, "the first installation reached a late step (the initramfs build)")
     time.sleep(3)
     q.cmd("system_reset")
     log("reset: the live ISO boots again")

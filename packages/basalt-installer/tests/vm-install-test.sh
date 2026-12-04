@@ -15,7 +15,7 @@
 #    MODE=gui: tests/drive-gui.py clicks through the graphical installer
 #    (QMP pointer and keyboard), taking a screenshot of every page.
 #    MODE=gui2: the same on a virtio GPU with two heads (1280x800 and, forced
-#    on by the lab ISO's video=Virtual-2:e, 1024x768): the installer must
+#    on at 1024x768 by the lab ISO's video=Virtual-2:1024x768e): the installer must
 #    take one display and turn the other off; screenshots of both heads,
 #    and of the old behavior (cage across both) through a drop-in.
 # 3. The checks of the kickstart boot test (scripts/ci/vm-test.sh) run on

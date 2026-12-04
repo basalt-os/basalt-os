@@ -61,9 +61,11 @@ repos:
     installed_url: http://10.0.2.2:$REPO_PORT
 finish: poweroff
 EOF
-  # video=Virtual-2:e: the second head of a two-head virtio GPU (gui2) is
-  # connected; no such connector exists in the other tests.
-  LIVE_PLANS="$plans" LIVE_NAME=lab LIVE_TIMEOUT=3 LIVE_CMDLINE="basalt.inst.debug-shell video=Virtual-2:e" \
+  # video=Virtual-2:1024x768e: the second head of a two-head virtio GPU
+  # (gui2) is connected, at 1024x768 (QEMU reports no mode for it, and the
+  # compositor would take the largest one it lists); no such connector
+  # exists in the other tests.
+  LIVE_PLANS="$plans" LIVE_NAME=lab LIVE_TIMEOUT=3 LIVE_CMDLINE="basalt.inst.debug-shell video=Virtual-2:1024x768e" \
     "$REPO_ROOT/packages/basalt-installer/live/build-live.sh"
   rm -rf "$plans"
 }
