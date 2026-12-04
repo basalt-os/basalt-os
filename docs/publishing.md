@@ -145,7 +145,9 @@ which asks for their consent to preview builds.
 `build.sh` builds every package from a clean checkout of a commit:
 `scripts/build-rpms.sh` (with `basalt-nonfree-release`, whose
 repository must point at https://obpkg.org/basalt-nonfree and be off,
-and `basalt-models`, the desktop's consented model downloads), `basalt-llm`, `swayfx` (the desktop session's
+and `basalt-models`, the desktop's consented model downloads), `basalt-llm`, `scenefx` (Fedora's scenefx
+plus upstream fixes not in a release yet, built before swayfx, which
+requires it), `swayfx` (the desktop session's
 compositor: SwayFX from its pinned release archive, Provides and
 Conflicts with Fedora's sway, no Obsoletes, so switching stays explicit
 with `dnf swap`), and the data packages

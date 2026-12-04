@@ -16,7 +16,7 @@
 
 Name:           swayfx
 Version:        %{tag}
-Release:        1%{?dist}
+Release:        2%{?dist}
 Summary:        Sway with eye candy: rounded corners, shadows, blur, dimming
 License:        MIT
 URL:            https://github.com/WillPower3309/swayfx
@@ -51,6 +51,9 @@ Provides:       sway = %{sway_base}-%{release}
 Conflicts:      sway
 # A session needs a GPU driver stack and polkit; X11 apps need XWayland.
 Requires:       mesa-dri-drivers
+# scenefx 0.5-1 crashes the compositor when a layer's blur mask is cleared
+# (packages/scenefx carries the upstream fix): never run on an older one.
+Requires:       scenefx%{?_isa} >= 0.5-2
 Requires:       polkit
 Recommends:     xorg-x11-server-Xwayland
 Recommends:     (qt6-qtwayland if qt6-qtbase-gui)
@@ -99,5 +102,9 @@ rm -f %{buildroot}%{_datadir}/wayland-sessions/sway.desktop
 %{zsh_completions_dir}/_sway*
 
 %changelog
+* Fri Dec 04 2026 Basalt OS developers - 0.6-2
+- Require scenefx 0.5-2 or later (NULL dereference when a layer's blur
+  transparency mask is cleared crashed the session).
+
 * Sun Oct 04 2026 Basalt OS developers - 0.6-1
 - SwayFX 0.6 (sway 1.11 base) on Fedora's wlroots 0.20 and scenefx 0.5.
