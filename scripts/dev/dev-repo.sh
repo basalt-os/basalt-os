@@ -327,6 +327,15 @@ inrepo_dirs() {
   done
 }
 
+# inrepo_components TREE: every component a build accepts, on one line.
+inrepo_components() {
+  local c
+  { printf '%s\n' basalt-shell cotty
+    for c in $(inrepo_dirs "$1"); do
+      if [[ -z "$(inrepo_refusal "$1" "$c")" ]]; then printf '%s\n' "$c"; fi
+    done; } | sort -u | paste -sd' '
+}
+
 # inrepo_refusal TREE NAME: why packages/NAME of TREE is not a dev
 # component; nothing when it is one.
 inrepo_refusal() {
@@ -338,11 +347,10 @@ inrepo_refusal() {
   if [[ ! -f "$spec" ]]; then
     other="$(find "$t/packages" -mindepth 2 -maxdepth 3 -name "$n.spec" -printf '%P\n' 2>/dev/null | head -1)"
     case "$n:$other" in
-      kmod-* | *nvidia* | *:nvidia/* | *:lab/*)
+      kmod-* | *nvidia* | *:lab/*)
         printf 'kernel modules and the non-free driver set (packages/nvidia, packages/lab) need the release module signing key and the basalt-nonfree repositories: out of scope for basalt-dev' ;;
       *:?*) printf 'packages/%s is built by a release script of its own, not as a dev component' "$other" ;;
-      *) printf 'no packages/%s/%s.spec: not a package of basalt-os (components: %s)' "$n" "$n" \
-           "$(printf '%s\n' basalt-shell cotty $(inrepo_dirs "$t" | while read -r c; do [[ -z "$(inrepo_refusal "$t" "$c")" ]] && echo "$c"; done) | sort -u | paste -sd' ')" ;;
+      *) printf 'no packages/%s/%s.spec: not a package of basalt-os (components: %s)' "$n" "$n" "$(inrepo_components "$t")" ;;
     esac
     return
   fi
