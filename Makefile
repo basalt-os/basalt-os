@@ -8,7 +8,7 @@ SHELL := /bin/bash
 S := scripts
 L := scripts/lab
 
-.PHONY: help rpms rpms-lab repo repo-verify iso-fetch iso all lint prompt-test upload-test clean \
+.PHONY: help rpms rpms-lab repo repo-verify iso-fetch iso all lint prompt-test upload-test appstream-test clean \
         lab-tools lab-keys lab-net lab-repo lab-repo-down lab-install lab-start lab-stop \
         lab-ssh lab-console lab-measure lab-sb-test lab-snapshot-test lab-rollback-test \
         lab-destroy lab-sb-keys lab-tang lab-mok-test lab-sb-custom-test lab-tang-test lab-kernels-test \
@@ -55,6 +55,9 @@ prompt-test: ## Tests of basalt-prompt (colors, NO_COLOR, root, SSH, non-interac
 
 upload-test: ## Tests of scripts/release/upload.sh against a local fake S3 endpoint (needs the AWS CLI)
 	scripts/release/tests/upload-test.sh
+
+appstream-test: ## Tests of the AppStream metadata and scripts/release/appstream-catalog.sh (needs appstream-compose, createrepo_c, rpm-build)
+	scripts/release/tests/appstream-test.sh
 
 clean: ## Remove build outputs in this tree
 	rm -rf build
