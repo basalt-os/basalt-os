@@ -892,11 +892,14 @@ func roleWords(e diag.PageEntry) string {
 	return "a snapshot"
 }
 
-// deleteActions are the snapshot.delete actions of nums, newest first (a
-// post before its pre), prepared (identities, expiry, roles).
+// deleteActions are the snapshot.delete actions of nums, oldest first (a
+// pre before its post), prepared (identities, expiry, roles). Each delete's
+// guard runs right before it: a post deleted first would leave its pre
+// without a post, an unfinished change, which its own guard then refuses
+// halfway through the pair.
 func (a *app) deleteActions(ctx context.Context, nums []int) ([]action.Action, error) {
 	sorted := append([]int(nil), nums...)
-	sort.Sort(sort.Reverse(sort.IntSlice(sorted)))
+	sort.Ints(sorted)
 	acts := make([]action.Action, 0, len(sorted))
 	for _, n := range sorted {
 		acts = append(acts, action.Action{Kind: action.SnapshotDelete, Params: map[string]string{"snapshot": strconv.Itoa(n)}})

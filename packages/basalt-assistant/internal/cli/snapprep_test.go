@@ -234,3 +234,35 @@ func TestKeepMigrate(t *testing.T) {
 		}
 	}
 }
+
+// A pair is deleted whole: each delete's guard runs right before it, in
+// the proposal's order, on the snapshots as they are then.
+func TestPairDeleteGuardsInApplyOrder(t *testing.T) {
+	withSnapSystem(t)
+	f := &btrfsFake{running: "309", deflt: "309"}
+	a, _, d := snapApp(t, []string{"snapshots", "page", "--json"}, f, 9)
+	ctx := context.Background()
+	acts, err := a.deleteActions(ctx, []int{2, 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, act := range acts {
+		cmds, err := act.Commands()
+		if err != nil {
+			t.Fatal(err)
+		}
+		g := cmds[0].Argv
+		o, err := parse(g[1:])
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.o = o
+		if err := a.snapshotsGuard(ctx); err != nil {
+			t.Fatalf("guard of snapshot %s after the deletes before it: %v", act.Params["snapshot"], err)
+		}
+		// snapper delete N
+		if err := os.RemoveAll(filepath.Join(d, "snap", act.Params["snapshot"])); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
