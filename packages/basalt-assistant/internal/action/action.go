@@ -53,7 +53,30 @@ const (
 	RiskAccept        = "risk.accept"        // record that an administrator accepts a security risk (Security and Activity)
 	RiskReview        = "risk.review"        // forget an accepted risk: it is shown as a warning again
 	DesktopFallback   = "desktop.fallback"   // the display manager: GDM while GNOME is the fallback, greetd (Basalt) again
+	DriverRemove      = "driver.remove"      // the NVIDIA driver and its modules removed, the basalt-nonfree channels off
+	MOKEnroll         = "mok.enroll"         // queue the Basalt kernel module CA for shim's MOK list (confirmed at the console)
 )
+
+// ModuleCAFile is that certificate on the system.
+var ModuleCAFile = "/usr/share/basalt/secureboot/basalt-module-ca.der"
+
+// CertCN is the common name in openssl x509 -subject output ("" when none).
+func CertCN(subject string) string {
+	_, cn, ok := strings.Cut(subject, "CN")
+	if !ok {
+		return ""
+	}
+	cn = strings.TrimLeft(cn, " =")
+	return strings.TrimSpace(strings.SplitN(cn, ",", 2)[0])
+}
+
+// ModuleCAName is the one certificate mok.enroll queues: the Basalt kernel
+// module CA that basalt-security ships (docs/secure-boot.md).
+const ModuleCAName = "basalt-module-ca"
+
+// reSHA512Crypt is a SHA-512 crypt hash with the default rounds, the form
+// mokutil --hash-file reads: the one-time password itself is never stored.
+var reSHA512Crypt = regexp.MustCompile(`^\$6\$[./0-9A-Za-z]{8,16}\$[./0-9A-Za-z]{86}$`)
 
 // FallbackPaths are the files desktop.fallback checks (tests move them):
 // GNOME's session and GDM's unit (both come with
@@ -400,6 +423,20 @@ func (a Action) Validate() error {
 		default:
 			return fmt.Errorf("channel %q (basalt-nonfree or basalt-nonfree-testing)", p["channel"])
 		}
+	case DriverRemove:
+		if p["driver"] != "nvidia" {
+			return fmt.Errorf("driver %q (only nvidia)", p["driver"])
+		}
+		if _, ok := driverPackages[p["variant"]]; !ok {
+			return fmt.Errorf("variant %q (display or compute)", p["variant"])
+		}
+	case MOKEnroll:
+		if p["cert"] != ModuleCAName {
+			return fmt.Errorf("certificate %q (only %s)", p["cert"], ModuleCAName)
+		}
+		if !reSHA512Crypt.MatchString(p["hash"]) {
+			return errors.New("hash is not a SHA-512 crypt hash of a one-time password")
+		}
 	case UpdateCheck:
 	case UpdateInstall:
 		if p["scope"] != "all" && p["scope"] != "security" {
@@ -562,6 +599,21 @@ func (a Action) Commands() ([]runner.Command, error) {
 				Description: "install " + pkg + " (NVIDIA's userspace, unmodified, and the signed open kernel modules; nouveau goes off) and the module for the running kernel " + p["kernel"]},
 			{Argv: []string{"basalt-nvidia", "arm"},
 				Description: "make the next start a trial: it checks the driver and goes back to nouveau if it fails"},
+		}, nil
+	case DriverRemove:
+		pkg := driverPackages[p["variant"]]
+		return []runner.Command{
+			{Argv: []string{"dnf", "-y", "remove", pkg, "basalt-nvidia", "kmod-nvidia-open*"},
+				Description: "remove " + pkg + ", basalt-nvidia and the NVIDIA kernel modules (nouveau is used again from the next start)"},
+			{Argv: []string{"dnf", "config-manager", "setopt", sources.ChanNonfree + ".enabled=0", sources.ChanNonfreeTesting + ".enabled=0"},
+				Description: "turn the basalt-nonfree channels off"},
+		}, nil
+	case MOKEnroll:
+		// The hash, never the password: basalt-secureboot hands it to
+		// mokutil --hash-file through a file under /run it removes again.
+		return []runner.Command{
+			{Argv: []string{"basalt-secureboot", "enroll-mok", "--yes", "--password-hash=" + p["hash"]},
+				Description: "ask shim to enroll the Basalt kernel module CA at the next start: the MokManager screen asks to confirm it with the one-time password"},
 		}, nil
 	case UpdateCheck:
 		// -y: dnf keeps the keys that check repository metadata in a
@@ -776,6 +828,25 @@ func (a Action) Verify(since time.Time) []Check {
 			{Description: "an installed kernel has the signed NVIDIA module", Argv: []string{"basalt-nvidia", "status", "--json"}, Absent: []string{`"kernels_with_module":""`}},
 			{Description: "the next start is a trial of the NVIDIA driver", Argv: []string{"basalt-nvidia", "status", "--json"}, Want: []string{`"mode":"trial"`}},
 		}
+	case DriverRemove:
+		pkg := driverPackages[p["variant"]]
+		return []Check{
+			{Description: pkg + " is not installed", Func: func(ctx context.Context, r runner.Reader) (bool, string) {
+				res := r.Read(ctx, "rpm", "-q", pkg, "basalt-nvidia")
+				return res.Code != 0 && !strings.Contains(res.Out, pkg+"-") && !strings.Contains(res.Out, "basalt-nvidia-"), firstLine(res.Out)
+			}},
+			{Description: "nouveau is used again from the next start", Argv: []string{"modprobe", "-c"}, Absent: []string{"blacklist nouveau"}},
+		}
+	case MOKEnroll:
+		return []Check{{Description: "the Basalt kernel module CA waits for its confirmation at the next start",
+			Func: func(ctx context.Context, r runner.Reader) (bool, string) {
+				cn := CertCN(r.Read(ctx, "openssl", "x509", "-inform", "DER", "-in", ModuleCAFile, "-noout", "-subject").Out)
+				res := r.Read(ctx, "mokutil", "--list-new")
+				if cn != "" && strings.Contains(res.Out, cn) {
+					return true, cn
+				}
+				return false, firstLine(res.Out)
+			}}}
 	case UpdateCheck:
 		return nil
 	case UpdateInstall:
@@ -980,4 +1051,42 @@ func (a Action) Describe() string {
 		parts[i] = c.Description
 	}
 	return strings.Join(parts, "; ")
+}
+
+// stepKeys name the commands of the actions the desktop follows step by
+// step (Settings, Additional drivers), in the order Commands returns them.
+var stepKeys = map[string][]string{
+	DriverInstall:    {"check", "definition", "channel", "packages", "arm"},
+	DriverRemove:     {"packages", "channels-off"},
+	MOKEnroll:        {"queue"},
+	SnapshotRollback: {"rollback"},
+}
+
+// StepKey names the step of a running apply whose description is what:
+// "snapshot" and "checks" (the applier's own steps), the key of the
+// action's command, or "" when unknown. The desktop words each key in the
+// person's language and shows the English description otherwise.
+func StepKey(a Action, what string) string {
+	if what == "snapshot" || what == "checks" {
+		return what
+	}
+	cmds, err := a.Commands()
+	if err != nil {
+		return ""
+	}
+	for i, c := range cmds {
+		if c.Description != what {
+			continue
+		}
+		if a.Kind == RepoEnable || a.Kind == RepoDisable {
+			if i == len(cmds)-1 {
+				return "channel"
+			}
+			return "definition"
+		}
+		if keys := stepKeys[a.Kind]; i < len(keys) {
+			return keys[i]
+		}
+	}
+	return ""
 }

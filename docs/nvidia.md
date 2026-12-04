@@ -105,11 +105,21 @@ with basalt-nonfree.
 
 ## Installing
 
-From the desktop: Settings, Additional drivers. The page lists the GPUs,
-says what installing changes, shows the NVIDIA Driver License Agreement,
-which must be accepted before the Install button works, and then shows the
-system assistant's proposal with the exact commands to confirm. From a
-terminal:
+From the desktop: Settings, Additional drivers, with no terminal. The page
+lists the GPUs and follows the assistant's report (its `page` block):
+when an install cannot work it says why in plain words, with what the
+person can do and no Install button; when the driver is only in
+basalt-nonfree-testing it offers to turn that channel on, with the
+consent to preview builds; with Secure Boot on and the Basalt module CA
+not enrolled it guides the enrollment (`basalt drivers mok`, see
+secure-boot.md); it shows the NVIDIA Driver License Agreement in full,
+which must be accepted before the Install button works (the page sends
+the SHA-256 of the text it showed, `--license`, which the assistant
+records); it follows the install step by step (`basalt drivers
+progress`), asks for the restart, and after it shows the trial's result,
+with Remove (`driver.remove`) and Roll back. Every change is the
+assistant's proposal, confirmed with an administrator's password in the
+desktop's own dialog or decided by the approval gate. From a terminal:
 
 ```sh
 basalt drivers                          # the GPUs, the driver that fits, what changes
@@ -342,6 +352,16 @@ The rest of the publish is the usual one (publishing.md) with
 `OB_REPO=basalt-nonfree`.
 
 ## Removing the driver
+
+From the desktop: Settings, Additional drivers, Remove the driver (the
+assistant's `driver.remove`, a snapshot first). From a terminal:
+
+```sh
+sudo basalt drivers remove nvidia --apply
+sudo reboot
+```
+
+or by hand:
 
 ```sh
 sudo dnf remove nvidia-driver basalt-nvidia 'kmod-nvidia-open*'

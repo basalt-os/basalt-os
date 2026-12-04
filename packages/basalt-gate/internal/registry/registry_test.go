@@ -47,7 +47,7 @@ func TestShipped(t *testing.T) {
 		return n
 	}
 	all := func(*Action) bool { return true }
-	if n := count("assistant.json", all); n != 23 {
+	if n := count("assistant.json", all); n != 25 {
 		t.Errorf("assistant actions: %d", n)
 	}
 	if n := count("shell.json", func(a *Action) bool { return !a.PersonOnly && !a.AgentOnly }); n != 16 {
@@ -199,6 +199,65 @@ func TestKeyboardSystemArgs(t *testing.T) {
 	} {
 		if _, err := a.Validate(bad); err == nil {
 			t.Errorf("accepted %v", bad)
+		}
+	}
+}
+
+// Settings, Additional drivers: the driver's channel and consent, its
+// removal, and the module CA enrollment, which carries only the hash of
+// the one-time password.
+func TestDriverActionsArgs(t *testing.T) {
+	r := load(t)
+	inst, err := r.Lookup("driver.install")
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := func(extra map[string]any) map[string]any {
+		m := map[string]any{"driver": "nvidia", "variant": "display", "kernel": "7.3.6-200.fc44.x86_64",
+			"license": "c692fb14ad4f499c6aee1b9e144e6905148c420e6225b17cb2937366c1e507ad"}
+		for k, v := range extra {
+			m[k] = v
+		}
+		return m
+	}
+	for _, good := range []map[string]any{base(nil), base(map[string]any{"channel": "basalt-nonfree-testing", "consent": "preview-builds-1"}),
+		base(map[string]any{"channel": "basalt-nonfree"})} {
+		if _, err := inst.Validate(good); err != nil {
+			t.Errorf("driver.install %v: %v", good, err)
+		}
+	}
+	for _, bad := range []map[string]any{base(map[string]any{"channel": "fedora"}), base(map[string]any{"consent": "yes"})} {
+		if _, err := inst.Validate(bad); err == nil {
+			t.Errorf("driver.install accepted %v", bad)
+		}
+	}
+	rm, err := r.Lookup("driver.remove")
+	if err != nil || rm.Class != "C2" || !rm.System {
+		t.Fatalf("driver.remove: %+v %v", rm, err)
+	}
+	mok, err := r.Lookup("mok.enroll")
+	if err != nil || mok.Class != "C4" || !mok.System {
+		t.Fatalf("mok.enroll: %+v %v", mok, err)
+	}
+	hash := "$6$saltstring$svn8UoSVapNtMuq1ukKS4tPQd8iKwSMHWjl/O817G3uBnIFNjnQJuesI68u4OTLiBFdcbYEdFCoEOfaS35inz1"
+	if _, err := mok.Validate(map[string]any{"cert": "basalt-module-ca", "hash": hash}); err != nil {
+		t.Error(err)
+	}
+	for _, bad := range []map[string]any{
+		{"cert": "my-key", "hash": hash},
+		{"cert": "basalt-module-ca", "hash": "12345678"},
+		{"cert": "basalt-module-ca", "hash": hash, "password": "12345678"},
+	} {
+		if _, err := mok.Validate(bad); err == nil {
+			t.Errorf("mok.enroll accepted %v", bad)
+		}
+	}
+	for _, id := range []string{"driver.install", "driver.remove", "mok.enroll"} {
+		a, _ := r.Lookup(id)
+		for _, q := range a.Requesters {
+			if strings.HasPrefix(q, "agent") {
+				t.Errorf("%s: agents may ask for it (%v)", id, a.Requesters)
+			}
 		}
 	}
 }

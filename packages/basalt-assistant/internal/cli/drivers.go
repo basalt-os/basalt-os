@@ -21,9 +21,16 @@ import (
 //
 //	basalt drivers [--json]                         the GPUs, the driver that fits, its state
 //	basalt drivers license nvidia                   the NVIDIA Driver License Agreement
-//	basalt drivers install nvidia [display|compute] the driver.install proposal (root stores it;
-//	                                                --apply goes straight to the confirmation)
+//	basalt drivers install nvidia [display|compute] [--license SHA256]
+//	                                                the driver.install proposal (root stores it;
+//	                                                --apply goes straight to the confirmation);
+//	                                                --license: the SHA-256 of the Agreement the
+//	                                                person accepted (the desktop sends it)
 //	basalt drivers rollback                         back to the snapshot taken before the install
+//	basalt drivers remove nvidia                    the driver.remove proposal
+//	basalt drivers mok                              the mok.enroll proposal: the Basalt kernel module CA,
+//	                                                with a new one-time password printed once
+//	basalt drivers progress [--json]                a driver change being applied: its step
 func (a *app) drivers(ctx context.Context) error {
 	sys := drivers.Real(a.env.R)
 	sub := ""
@@ -72,6 +79,10 @@ func (a *app) drivers(ctx context.Context) error {
 				return errors.New("usage: basalt drivers install nvidia [display|compute]")
 			}
 		}
+		accepted := a.o.kv["--license"]
+		if err := drivers.CheckAccepted(accepted); err != nil {
+			return err
+		}
 		r, err := a.driversReport(ctx, sys, false)
 		if err != nil {
 			return err
@@ -80,11 +91,66 @@ func (a *app) drivers(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		if accepted != "" {
+			p.Evidence = append(p.Evidence, "license accepted: "+r.License.Name+", SHA-256 "+accepted+", shown in full before the person accepted it")
+		}
 		p = a.keep(p)
 		if a.o.json {
 			return a.printJSON(storedRef(p, a.root))
 		}
 		return a.present(ctx, p)
+	case "remove":
+		if len(a.o.args) < 3 || a.o.args[2] != "nvidia" {
+			return errors.New("usage: basalt drivers remove nvidia")
+		}
+		r, err := a.driversReport(ctx, sys, false)
+		if err != nil {
+			return err
+		}
+		p, err := drivers.RemoveProposal(r, "cli")
+		if err != nil {
+			return err
+		}
+		p = a.keep(p)
+		if a.o.json {
+			return a.printJSON(storedRef(p, a.root))
+		}
+		return a.present(ctx, p)
+	case "mok":
+		// The password is useful only with a stored proposal: root only.
+		if !a.root {
+			return errors.New("enrolling the Basalt kernel module CA needs root: sudo basalt drivers mok (or Settings, Additional drivers)")
+		}
+		r, err := a.driversReport(ctx, sys, false)
+		if err != nil {
+			return err
+		}
+		p, otp, err := drivers.MOKProposal(r, "cli")
+		if err != nil {
+			return err
+		}
+		p = a.keep(p)
+		if a.o.json {
+			ref := storedRef(p, a.root)
+			// Printed once to the one who asked; never stored.
+			ref["one_time_password"] = otp
+			return a.printJSON(ref)
+		}
+		fmt.Fprintf(a.out, i18n.T("One-time password: %s")+"\n", otp)
+		fmt.Fprintln(a.out, report.Wrap(i18n.T("Write it down now: it is not stored and is shown only this once. Apply the proposal below, restart, and type it on the blue MokManager screen (Enroll MOK, Continue, Yes, the password, Reboot)."), "", report.Width))
+		fmt.Fprintln(a.out)
+		return a.present(ctx, p)
+	case "progress":
+		pr := a.driversProgress()
+		if a.o.json {
+			return a.printJSON(pr)
+		}
+		if !pr.Running {
+			fmt.Fprintln(a.out, i18n.T("No driver change is being applied."))
+			return nil
+		}
+		fmt.Fprintf(a.out, "%s: %d/%d %s\n", pr.Proposal, pr.Step, pr.Steps, pr.What)
+		return nil
 	case "rollback":
 		r, err := a.driversReport(ctx, sys, false)
 		if err != nil {
@@ -295,5 +361,44 @@ func (a *app) driversReport(ctx context.Context, sys drivers.Sys, withLicense bo
 	if !withLicense {
 		r.License.Text = ""
 	}
+	// The trial is "this start" or "the next one": read now, not when the
+	// report was written.
+	r.Page = drivers.PageOf(r, drivers.BootID(sys))
 	return r, nil
+}
+
+// DriversProgress is a driver change being applied (basalt drivers
+// progress): the desktop shows its steps while the apply runs.
+type DriversProgress struct {
+	Running  bool   `json:"running"`
+	Proposal string `json:"proposal,omitempty"`
+	Kind     string `json:"kind,omitempty"` // the action: driver.install, driver.remove, mok.enroll, snapshot.rollback
+	Step     int    `json:"step,omitempty"`
+	Steps    int    `json:"steps,omitempty"`
+	What     string `json:"what,omitempty"` // the step's description, English
+	// Key names the step for the desktop's own words: snapshot, checks,
+	// or the command's key (action.StepKey).
+	Key string `json:"key,omitempty"`
+}
+
+func (a *app) driversProgress() DriversProgress {
+	ps, _ := a.store.List("")
+	for _, p := range ps {
+		if len(p.Actions) != 1 {
+			continue
+		}
+		act := p.Actions[0]
+		switch act.Kind {
+		case action.DriverInstall, action.DriverRemove, action.MOKEnroll, action.SnapshotRollback, action.RepoEnable:
+		default:
+			continue
+		}
+		pr, live := proposal.ReadProgress(p.ID)
+		if !live {
+			continue
+		}
+		return DriversProgress{Running: true, Proposal: p.ID, Kind: act.Kind, Step: pr.Step, Steps: pr.Steps, What: pr.What,
+			Key: action.StepKey(act, pr.What)}
+	}
+	return DriversProgress{}
 }

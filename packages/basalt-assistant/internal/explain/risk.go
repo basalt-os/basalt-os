@@ -69,6 +69,10 @@ func riskOf(tr i18n.Tr, a action.Action) (int, string) {
 		return RiskHigh, fmt.Sprintf(tr.T("snapshot %s is gone for good and can no longer be rolled back to"), p["snapshot"])
 	case action.DriverInstall:
 		return RiskHigh, tr.T("the graphics driver changes at the next start; if it does not work there, the start after it uses nouveau again")
+	case action.DriverRemove:
+		return RiskMedium, tr.T("the NVIDIA driver is removed; nouveau drives the GPU again from the next start")
+	case action.MOKEnroll:
+		return RiskMedium, tr.T("the firmware learns one more key it trusts for kernel modules, once you confirm it on the MokManager screen at the next start")
 	case action.UpdateCheck:
 		return RiskLow, tr.T("only the list of available packages is downloaded")
 	case action.UpdateInstall:
