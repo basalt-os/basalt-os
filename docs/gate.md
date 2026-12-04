@@ -303,7 +303,11 @@ from where, why) and approves it from the shell UI; the shell then claims
 it and starts the download. The administrator's `models.conf` and polkit
 still apply in basalt-models-request, so this action is the person's to
 approve in the session (`decide_auth = session` in the registry), and an
-agent can never ask for it.
+agent can never ask for it. The kind `personal-voice` is a voice of the
+public Piper catalog a person adds for themselves in Settings, Voice: the
+preview carries the voice's license and dataset as its model card states
+them, and the shell downloads it into that person's own data directory
+(no root, no other person's files).
 
 Knowledge packs and remote content (`consent`). `knowledge.fetch` (a
 signed pack for a topic) and `remote.consent` (a web search, a page

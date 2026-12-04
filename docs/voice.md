@@ -89,43 +89,69 @@ service checks every choice on every request. See basalt-shell's
 
 - Whisper (OpenAI weights, ggml conversions by whisper.cpp): MIT.
 - Silero VAD v5.1.2 (ggml conversion): MIT.
-- Piper voices: only voices trained on public-domain data are listed: LJ
-  Speech, Kristin and Norman (LibriVox readings), and John (fine-tuned
-  from Kristin). Most other English Piper voices are trained on or
+- Piper voices: only voices trained on public-domain or CC0 data are
+  listed: LJ Speech, Kristin and Norman (LibriVox readings), and John
+  (fine-tuned from Kristin) in English; cadu and jeff in Brazilian
+  Portuguese (below). Most other English Piper voices are trained on or
   fine-tuned from the "lessac" voice, whose dataset license does not allow
   redistribution in a product, and some are CC BY-NC-SA. They are not
   listed.
 
-Voices for other languages: none is listed. At the pinned revision of
-the Piper voices, every Portuguese voice is fine-tuned from "lessac"
-(Brazilian cadu, faber and jeff; European tugão) or from "ryan", whose
-data is CC BY-NC-SA (Brazilian edresson, itself trained on CC BY data).
-Most Spanish, French, German and Italian voices are fine-tuned from
-lessac or ryan too, and those trained from scratch use data under CC BY,
-under a license of their own, or of an origin the dataset does not
-state. Answers in those languages are shown and not spoken (the desktop
-says so); a voice is added only when its training data and its base
-voice meet the rule above.
+Portuguese: until November 2026 every Portuguese Piper voice was
+fine-tuned from "lessac" or from "ryan" (CC BY-NC-SA data). At revision
+0e65c26 of rhasspy/piper-voices (2026-12-04) the Brazilian voices cadu
+and jeff are retrained (2026-11-09) from the "rdh" base model, which was
+trained from scratch on a CC0 Flemish dataset (r-dh/dutch-vl-tts,
+CC0-1.0), on the CC0 datasets of OHF-Voice/voice-datasets: CC0 data all
+the way, listed as `cc0-data` at that revision only. Brazilian faber and
+European tugão are now fine-tuned from hifi_tts_92 (Hi-Fi TTS, CC BY 4.0,
+attribution required) and edresson from ryan: not listed. Most Spanish,
+French, German and Italian voices are fine-tuned from lessac or ryan too.
+A voice is added to the manifest only when its training data and its
+base voice meet the rule above.
+
+Every other voice of the public Piper catalog can still be used by a
+person who chooses it: Settings, Voice, "Add a voice" lists the catalog
+from a snapshot this package ships (`/usr/share/basalt-voice/catalog`:
+the index and every model card at the same pinned revision, no voice),
+shows the voice's license and dataset as its publisher wrote them, and
+after the person confirms downloads it for that person only, into
+`~/.local/share/basalt/voices` (basalt-shell, `docs/voice.md`). Basalt
+never places such a voice in `/usr` or `/var` and never redistributes it.
 
 `packages/basalt-voice/tests/manifest-test.sh` (run by `make ci-lint`)
 fails when a row is not pinned, has no checksum, names a Piper voice
-outside that allowlist, when the default or multilingual sets of
-`basalt-voice-fetch` are missing, or when the Whisper models come from
-more than one revision.
+outside those allowlists (or a CC0 voice at another revision than the
+one checked), when the default, multilingual, english-voice or
+portuguese-voice sets of `basalt-voice-fetch` are missing or wrong, or
+when the Whisper models come from more than one revision.
 
 ## Text to speech
 
-Spoken answers use Piper with one of the voices above, and only for
-answers in the voice's own language. Piper itself is not packaged yet:
-without it answers are shown and not spoken. Packaging it
-(the C++ program against Fedora's onnxruntime and espeak-ng) is the next
-step for this package.
+Spoken answers use Piper with one of the voices above (or a voice the
+person added for themselves), and only for answers in the voice's own
+language. The synthesizer is the package `basalt-voice-piper`
+(piper1-gpl's C++ program, GPL-3.0-or-later, built against Fedora's
+onnxruntime and espeak-ng; `packages/basalt-voice-piper/README.md` has
+the choice, the options left out and the measurements). basalt-voice
+recommends it. Without a voice for the answer language, answers are shown
+and not spoken, as before.
+
+```sh
+sudo basalt-voice-fetch english-voice     # en_US-ljspeech-medium (+ .json)
+sudo basalt-voice-fetch portuguese-voice  # pt_BR-cadu-medium (+ .json)
+sudo basalt-voice-fetch pt_br-jeff-medium # a voice by name, in any letter case
+```
 
 ## Build
 
 - `packages/basalt-voice/build.sh [OUT_DIR]` builds the binary and source
-  RPMs in a Fedora container (a few minutes: it compiles whisper.cpp).
-  `make rpm-voice` runs it.
+  RPMs in a Fedora container (a few minutes: it compiles whisper.cpp, and
+  `piper-catalog` takes the catalog snapshot at the pinned revision, its
+  index checked against a pinned SHA-256 and each model card against the
+  index). `make rpm-voice` runs it.
+- `packages/basalt-voice-piper/build.sh [OUT_DIR]` builds the synthesizer
+  (a minute). `make rpm-voice-piper` runs it.
 - It is part of the basalt-testing release set: `scripts/release/build-testing.sh`
   builds it next to basalt-shell (see `docs/publishing.md`). It is not built
   by CI.
