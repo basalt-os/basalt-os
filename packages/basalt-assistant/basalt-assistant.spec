@@ -10,7 +10,7 @@
 %global debug_package %{nil}
 
 Name:           basalt-assistant
-Version:        0.13.6
+Version:        0.14.0
 Release:        1%{?dist}
 Summary:        Basalt OS system assistant: diagnosis, proposals, confirmed changes, audit
 # The command runner is adapted from tui-kit (MIT).
@@ -244,6 +244,26 @@ fi
 %ghost %verify(not md5 size mode mtime) %{_sharedstatedir}/selinux/%{selinuxtype}/active/modules/200/%{modulename}
 
 %changelog
+* Fri Dec 04 2026 Basalt OS project <noreply@basalt-os.org> - 0.14.0-1
+- basalt answer: the time, the date, the day of the week, the time zone,
+  the battery, uptime, free disk space, the network, the system's
+  version, and the processor and memory, answered without a model or the
+  network, in English and Brazilian Portuguese, each with a spoken form.
+  A fixed list of phrasings matched as a whole; everything else keeps its
+  path. basalt ask tries it first; the desktop calls basalt answer --json.
+- Proposals that went stale are closed: a unit active again, an SELinux
+  proposal quiet for selinux_quiet with its fix in place, a proposal from
+  the command line or MCP whose change already holds (resolved), and any
+  proposal not seen again for stale_after (no longer applies, status
+  expired). Each closing is audited; basalt apply says the proposal no
+  longer applies; basalt recheck ID shows the verdict and changes
+  nothing. last_seen follows every sighting. Snapshot rollbacks and
+  deletes keep their own expiry.
+- basalt-assistantd publishes the pending list in
+  /var/lib/basalt-assistant-reports/pending.json (the JSON of basalt
+  pending --json, the MOK one-time password's hash withheld), at start
+  and whenever the list changes.
+
 * Thu Dec 03 2026 Basalt OS project <noreply@basalt-os.org> - 0.13.6-1
 - basalt drivers: the NVIDIA driver comes from the basalt-nonfree channel
   that follows the system (basalt-nonfree-testing on a system that follows

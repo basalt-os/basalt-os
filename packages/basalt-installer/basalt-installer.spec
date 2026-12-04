@@ -3,7 +3,7 @@
 # and a graphical frontend (Quickshell) in the -gui subpackage.
 
 Name:           basalt-installer
-Version:        0.2.6
+Version:        0.2.7
 Release:        1%{?dist}
 Summary:        Basalt OS installer: plan engine, text and graphical frontends
 
@@ -113,6 +113,16 @@ done
 %{_datadir}/basalt-installer/gui/
 
 %changelog
+* Fri Dec 04 2026 Basalt OS project <noreply@basalt-os.org> - 0.2.7-1
+- The serial console (console=ttyS0,115200n8 and GRUB's serial
+  terminal) goes on a desktop only when the installing machine has a
+  serial port (/sys/class/tty/ttyS0/type is not 0); servers keep it. On a
+  laptop without one, systemd started a serial login that failed and
+  restarted every 10 seconds. The plan's serial_console sets it either
+  way.
+- A desktop install enables bluetooth.service (Basalt's preset leaves it
+  off for servers); it starts only where there is an adapter.
+
 * Fri Dec 04 2026 Basalt OS project <noreply@basalt-os.org> - 0.2.6-1
 - Time: the installed system gets chrony and chronyd is enabled (Anaconda
   adds it to a kickstart install by itself; this installer did not, and

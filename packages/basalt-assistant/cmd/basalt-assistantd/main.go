@@ -50,6 +50,9 @@ func main() {
 	env := diag.Real(true, layer)
 	env.HistoryPath = filepath.Join(cfg.StateDir, "disk-history.jsonl")
 	eng := engine.New(cfg, env, proposal.Store{Dir: filepath.Join(cfg.StateDir, "proposals")}, al, layer, os.Stdout)
+	// The pending list for the administrators' unprivileged tools (the
+	// desktop reads it without root), next to the snapshot list.
+	eng.PendingPath = filepath.Join(diag.DefaultReportsDir, "pending.json")
 	start := map[string]any{"backend": layer.Backend.Name(), "thresholds": cfg.Thresholds, "default_threshold": layer.Default}
 	if vb, ok := layer.Backend.(*decide.VSMBackend); ok {
 		// Load the knowledge and the planner now, so the start record says

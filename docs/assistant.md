@@ -146,7 +146,8 @@ Read-only, no confirmation:
 | `basalt drivers` | the display controllers by PCI id and their kernel driver, the driver that fits (the NVIDIA driver of basalt-nonfree for Turing and newer GPUs, from NVIDIA's list of supported GPUs), what installing it changes, the Secure Boot state, and the state of an installed NVIDIA driver (waiting for its first start, in use, fell back to nouveau and why, a kernel held back); `basalt drivers license nvidia` prints the NVIDIA Driver License Agreement (docs/nvidia.md) |
 | `basalt updates` | what the last check for updates found, grouped (security, Basalt OS components, apps, system) with sizes and advisories, whether a restart is needed, an update being installed, the history and the last update that can be undone ([updates.md](updates.md)) |
 | `basalt channels` | Basalt's channels and how each is signed, the sources added through Basalt, other repositories, the catalog of well-known sources |
-| `basalt ask "REQUEST"` | (optional, needs the local model) the request translated into one of the commands above, which then runs; a change (apply, rollback) is only printed, see [local-model.md](local-model.md) |
+| `basalt ask "REQUEST"` | (optional, needs the local model) the request translated into one of the commands above, which then runs; a change (apply, rollback) is only printed, see [local-model.md](local-model.md). The everyday questions below are answered first, without the model |
+| `basalt answer [--lang LANG] [--json] "REQUEST"` | the everyday questions about this computer, answered without a model, the network or root (see below) |
 
 Options: `--json` (machine-readable output), `--verbose` (all evidence and
 the decisions), `--plain` (the template text even with humanize on),
@@ -193,6 +194,59 @@ offered. The program replaces the `basalt` process (same user, same
 environment, no privilege change); `basalt-ledger` decides what you may
 read, exactly as when you call it by its own name.
 
+
+## Everyday questions
+
+`basalt answer` answers a short, fixed list of questions about this
+computer: the time, the date, the day of the week, the time zone, the
+battery (level and whether it charges), how long the computer has been
+on, free disk space (the system disk, and `/home` when it is its own
+file system), the network (the Wi-Fi name and whether it is online), the
+system's version and the processor and memory. It needs no model and no
+network, runs as any user, reads only (`/proc`, `/sys/class/power_supply`,
+`/etc/os-release`, `/etc/localtime`, statfs, and NetworkManager's own state
+through `nmcli general` and `nmcli device wifi list --rescan no`, which
+sends no packet), and answers in English or Brazilian Portuguese.
+
+The scope is strict. A request matches only when, once lower-cased,
+without accents and punctuation and without a few polite words around it
+("hey Basalt", "por favor", "você sabe"), it is one of the fixed phrasings
+of `internal/quick/match.go` as a whole. "What time is it?", "Que horas
+são?" and "tá carregando?" match; "what time is it in Tokyo", "que horas
+o jogo começa", "quanto é 2 mais 2" or "why is the disk full" do not, and
+keep their current path (the desktop's rules and model, `basalt ask`, the
+diagnoses). There is no arithmetic and no general knowledge; a new
+question is added as phrasings in both languages plus tests with
+paraphrases and with requests that must not match
+(`internal/quick/quick_test.go`).
+
+The matching lives in the assistant, so every front end gets the same
+answers: `basalt ask` tries it before the translator, and the desktop
+shell, whose command bar and voice both end in its Ask, calls `basalt
+answer` before anything else that would refuse the request.
+
+Interface for front ends:
+
+```
+basalt answer --json --lang LANG -- REQUEST
+```
+
+- `--lang` is the person's answer language (`en`, `pt_BR`, `pt-BR`; a
+  language without a catalog answers in English). Without it, the
+  process's locale decides.
+- `--` ends the options: everything after it is the request.
+- Output, one line of JSON, exit 0 whether it matched or not:
+  `{"matched":true,"intent":"time","text":"São 18:45.","spoken":"São
+  18:45.","lang":"pt_BR"}`, or `{"matched":false,"intent":"","text":"",
+  "spoken":"","lang":""}` when the request is not one of the questions.
+  `intent` is one of `time`, `date`, `weekday`, `timezone`, `battery`,
+  `uptime`, `disk_free`, `network`, `os_version`, `hardware`; `text` is
+  for the screen, `spoken` is a sentence for the voice without symbols
+  (percent and gigabytes written out). Exit 2 means a usage error.
+- Without `--json`: the answer, exit 0; no match, a line saying what is
+  answered here, exit 1.
+- It takes a few milliseconds (no daemon, no privilege); the network
+  answer waits at most 3 seconds for `nmcli`.
 
 ## Proposals are typed actions
 
@@ -421,6 +475,47 @@ was ignored stays quiet for the dedup window (default 1 h); at most 20 new
 proposals per hour (excess is recorded as `suppress`). The journal position
 is kept per boot, so after a rollback (the state directory is part of the
 root) the daemon does not report old events again.
+
+Proposals that went stale. A problem can go away without `basalt
+apply`: fixed by hand, or a one-off that never came back. Every
+`recheck_interval` (default 10 minutes, and at start) the daemon looks at
+each pending proposal again (`internal/stale`):
+
+| Kind | Closed as resolved when |
+|---|---|
+| unit | the unit is active again (also checked every minute) |
+| SELinux | no denial of its group came for `selinux_quiet` (default 6 h) and its fix is in place: the port carries the type in the loaded policy (`seinfo --portcon`), the boolean has the value (`getsebool`) |
+| filed by `basalt` or through MCP | every change is a state that already holds (the same checks; the confined daemon checks SELinux ports and booleans only, so it never trips a denial of its own, and `basalt recheck ID` as root checks every state: file labels, channels, keyboard, accepted risks, login screen, sources) |
+| disk, unfinished transaction | as before: usage below the threshold, the post snapshot appeared |
+
+A pending proposal not seen again for `stale_after` (default 7 days)
+no longer applies: its status becomes `expired`, shown as "no longer
+applies". `last_seen` is updated on every sighting: a repeat of the
+event, the same proposal asked for again (command line, MCP), a unit
+that is still failed (once an hour). Each closing is an audit record
+(`resolve` or `expire`, with the reason and the checks), and the
+proposal keeps the reason in `extra.closed_because`. `basalt apply` (and
+the approval gate's executor) answers a closed proposal with "proposal ID
+no longer applies (REASON); nothing was changed". `basalt recheck ID
+[--json]` runs the same checks for one proposal and changes nothing.
+Snapshot rollbacks and deletes and the undo of an update keep their own
+identity and expiry rules and are never closed here.
+
+The pending list for the desktop. `basalt-assistantd` publishes the
+pending proposals in `/var/lib/basalt-assistant-reports/pending.json`,
+the same JSON as `basalt pending --json` in the system's language, so the
+desktop reads and watches it without a root session. It is written at
+start and whenever the list changes (the daemon looks at the proposal
+directory every 5 seconds, one stat; any change, also one made by `basalt
+apply` or `basalt ignore`, rewrites it), never otherwise; a new file of
+mode 0640 renamed over the old one (root:wheel, label
+`basalt_assistant_report_t`, like `snapshots.json`). One field is
+withheld: the SHA-512 crypt hash of a MOK enrollment's one-time password
+(`mok.enroll`'s `hash`, a hash of 8 digits is easy to reverse) reads
+`(withheld)` wherever it appears. Nothing else in a proposal is secret:
+the password itself is never stored, a license is referred to by its
+hash, file contents are never stored, the confirmation code is not part
+of the list, and report text is redacted when it is written.
 
 Each proposal is printed to the service's journal from a text template:
 what is wrong, the evidence, the decisions, the proposed change with its
@@ -682,6 +777,8 @@ read without root:
 - the Additional drivers report from
   `/var/lib/basalt-assistant-reports/drivers.json`, the copy `basalt
   drivers refresh` writes next to root's own (without the license text).
+- the pending proposals from
+  `/var/lib/basalt-assistant-reports/pending.json` (see Event engine).
 
 That directory is mode 2750 root:wheel: administrators read it, other
 accounts do not. What still needs root is said so, never answered as a

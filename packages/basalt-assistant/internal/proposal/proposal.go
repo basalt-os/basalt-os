@@ -30,6 +30,9 @@ const (
 	Failed   = "failed"
 	Ignored  = "ignored"
 	Resolved = "resolved" // the problem went away without an apply
+	// Expired: not seen again for the age limit; it no longer applies
+	// and is never applied (internal/stale).
+	Expired = "expired"
 	// Scheduled: applied as far as it can be now; the rest happens at the
 	// next start (an offline update), and the boot finishes the record.
 	Scheduled = "scheduled"

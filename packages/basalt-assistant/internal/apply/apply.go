@@ -100,6 +100,16 @@ func (a *Applier) checkLine(ok bool, what, detail string) {
 
 // Apply runs a proposal after confirmation.
 func (a *Applier) Apply(ctx context.Context, p *proposal.Proposal, o Options) error {
+	// A proposal closed because its problem went away is never applied,
+	// by anyone: say so plainly.
+	if p.Status == proposal.Resolved || p.Status == proposal.Expired {
+		why := ""
+		if r := p.Extra["closed_because"]; r != "" {
+			why = " (" + r + ")"
+		}
+		a.audit("refuse", "apply of "+p.ID+" refused: it no longer applies"+why, map[string]any{"proposal": p.ID, "status": p.Status})
+		return fmt.Errorf("proposal %s no longer applies%s; nothing was changed", p.ID, why)
+	}
 	if os.Geteuid() != 0 {
 		return errors.New("applying a change needs root: run it with sudo")
 	}

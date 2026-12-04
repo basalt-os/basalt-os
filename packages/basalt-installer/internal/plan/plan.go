@@ -43,17 +43,24 @@ type Plan struct {
 	// set-local-rtc 1) or "auto" (the default: local when Windows is on a
 	// disk the installation keeps, UTC otherwise).
 	HardwareClock string `json:"hardware_clock,omitempty" yaml:"hardware_clock,omitempty"`
-	Locale     string     `json:"locale" yaml:"locale"`
-	Keymap     string     `json:"keymap" yaml:"keymap"`
-	Lockdown   *bool      `json:"lockdown,omitempty" yaml:"lockdown,omitempty"`
-	Home       Home       `json:"home,omitempty" yaml:"home,omitempty"`
-	Accounts   Accounts   `json:"accounts" yaml:"accounts"`
-	SSH        SSH        `json:"ssh" yaml:"ssh"`
-	Network    Network    `json:"network" yaml:"network"`
-	Repos      Repos      `json:"repos" yaml:"repos"`
-	Assistant  *bool      `json:"assistant,omitempty" yaml:"assistant,omitempty"`
-	Packages   Packages   `json:"packages" yaml:"packages"`
-	Finish     string     `json:"finish" yaml:"finish"`
+	Locale        string `json:"locale" yaml:"locale"`
+	Keymap        string `json:"keymap" yaml:"keymap"`
+	Lockdown      *bool  `json:"lockdown,omitempty" yaml:"lockdown,omitempty"`
+	// SerialConsole puts the kernel console on the first serial port
+	// (console=ttyS0,115200n8) and the GRUB menu on it too. Unset: a
+	// server always has it (consoles over a BMC); a desktop only when the
+	// installing machine has a real UART (probe.Facts.SerialConsole), so
+	// a laptop without one does not get a serial login that fails and
+	// restarts forever.
+	SerialConsole *bool    `json:"serial_console,omitempty" yaml:"serial_console,omitempty"`
+	Home          Home     `json:"home,omitempty" yaml:"home,omitempty"`
+	Accounts      Accounts `json:"accounts" yaml:"accounts"`
+	SSH           SSH      `json:"ssh" yaml:"ssh"`
+	Network       Network  `json:"network" yaml:"network"`
+	Repos         Repos    `json:"repos" yaml:"repos"`
+	Assistant     *bool    `json:"assistant,omitempty" yaml:"assistant,omitempty"`
+	Packages      Packages `json:"packages" yaml:"packages"`
+	Finish        string   `json:"finish" yaml:"finish"`
 }
 
 // Target is the disk the system is installed on.

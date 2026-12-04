@@ -89,6 +89,7 @@ has one.
 | `repos.tools` | `true` | the `basalt-tools` repository that `basalt-release` ships stays enabled (metadata only, nothing installed unless chosen, ADR 0005); `false` turns it off with a dnf repository override |
 | `repos.third_party.tui_tools` | `false` | opt-in: the tui-tools repository, a third-party repository signed by a separate key that Basalt OS does not hold. Its packages run as root when they are installed or updated, so the installer adds it only when the plan or the person turns it on (both installers show it unchecked). When it is on, the installer writes the repository with its key; the key's fingerprint is pinned in the installer and checked before it is written. The repository file carries `includepkgs=` with the package names tui-tools publishes (the tools, the `tui-tools` launcher, `tui-tools-all` and `headscale`), so dnf takes nothing else from it: a package signed by that key under another name, a system package for example, is invisible. `basalt-release` ships the same filter as a vendor override (`/usr/share/dnf5/repos.override.d/30-tui-tools-filter.repo`) for systems installed before the installer wrote it. The filter limits names only: a listed package can still declare `Obsoletes`, and its scriptlets run as root |
 | `assistant` | `true` | `basalt-assistant` installed and its daemon enabled |
+| `serial_console` | unset | `true` or `false` puts the kernel console (`console=ttyS0,115200n8`) and the GRUB menu on the first serial port or keeps them off it. Unset: a server always has it (consoles over a BMC); a desktop only when the installing machine has a real UART (`/sys/class/tty/ttyS0/type` is not 0; QEMU's port is 4). The 8250 driver creates ttyS0 on every PC, so without this check a laptop got a serial login that failed and restarted every 10 seconds. Systems installed before are repaired once by `basalt-release` 44-14 (see below) |
 | `packages.extra` | none | more packages |
 | `finish` | `reboot` | `reboot`, `poweroff`, `none` |
 
@@ -260,7 +261,8 @@ lists them all. In order:
 4. Configuration read by package scripts: fstab, crypttab (with
    `tpm2-device=auto` when a TPM key is enrolled), `/etc/kernel/cmdline`
    (otherwise kernel-install would copy the live system's command line),
-   `/etc/default/grub` (serial-first menu), machine ID, host name, locale,
+   `/etc/default/grub` (serial-first menu when the system has a serial
+   console, see `serial_console`), machine ID, host name, locale,
    keymap, time zone, `/etc/adjtime` (see Time and the hardware clock),
    the Basalt repository URL.
 5. Packages: `/dev`, `/proc`, `/sys` and a `/run` for the target, then one
@@ -278,7 +280,10 @@ lists them all. In order:
    locale), `multi-user.target` as the default target (what Anaconda
    sets for a server; systemd's own default is graphical; the desktop
    edition gets `graphical.target`), the same services the kickstart
-   enables.
+   enables, and on the desktop edition `bluetooth.service` (Basalt's
+   preset leaves it off for servers; bluez's unit starts only where
+   there is an adapter, and airplane mode stays as `systemd-rfkill` saved
+   it).
 7. Boot loader: the ESP stub that points Fedora's signed GRUB at `/boot`,
    `grub2-mkconfig`, a firmware boot entry (the removable-media fallback
    path also holds Fedora's shim).
@@ -324,6 +329,34 @@ seconds, setfiles prints its count of labeled files (`-p`, shown every 10
 seconds), the engine prints a line when a command has been silent for 30
 seconds, and the text and graphical installers show how long the current
 step has been running.
+
+## Repairs of systems installed before
+
+Some choices of older installers are corrected by a package update, once
+per system, by `basalt-release` (44-14 and later) in its `%posttrans`.
+Each repair only changes the desktop edition, never fails the
+transaction, says what it did (dnf's output and the journal, tag
+`basalt-release`) and records that it ran in `/var/lib/basalt-release/`
+(the file says what it decided), so it never runs again and an
+administrator who changes the setting back keeps it.
+
+- Serial console (`basalt-serial-console-repair`). basalt-installer up
+  to 0.2.6 put `console=ttyS0,115200n8` on every desktop's command line.
+  On a machine where ttyS0 is not a UART (`/sys/class/tty/ttyS0/type` is
+  0 or missing) that exact argument is removed, and nothing else on the
+  line, from `/etc/kernel/cmdline`, `GRUB_CMDLINE_LINUX` in
+  `/etc/default/grub`, the `options` lines of `/boot/loader/entries` and
+  `kernelopts` in the GRUB environment block when it is there; the
+  serial login of the running boot is stopped. GRUB's serial terminal
+  lines are left as they are. A machine with a serial port keeps it.
+- Bluetooth (`basalt-desktop-bluetooth`). `80-basalt.preset` disables
+  `bluetooth.service`, right for a server. On the desktop edition the
+  service is enabled (and started) when it is in that preset's default
+  state, disabled with the preset saying disabled; a masked unit, or one
+  disabled while its preset says enabled, is an administrator's choice
+  and stays. The service starts only where there is an adapter, and
+  `systemd-rfkill` restores each radio's last soft block at boot, so a
+  computer left in airplane mode starts in airplane mode.
 
 ## The recovery key
 

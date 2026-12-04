@@ -31,6 +31,7 @@ vm() {
 
 if [[ "${1:-}" == cleanup ]]; then
   vm 'systemctl reset-failed basalt-reads-fail.service 2>/dev/null; rm -f /etc/systemd/system/basalt-reads-fail.service
+      rm -f /var/lib/basalt-assistant/proposals/p-5e1a0[123].json /root/basalt-pending-check.py
       systemctl daemon-reload; userdel -r basalt-reads-admin 2>/dev/null; userdel -r basalt-reads-user 2>/dev/null
       rm -rf /opt/basalt-reads; true'
   log "reads: cleaned up"
@@ -191,6 +192,53 @@ grep -q 'Failed has failed' <<<"$out" && { log "reads: basalt status read an err
 out="$(vm "runuser -u basalt-reads-admin -- basalt snapshots" 2>&1 || true)"
 printf '%s\n' "$out" | head -5
 grep -q 'There are no snapshots' <<<"$out" && { log "reads: basalt snapshots said none without reading them"; rc=1; }
+
+log "reads: stale proposals closed by the confined daemon, the published pending list"
+# Three proposals as the command line and an MCP client store them: a
+# port label that is already in place (tcp 8443 is http_port_t), a
+# boolean already at its value, and one not seen for 8 days. The daemon's
+# re-check at start runs in basalt_assistant_t (seinfo, getsebool).
+vm 'set -e
+  d=/var/lib/basalt-assistant/proposals; mkdir -p $d
+  now=$(date -u +%Y-%m-%dT%H:%M:%SZ); old=$(date -u -d "8 days ago" +%Y-%m-%dT%H:%M:%SZ)
+  w() { printf "%s\n" "$2" >$d/$1.json; }
+  w p-5e1a01 "{\"id\":\"p-5e1a01\",\"created\":\"$now\",\"updated\":\"$now\",\"last_seen\":\"$now\",\"seen\":1,\"source\":\"mcp\",\"kind\":\"action\",\"subject\":\"selinux.port\",\"key\":\"mcp:reads-port\",\"title\":\"label tcp port 8443 http_port_t\",\"report\":\"reads test\",\"actions\":[{\"kind\":\"selinux.port\",\"params\":{\"type\":\"http_port_t\",\"proto\":\"tcp\",\"port\":\"8443\",\"mode\":\"add\"}}],\"needs_review\":true,\"severity\":1,\"status\":\"pending\"}"
+  w p-5e1a02 "{\"id\":\"p-5e1a02\",\"created\":\"$now\",\"updated\":\"$now\",\"last_seen\":\"$now\",\"seen\":1,\"source\":\"cli\",\"kind\":\"action\",\"subject\":\"selinux.boolean\",\"key\":\"mcp:reads-bool\",\"title\":\"boolean\",\"report\":\"reads test\",\"actions\":[{\"kind\":\"selinux.boolean\",\"params\":{\"name\":\"httpd_can_network_connect\",\"value\":\"$(getsebool httpd_can_network_connect | awk "{print \$3}")\"}}],\"needs_review\":true,\"severity\":1,\"status\":\"pending\"}"
+  w p-5e1a03 "{\"id\":\"p-5e1a03\",\"created\":\"$old\",\"updated\":\"$old\",\"last_seen\":\"$old\",\"seen\":1,\"source\":\"daemon\",\"kind\":\"selinux\",\"subject\":\"reads\",\"key\":\"avc:reads-old\",\"title\":\"an old denial\",\"report\":\"reads test\",\"needs_review\":true,\"severity\":1,\"status\":\"pending\"}"
+  restorecon -R $d
+  systemctl restart basalt-assistantd.service
+  for i in $(seq 1 60); do grep -q p-5e1a03 /var/lib/basalt-assistant-reports/pending.json 2>/dev/null || break; sleep 1; done'
+vm 'cat >/root/basalt-pending-check.py' <<'PY'
+import json, os, stat, subprocess, sys
+bad = []
+def check(cond, what):
+    print(("ok   " if cond else "FAIL ") + what)
+    if not cond:
+        bad.append(what)
+def sh(argv):
+    return subprocess.run(argv, capture_output=True, text=True)
+path = "/var/lib/basalt-assistant-reports/pending.json"
+st = os.stat(path)
+check(st.st_uid == 0 and stat.S_IMODE(st.st_mode) == 0o640, f"pending.json root's, mode {oct(stat.S_IMODE(st.st_mode))}")
+check(":basalt_assistant_report_t:" in sh(["ls", "-Z", path]).stdout, "pending.json labeled basalt_assistant_report_t")
+truth = sorted(p["id"] for p in json.loads(sh(["basalt", "pending", "--json"]).stdout))
+r = sh(["runuser", "-u", "basalt-reads-admin", "--", "cat", path])
+check(r.returncode == 0, "an administrator reads pending.json without root")
+pub = sorted(p["id"] for p in json.loads(r.stdout or "[]"))
+check(pub == truth, f"published {pub} (root sees {truth})")
+check(sh(["runuser", "-u", "basalt-reads-user", "--", "cat", path]).returncode != 0, "an account outside wheel cannot read it")
+for pid, want in (("p-5e1a01", "resolved"), ("p-5e1a02", "resolved"), ("p-5e1a03", "expired")):
+    p = json.loads(sh(["basalt", "show", pid, "--json"]).stdout)
+    check(p["status"] == want and p.get("extra", {}).get("closed_because"), f"{pid}: {p['status']} ({p.get('extra', {}).get('closed_because')})")
+    check(pid not in pub, f"{pid} not published")
+a = sh(["basalt", "apply", "p-5e1a03", "--yes"])
+check(a.returncode != 0 and "no longer applies" in a.stderr, "basalt apply: " + a.stderr.strip())
+v = json.loads(sh(["basalt", "recheck", "p-5e1a01", "--json"]).stdout)
+check(v["verdict"] == "closed", f"basalt recheck after closing: {v['verdict']}")
+print("RESULT", "FAIL" if bad else "PASS")
+sys.exit(1 if bad else 0)
+PY
+vm 'python3 /root/basalt-pending-check.py; rc=$?; rm -f /var/lib/basalt-assistant/proposals/p-5e1a0[123].json; exit $rc' || rc=1
 
 denials="$(vm "ausearch --input-logs -m AVC,USER_AVC,SELINUX_ERR -ts $t 2>/dev/null | grep -o 'avc: .*' | grep 'scontext=[^ ]*:basalt_assistant_t' | sed 's/ pid=[0-9]*//; s/ ino=[0-9]*//' | sort | uniq -c" || true)"
 n="$(grep -c . <<<"$denials" || true)"
