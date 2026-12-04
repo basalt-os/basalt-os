@@ -802,6 +802,9 @@ msgstr "o db do Secure Boot do firmware não tem a Microsoft UEFI CA (chaves pr�
 msgid "%s already holds a Fedora boot loader (boot entry %q): sharing it would replace that system's; let the installer create a new EFI system partition"
 msgstr "%s já tem um carregador de boot do Fedora (entrada de boot %q): compartilhá-la substituiria o daquele sistema; deixe o instalador criar uma nova partição de sistema EFI"
 
+msgid "Windows is on this machine and keeps the hardware clock in local time: Basalt OS reads it as local time too (as timedatectl set-local-rtc 1 does), so both systems show the right time. Set hardware_clock to utc if Windows keeps it in UTC"
+msgstr "O Windows está neste computador e mantém o relógio do hardware na hora local: o Basalt OS também o lê como hora local (como faz timedatectl set-local-rtc 1), então os dois sistemas mostram a hora certa. Defina hardware_clock como utc se o Windows o mantiver em UTC"
+
 msgid "Windows is on this machine: a Windows or firmware update that changes the Secure Boot keys or revocations (PCR 7) makes the next Basalt OS start ask for the recovery key. Keep it at hand"
 msgstr "O Windows está neste computador: uma atualização do Windows ou do firmware que mude as chaves ou revogações do Secure Boot (PCR 7) faz o próximo início do Basalt OS pedir a chave de recuperação. Tenha-a à mão"
 

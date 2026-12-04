@@ -165,6 +165,15 @@ func CheckSafety(r Resolved, list []Step) error {
 					bad(s, "%s changes the key slots of %s", cmd, d)
 				}
 			}
+		case cmd == "basalt-installer":
+			// Its own steps: the read-only search of the other ESPs, the
+			// firmware entry that is only ever added and the live clock.
+			// clock-from-rtc only sets the live system's clock, from a
+			// hardware clock it reads.
+			if len(argv) < 2 || (argv[1] != "other-systems" && argv[1] != "boot-entry" && argv[1] != "clock-from-rtc") ||
+				(argv[1] == "clock-from-rtc" && (inTarget || len(argv) != 4 || argv[2] != "--zone")) {
+				bad(s, "basalt-installer %s is not a step the installer uses", strings.Join(argv[1:], " "))
+			}
 		case (cmd == "setfiles" || cmd == "restorecon") && paths.home != "":
 			for _, why := range paths.relabel(cmd, argv[1:], inTarget) {
 				bad(s, "%s", why)

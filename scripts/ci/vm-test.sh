@@ -343,6 +343,9 @@ else
 fi
 sb="$(vm 'mokutil --sb-state 2>&1 | head -1')"
 [[ "$sb" == "SecureBoot enabled" ]] && result PASS "secure boot" "$sb" || result FAIL "secure boot" "$sb"
+# Yama ptrace scope 1 from basalt-release-server (60-basalt-hardening.conf).
+ps="$(vm 'sysctl -n kernel.yama.ptrace_scope' || true)"
+[[ "$ps" == 1 ]] && result PASS "ptrace scope" "kernel.yama.ptrace_scope = 1" || result FAIL "ptrace scope" "kernel.yama.ptrace_scope = ${ps:-unknown}"
 slots="$(vm 'dev=$(blkid -t TYPE=crypto_LUKS -o device | head -1); [ -n "$dev" ] && systemd-cryptenroll "$dev" | awk "NR > 1 {print \$2}" | sort | paste -sd" "' || true)"
 [[ "$slots" == *tpm2* && "$slots" == *recovery* ]] && result PASS "luks key slots" "$slots" || result FAIL "luks key slots" "${slots:-no LUKS device}"
 pcrs="$(vm 'dev=$(blkid -t TYPE=crypto_LUKS -o device | head -1); cryptsetup luksDump "$dev" | sed -n "s/.*tpm2-hash-pcrs: *//p" | head -1' || true)"
