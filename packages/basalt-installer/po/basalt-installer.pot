@@ -9,20 +9,20 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
-#: cmd/basalt-installer/main.go:249
+#: cmd/basalt-installer/main.go:259
 msgid "the disk is encrypted: give --recovery-key-out FILE (or - to print it), or name a USB stick in the plan (encryption.recovery_key_media), so the recovery key is not lost"
 msgstr ""
 
-#: cmd/basalt-installer/main.go:289 cmd/basalt-installer/main.go:307 internal/tui/app.go:1166
+#: cmd/basalt-installer/main.go:299 cmd/basalt-installer/main.go:317 internal/tui/app.go:1166
 #, c-format
 msgid "recovery key written to %s"
 msgstr ""
 
-#: cmd/basalt-installer/main.go:309
+#: cmd/basalt-installer/main.go:319
 msgid "printed on standard output"
 msgstr ""
 
-#: cmd/basalt-installer/main.go:321
+#: cmd/basalt-installer/main.go:331
 msgid "The recovery key could not be written to the USB stick the plan names. Store this key now:"
 msgstr ""
 
@@ -167,34 +167,25 @@ msgstr ""
 msgid "              tui-tools (third party, signed by a separate key)"
 msgstr ""
 
-#: internal/plan/custom.go:104
-#, c-format
-msgid "%s %s: erasing the disk deletes it"
-msgstr ""
-
-#: internal/plan/custom.go:108
-msgid "the firmware's Secure Boot db has no Microsoft Windows certificate (custom keys): Windows will not start while Secure Boot is on; restore the factory keys or add Microsoft's certificates to db"
-msgstr ""
-
-#: internal/plan/custom.go:111
-msgid "the firmware's Secure Boot db has no Microsoft UEFI CA (custom keys): other Linux systems booted through their own shim will be refused while Secure Boot is on"
-msgstr ""
-
-#: internal/plan/custom.go:118
+#: internal/plan/custom.go:106
 #, c-format
 msgid "%s already holds a Fedora boot loader (boot entry %q): sharing it would replace that system's; let the installer create a new EFI system partition"
 msgstr ""
 
-#: internal/plan/custom.go:124
+#: internal/plan/custom.go:112
+msgid "Windows is on this machine and keeps the hardware clock in local time: Basalt OS reads it as local time too (as timedatectl set-local-rtc 1 does), so both systems show the right time. Set hardware_clock to utc if Windows keeps it in UTC"
+msgstr ""
+
+#: internal/plan/custom.go:115
 msgid "Windows is on this machine: a Windows or firmware update that changes the Secure Boot keys or revocations (PCR 7) makes the next Basalt OS start ask for the recovery key. Keep it at hand"
 msgstr ""
 
-#: internal/plan/custom.go:58 internal/plan/validate.go:594
+#: internal/plan/custom.go:58 internal/plan/validate.go:599
 #, c-format
 msgid "%s is not a partition of %s"
 msgstr ""
 
-#: internal/plan/custom.go:61 internal/plan/validate.go:582 internal/plan/validate.go:622
+#: internal/plan/custom.go:61 internal/plan/validate.go:587 internal/plan/validate.go:627
 #, c-format
 msgid "%s is mounted on %s"
 msgstr ""
@@ -226,6 +217,19 @@ msgstr ""
 
 #: internal/plan/custom.go:78
 msgid "/boot and the system need two different partitions"
+msgstr ""
+
+#: internal/plan/custom.go:92
+#, c-format
+msgid "%s %s: erasing the disk deletes it"
+msgstr ""
+
+#: internal/plan/custom.go:96
+msgid "the firmware's Secure Boot db has no Microsoft Windows certificate (custom keys): Windows will not start while Secure Boot is on; restore the factory keys or add Microsoft's certificates to db"
+msgstr ""
+
+#: internal/plan/custom.go:99
+msgid "the firmware's Secure Boot db has no Microsoft UEFI CA (custom keys): other Linux systems booted through their own shim will be refused while Secure Boot is on"
 msgstr ""
 
 #: internal/plan/validate.go:123
@@ -262,85 +266,85 @@ msgstr ""
 msgid "no removable file system labeled %q was found (plug in the USB stick that should take the recovery key)"
 msgstr ""
 
-#: internal/plan/validate.go:357
+#: internal/plan/validate.go:362
 #, c-format
 msgid "must be a directory under /home, got %q"
 msgstr ""
 
-#: internal/plan/validate.go:360 internal/plan/validate.go:363
+#: internal/plan/validate.go:365 internal/plan/validate.go:368
 #, c-format
 msgid "must be from 1000 to 60000, got %d"
 msgstr ""
 
-#: internal/plan/validate.go:366
+#: internal/plan/validate.go:371
 msgid "no uid given: the files on the existing /home may belong to another number than the new user"
 msgstr ""
 
-#: internal/plan/validate.go:565
+#: internal/plan/validate.go:570
 msgid "the disk has no partition table: there is nothing to keep, so erase it (wipe: true)"
 msgstr ""
 
-#: internal/plan/validate.go:567
+#: internal/plan/validate.go:572
 #, c-format
 msgid "the disk has a %s partition table: installing next to other systems needs GPT (UEFI)"
 msgstr ""
 
-#: internal/plan/validate.go:574
+#: internal/plan/validate.go:579
 #, c-format
 msgid "the largest free space on %s is %s; the new partitions need %s (shrink another system's partition first)"
 msgstr ""
 
-#: internal/plan/validate.go:578
+#: internal/plan/validate.go:583
 msgid "the partition table has no free entries"
 msgstr ""
 
-#: internal/plan/validate.go:596
+#: internal/plan/validate.go:601
 #, c-format
 msgid "%s is not an EFI system partition (FAT)"
 msgstr ""
 
-#: internal/plan/validate.go:598
+#: internal/plan/validate.go:603
 #, c-format
 msgid "%s is too small to share (%s)"
 msgstr ""
 
-#: internal/plan/validate.go:600
+#: internal/plan/validate.go:605
 msgid "the shared EFI system partition gets Fedora's boot files in EFI/fedora (shim, GRUB): another Fedora on it would be replaced"
 msgstr ""
 
-#: internal/plan/validate.go:607
+#: internal/plan/validate.go:612
 #, c-format
 msgid "must be a partition such as /dev/nvme1n1p1, got %q"
 msgstr ""
 
-#: internal/plan/validate.go:615 internal/session/home.go:72
+#: internal/plan/validate.go:620 internal/session/home.go:72
 #, c-format
 msgid "%s is not a partition on this machine"
 msgstr ""
 
-#: internal/plan/validate.go:619
+#: internal/plan/validate.go:624
 #, c-format
 msgid "%s is on %s, the disk that is erased"
 msgstr ""
 
-#: internal/plan/validate.go:627
+#: internal/plan/validate.go:632
 msgid "the existing /home is encrypted: its passphrase is needed to open it during the installation"
 msgstr ""
 
-#: internal/plan/validate.go:631
+#: internal/plan/validate.go:636
 msgid "the existing /home is not encrypted: no passphrase or TPM"
 msgstr ""
 
-#: internal/plan/validate.go:633
+#: internal/plan/validate.go:638
 msgid "the existing /home is not encrypted"
 msgstr ""
 
-#: internal/plan/validate.go:635
+#: internal/plan/validate.go:640
 #, c-format
 msgid "%s holds %q, not a LUKS volume or a Linux file system (ext4, xfs, btrfs)"
 msgstr ""
 
-#: internal/plan/validate.go:638
+#: internal/plan/validate.go:643
 msgid "no TPM 2.0 on this machine"
 msgstr ""
 

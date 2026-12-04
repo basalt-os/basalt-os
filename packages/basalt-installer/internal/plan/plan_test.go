@@ -1,6 +1,7 @@
 package plan
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -209,5 +210,58 @@ func TestRedacted(t *testing.T) {
 	}
 	if p.Accounts.Root.Password != "rootsecret1" || p.Accounts.User.PasswordHash != "$6$salt$hash" {
 		t.Fatal("Redacted must not change the original plan")
+	}
+}
+
+// A reinstall over a half-finished installation that left its three
+// partitions and its firmware boot entry, and no free space: reusing its
+// /boot and system with its ESP (whose EFI/fedora stub boots from that
+// /boot) is valid; the same ESP without that stub is another Fedora's.
+func TestReinstallOverLeftovers(t *testing.T) {
+	const sec = 512
+	d := probe.Disk{Name: "vda", Path: "/dev/vda", SizeBytes: 30 << 30, Table: "gpt", SectorSize: sec, Contents: "3 partitions"}
+	add := func(n int, start, bytes int64, typ, fs, uuid, puuid string) {
+		d.Partitions = append(d.Partitions, probe.Partition{Path: fmt.Sprintf("/dev/vda%d", n), Number: n, Start: start, Sectors: bytes / sec,
+			Bytes: bytes, Type: typ, FSType: fs, UUID: uuid, PartUUID: puuid, Disk: d.Path})
+	}
+	add(1, 2048, 600<<20, probe.TypeESP, "vfat", "1A2B-3C4D", "e5ebb5da-9ffe-44f8-854c-a03e214cfe82")
+	add(2, 2048+(600<<20)/sec, 1<<30, "0fc63daf-8483-4772-8e79-3d69d8477de4", "ext4", "a3027c47-daeb-434c-b8ca-bf202bc49c7e", "")
+	add(3, 2048+(1624<<20)/sec, 28<<30, "ca7d7ccb-63ed-4c53-861c-1742536059cc", "crypto_LUKS", "11111111-2222-3333-4444-555555555555", "")
+	entries := []probe.BootEntry{{Num: "0004", Name: "Basalt OS", PartUUID: "e5ebb5da-9ffe-44f8-854c-a03e214cfe82", Loader: `\EFI\fedora\shimx64.efi`}}
+	probe.DescribeHolds(&d, entries)
+	f := probe.Facts{UEFI: true, SecureBoot: "enabled", Arch: "x86_64", Release: 44, Disks: []probe.Disk{d}, BootEntries: entries}
+	p := valid()
+	p.Target.Wipe = false
+	p.Target.Boot, p.Target.System = "/dev/vda2", "/dev/vda3"
+	if ReplacedESP(p, &f) != "" {
+		t.Fatal("an ESP picked without reading its stub")
+	}
+	f.ESPStubs = map[string]string{"/dev/vda1": "A3027C47-DAEB-434C-B8CA-BF202BC49C7E"}
+	if esp := ReplacedESP(p, &f); esp != "/dev/vda1" {
+		t.Fatalf("replaced ESP: %q", esp)
+	}
+	p.Target.ESP = "/dev/vda1"
+	if err := Validate(p, &f, "").Err(); err != nil {
+		t.Fatalf("the reinstall is refused: %v", err)
+	}
+	f.ESPStubs = map[string]string{"/dev/vda1": "0f0f0f0f-0000-4000-8000-000000000000"}
+	if err := Validate(p, &f, "").Err(); err == nil || !strings.Contains(err.Error(), "Fedora boot loader") {
+		t.Fatalf("another Fedora's ESP: %v", err)
+	}
+
+	// Cut off before the boot loader step: no stub yet, no firmware entry,
+	// the ESP holds only the shim package's files. It is the only such ESP.
+	p.Target.ESP = ""
+	f.BootEntries = nil
+	f.ESPStubs = map[string]string{"/dev/vda1": ""}
+	f.ESPUnfinished = map[string]bool{"/dev/vda1": true}
+	if esp := ReplacedESP(p, &f); esp != "/dev/vda1" {
+		t.Fatalf("unfinished ESP: %q", esp)
+	}
+	// Two such ESPs: which one is ambiguous, nothing is picked.
+	f.Disks[0].Partitions = append(f.Disks[0].Partitions, probe.Partition{Path: "/dev/vda4", Number: 4, Type: probe.TypeESP, FSType: "vfat"})
+	f.ESPUnfinished["/dev/vda4"] = true
+	if esp := ReplacedESP(p, &f); esp != "" {
+		t.Fatalf("two unfinished ESPs: %q", esp)
 	}
 }

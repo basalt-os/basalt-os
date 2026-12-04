@@ -3,7 +3,7 @@
 # and a graphical frontend (Quickshell) in the -gui subpackage.
 
 Name:           basalt-installer
-Version:        0.2.5
+Version:        0.2.6
 Release:        1%{?dist}
 Summary:        Basalt OS installer: plan engine, text and graphical frontends
 
@@ -113,6 +113,41 @@ done
 %{_datadir}/basalt-installer/gui/
 
 %changelog
+* Fri Dec 04 2026 Basalt OS project <noreply@basalt-os.org> - 0.2.6-1
+- Time: the installed system gets chrony and chronyd is enabled (Anaconda
+  adds it to a kickstart install by itself; this installer did not, and
+  with no time synchronisation dnf refused repository signatures that
+  were "not live yet"). /etc/adjtime is written: LOCAL when Windows is
+  on a disk the installation keeps (Windows keeps the hardware clock in
+  local time; the review says so), UTC otherwise; plan field
+  hardware_clock (auto, utc, local). With a local hardware clock the
+  installer's own clock is set from it first (basalt-installer
+  clock-from-rtc: reads the hardware clock through sysfs, never writes
+  it; hwclock waits for a clock tick that some machines never deliver).
+- Other systems in the boot menu: an entry for a Linux started by its own
+  shim starts that system's grubx64.efi instead (looked for when the
+  entry is chosen). A second shim started from Basalt's GRUB made
+  Basalt's shim halt the machine under Secure Boot ("System is
+  compromised"). Without a grubx64.efi the entry says to use the firmware
+  boot menu when Secure Boot is on, and when its partition is not found
+  it says so (searched into a variable of its own, never falling back to
+  the current root). Windows' entry is unchanged.
+- Reinstall over an interrupted installation: reusing its /boot and
+  system partitions also reuses its EFI system partition (the one whose
+  EFI/fedora stub boots from that /boot, read read-only), so it works
+  with no free space left; the firmware boot entry step
+  (basalt-installer boot-entry) keeps an identical existing entry.
+- Graphical installer on several displays: cage stretched its one window
+  across all of them. The live session (gui-session) now picks one, the
+  internal panel or else the largest, turns the others off through
+  wlr-randr and scales a high-density panel (at most its density over
+  96 dpi, at least 1280x768 logical pixels left) before Quickshell starts.
+- Graphical installer progress: the running step's elapsed time is in
+  the step line from its first second, and after 10 seconds a line in the
+  body text says how long the step and the whole installation have been
+  running (it was small, muted and easy to miss; on two displays or an
+  unscaled high-density panel it was not seen at all).
+
 * Thu Dec 03 2026 Basalt OS project <noreply@basalt-os.org> - 0.2.5-1
 - The attribute scan before the SELinux relabel visits only what setfiles
   labels: its starting points, each on its own file system. It no longer

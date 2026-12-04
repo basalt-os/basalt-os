@@ -78,7 +78,9 @@ func TUIToolsIncludePkgs() string {
 }
 
 // Services enabled on the installed system (the same list as the kickstart).
-var baseServices = []string{"sshd", "firewalld", "auditd", "basalt-snapshot-boot", "basalt-initial-snapshot",
+// chronyd: Anaconda adds chrony to every kickstart install by itself; this
+// installer names it (basalt-release's presets enable it too).
+var baseServices = []string{"sshd", "firewalld", "auditd", "chronyd", "basalt-snapshot-boot", "basalt-initial-snapshot",
 	"basalt-grub-theme", "basalt-module-keys", "basalt-resolver", "basalt-ledger"}
 var assistantServices = []string{"basalt-assistantd", "basalt-notify", "basalt-audit-rotate.timer"}
 
@@ -145,6 +147,11 @@ func Packages(r Resolved) (install, exclude []string) {
 		"basalt-resolver", "basalt-resolver-selinux", "basalt-ledger", "basalt-ledger-selinux",
 		// The shell prompt (interactive bash; server and desktop editions).
 		"basalt-prompt",
+		// Time synchronisation (NTP): what Anaconda adds to a kickstart
+		// install by itself. Without it the clock drifts, and a clock
+		// behind the real time makes dnf refuse repository signatures
+		// that are "not live yet".
+		"chrony",
 		"btrfs-progs", "cryptsetup", "tpm2-tss", "tpm2-tools", "mokutil", "keyutils", "efibootmgr", "audit",
 		"policycoreutils-python-utils", "setools-console", "compsize", "glibc-langpack-en", "snapper",
 		// dnf5-plugins: `dnf config-manager` and the other dnf commands
@@ -246,6 +253,33 @@ func (g *gen) write(title, path string, mode uint32, content string) *Step {
 }
 
 func (g *gen) t(path string) string { return filepath.Join(g.T, path) }
+
+// hardwareClock writes /etc/adjtime, the file `timedatectl set-local-rtc`
+// writes, with the plan's choice. With a hardware clock in local time
+// (Windows on the machine), the installer's own clock is also set from it
+// read as local time in the plan's time zone: the live system reads the
+// hardware clock as UTC and would be off by the zone's offset, and a clock
+// behind the real time makes dnf refuse repository signatures made in the
+// last hours ("not live yet"). basalt-installer clock-from-rtc reads the
+// hardware clock through sysfs and never writes it.
+func (g *gen) hardwareClock() {
+	r, p := g.r, g.r.Plan
+	mode := "UTC"
+	if r.RTCLocal {
+		mode = "LOCAL"
+	}
+	s := g.write("Read the hardware clock as "+map[bool]string{true: "local time", false: "UTC"}[r.RTCLocal],
+		g.t("/etc/adjtime"), 0o644, "0.0 0 0.0\n0\n"+mode+"\n")
+	s.Note = r.RTCReason + "; the same file timedatectl set-local-rtc " + map[bool]string{true: "1", false: "0"}[r.RTCLocal] +
+		" writes. chronyd sets the right time from the network at boot"
+	if !r.RTCLocal {
+		return
+	}
+	s = g.run("Set the installer's clock from the hardware clock, read as local time in "+p.Timezone,
+		"basalt-installer", "clock-from-rtc", "--zone", p.Timezone)
+	s.Optional = true
+	s.Note = "the live system read it as UTC; the hardware clock is only read"
+}
 
 func (g *gen) all() error {
 	r, p := g.r, g.r.Plan
@@ -422,6 +456,7 @@ func (g *gen) all() error {
 		g.write("Set the keyboard of the graphical login and the desktop (as localectl does)", g.t("/etc/X11/xorg.conf.d/00-keyboard.conf"), 0o644, xkb).Write.Parents = true
 	}
 	g.add(Step{Title: "Set the time zone", Write: &FileWrite{Path: g.t("/etc/localtime"), Symlink: "../usr/share/zoneinfo/" + p.Timezone}})
+	g.hardwareClock()
 	if u := g.installedRepoURL(); u != "" {
 		g.write("Point the Basalt repository at its URL", g.t("/etc/dnf/vars/basalt_repo_url"), 0o644, u+"\n")
 		g.write("Point the basalt-tools repository at its URL", g.t("/etc/dnf/vars/basalt_tools_url"), 0o644, g.installedToolsURL(u)+"\n")
@@ -505,9 +540,10 @@ func (g *gen) all() error {
 			"other file systems are not mounted (os-prober is not used: it mounts btrfs read-write)"
 	}
 	g.chroot("Generate the GRUB configuration", "grub2-mkconfig", "-o", "/boot/grub2/grub.cfg")
-	g.run("Add a firmware boot entry", "efibootmgr", "--create", "--disk", disk, "--part", fmt.Sprint(r.ESPNumber),
+	g.run("Add a firmware boot entry", "basalt-installer", "boot-entry", "--disk", disk, "--part", fmt.Sprint(r.ESPNumber),
 		"--label", "Basalt OS", "--loader", `\EFI\fedora\shimx64.efi`).Optional = true
-	g.out[len(g.out)-1].Note = "the firmware's fallback path (\\EFI\\BOOT\\BOOTX64.EFI, also Fedora's shim) boots the disk without it"
+	g.out[len(g.out)-1].Note = "efibootmgr --create, unless the same entry is already there (a reinstall over the same ESP); " +
+		"the firmware's fallback path (\\EFI\\BOOT\\BOOTX64.EFI, also Fedora's shim) boots the disk without it"
 
 	// --- disk unlock -------------------------------------------------------------------------
 	if p.Encrypted() {

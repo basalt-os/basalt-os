@@ -23,7 +23,11 @@ UtmpMode=user
 # Software rendering everywhere: the installer needs no GPU driver, and the
 # same path works on a basic framebuffer, in a VM and on any graphics card.
 Environment=XDG_SESSION_TYPE=wayland WLR_RENDERER=pixman QT_QUICK_BACKEND=software QT_QPA_PLATFORM=wayland LANG=C.UTF-8
-ExecStart=/usr/bin/cage -s -- /usr/bin/quickshell -p /usr/share/basalt-installer/gui
+# gui-session picks one display (the internal panel, else the largest),
+# turns the others off and scales a high-density panel, then starts
+# Quickshell: cage alone stretches its window across every display.
+# -d: no client-side title bar (a kiosk has nothing to move or close).
+ExecStart=/usr/bin/cage -s -d -- /usr/libexec/basalt-installer/gui-session
 Restart=on-failure
 RestartSec=2
 
