@@ -129,6 +129,11 @@ done
   Basalt's shim halt the machine under Secure Boot ("System is
   compromised"). Without a grubx64.efi the entry says to use the firmware
   boot menu when Secure Boot is on. Windows' entry is unchanged.
+- Reinstall over an interrupted installation: reusing its /boot and
+  system partitions also reuses its EFI system partition (the one whose
+  EFI/fedora stub boots from that /boot, read read-only), so it works
+  with no free space left; the firmware boot entry step
+  (basalt-installer boot-entry) keeps an identical existing entry.
 
 * Thu Dec 03 2026 Basalt OS project <noreply@basalt-os.org> - 0.2.5-1
 - The attribute scan before the SELinux relabel visits only what setfiles

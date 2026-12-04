@@ -171,6 +171,12 @@ func CheckSafety(r Resolved, list []Step) error {
 					bad(s, "%s changes the key slots of %s", cmd, d)
 				}
 			}
+		case cmd == "basalt-installer":
+			// Its own steps: the read-only search of the other ESPs and the
+			// firmware entry that is only ever added.
+			if len(argv) < 2 || (argv[1] != "other-systems" && argv[1] != "boot-entry") {
+				bad(s, "basalt-installer %s is not a step the installer uses", strings.Join(argv[1:], " "))
+			}
 		case (cmd == "setfiles" || cmd == "restorecon") && paths.home != "":
 			for _, why := range paths.relabel(cmd, argv[1:], inTarget) {
 				bad(s, "%s", why)

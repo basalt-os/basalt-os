@@ -99,7 +99,7 @@ func validateOtherSystems(p Plan, disk probe.Disk, f *probe.Facts, add func(Seve
 			add(Warning, "secure_boot", "%s", i18n.T("the firmware's Secure Boot db has no Microsoft UEFI CA (custom keys): other Linux systems booted through their own shim will be refused while Secure Boot is on"))
 		}
 	}
-	if p.Target.ESP != "" {
+	if p.Target.ESP != "" && !replacesESP(p, f) {
 		for _, e := range f.BootEntries {
 			if esp, ok := f.Partition(p.Target.ESP); ok && e.PartUUID != "" && strings.EqualFold(e.PartUUID, esp.PartUUID) &&
 				strings.Contains(strings.ToLower(e.Loader), `\efi\fedora\`) {
@@ -158,6 +158,48 @@ func RTCLocal(p Plan, f *probe.Facts) (bool, string) {
 	}
 	return false, "no Windows on the disks the installation keeps"
 }
+
+// ReplacedESP returns the EFI system partition of the target disk whose
+// EFI/fedora stub boots from the /boot partition the plan reuses (and
+// formats), or "": the ESP of the system this installation replaces, such
+// as an installation that was interrupted and left its partitions behind.
+// That system is gone with its /boot, so its ESP is the one to use again
+// rather than a new one next to it (for which there may be no room). The
+// stubs come from Facts.ESPStubs.
+func ReplacedESP(p Plan, f *probe.Facts) string {
+	if f == nil || p.Target.Wipe || p.Target.Boot == "" {
+		return ""
+	}
+	boot, ok := f.Partition(p.Target.Boot)
+	if !ok || boot.UUID == "" {
+		return ""
+	}
+	d, ok := f.Disk(p.Target.Disk)
+	if !ok {
+		return ""
+	}
+	for _, part := range d.Partitions {
+		if part.Type == probe.TypeESP && part.FSType == "vfat" && f.ESPStubs[part.Path] != "" && strings.EqualFold(f.ESPStubs[part.Path], boot.UUID) {
+			return part.Path
+		}
+	}
+	return ""
+}
+
+// replacesESP reports whether the plan's shared ESP is the one of the
+// system it replaces (ReplacedESP): its EFI/fedora is that system's, not
+// another Fedora's, and may be overwritten.
+func replacesESP(p Plan, f *probe.Facts) bool {
+	if p.Target.ESP == "" {
+		return false
+	}
+	q := p
+	q.Target.ESP = ""
+	return ReplacedESP(q, f) == p.Target.ESP
+}
+
+// ReplacesESP is replacesESP for the session.
+func ReplacesESP(p Plan, f *probe.Facts) bool { return replacesESP(p, f) }
 
 // describeDisk names a disk the way a person recognizes it: path, model,
 // serial and size.

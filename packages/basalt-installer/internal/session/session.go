@@ -63,13 +63,23 @@ type Options struct {
 	// ESPHasFedora says whether an EFI system partition already holds
 	// EFI/fedora (default: mount it read-only and look, othersys).
 	ESPHasFedora func(ctx context.Context, dev string) (bool, error)
+	// ESPFedoraBoot returns the file system UUID of the /boot that the
+	// EFI/fedora/grub.cfg stub on an ESP points at ("" when none; default:
+	// mount it read-only and read it, othersys).
+	ESPFedoraBoot func(ctx context.Context, dev string) (string, error)
 }
 
 // checkSharedESP refuses to share an EFI system partition that holds
 // another Fedora's EFI/fedora: Basalt OS's boot files go there and would
 // replace that system's (a firmware boot entry does not always point at
 // it). A new ESP is the safe choice; the other Fedora stays in the menu.
-func (s *Session) checkSharedESP(ctx context.Context, p plan.Plan) error {
+//
+// One exception: the EFI/fedora there boots from the /boot partition the
+// plan reuses and formats (a Basalt OS or Fedora install that is being
+// replaced, such as an installation that was interrupted). That system is
+// gone with its /boot, so its ESP is the one to use: this is how a new
+// installation goes over a half-finished one that left no free space.
+func (s *Session) checkSharedESP(ctx context.Context, p plan.Plan, f probe.Facts) error {
 	if p.Target.ESP == "" || p.Target.Wipe {
 		return nil
 	}
@@ -83,10 +93,42 @@ func (s *Session) checkSharedESP(ctx context.Context, p plan.Plan) error {
 	if err != nil {
 		return fmt.Errorf("%s could not be checked for another Fedora: %v", p.Target.ESP, err)
 	}
+	if has && plan.ReplacesESP(p, &f) {
+		return nil
+	}
 	if has {
 		return fmt.Errorf("%s already holds EFI/fedora (another Fedora): sharing it would replace that system's boot files; keep the partitions and let the installer create a new EFI system partition", p.Target.ESP)
 	}
 	return nil
+}
+
+// addESPStubs reads, read-only, which /boot the EFI/fedora stub of each
+// EFI system partition of the target disk boots from (Facts.ESPStubs),
+// when the plan reuses a /boot partition: plan.ReplacedESP needs them.
+func (s *Session) addESPStubs(ctx context.Context, p plan.Plan, f *probe.Facts) {
+	if p.Target.Wipe || p.Target.Boot == "" {
+		return
+	}
+	read := s.opt.ESPFedoraBoot
+	if read == nil {
+		read = func(ctx context.Context, dev string) (string, error) {
+			return othersys.FedoraBootUUID(ctx, steps.DefaultWork, dev)
+		}
+	}
+	d, ok := f.Disk(p.Target.Disk)
+	if !ok {
+		return
+	}
+	stubs := map[string]string{}
+	for _, part := range d.Partitions {
+		if part.Type != probe.TypeESP || part.FSType != "vfat" {
+			continue
+		}
+		if uuid, err := read(ctx, part.Path); err == nil {
+			stubs[part.Path] = uuid
+		}
+	}
+	f.ESPStubs = stubs
 }
 
 // Session is safe for concurrent use.
@@ -168,11 +210,18 @@ func (s *Session) MakePreview(ctx context.Context, p plan.Plan) (Preview, error)
 		return Preview{}, err
 	}
 	p.ApplyDefaults()
+	s.addESPStubs(ctx, p, &f)
+	if esp := plan.ReplacedESP(p, &f); esp != "" && p.Target.ESP == "" {
+		// Reusing a /boot whose system has its ESP on this disk: that ESP
+		// is used again rather than a new one made next to it (which an
+		// interrupted installation may have left no room for).
+		p.Target.ESP = esp
+	}
 	issues := plan.Validate(p, &f, s.opt.ZoneinfoDir)
 	if err := issues.Err(); err != nil {
 		return Preview{Issues: issues}, err
 	}
-	if err := s.checkSharedESP(ctx, p); err != nil {
+	if err := s.checkSharedESP(ctx, p, f); err != nil {
 		issues = append(issues, plan.Issue{Severity: plan.Error, Field: "target.esp", Message: err.Error()})
 		return Preview{Issues: issues}, issues.Err()
 	}
@@ -278,10 +327,11 @@ func (s *Session) Install(ctx context.Context, token, confirm string) error {
 	if err != nil {
 		return err
 	}
+	s.addESPStubs(ctx, pv.Resolved.Plan, &f)
 	if err := plan.Validate(pv.Resolved.Plan, &f, s.opt.ZoneinfoDir).Err(); err != nil {
 		return err
 	}
-	if err := s.checkSharedESP(ctx, pv.Resolved.Plan); err != nil {
+	if err := s.checkSharedESP(ctx, pv.Resolved.Plan, f); err != nil {
 		return fmt.Errorf("target.esp: %w", err)
 	}
 	// The same disks as in the review, not only the same kernel names.

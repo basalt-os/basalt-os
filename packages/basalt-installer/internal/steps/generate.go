@@ -540,9 +540,10 @@ func (g *gen) all() error {
 			"other file systems are not mounted (os-prober is not used: it mounts btrfs read-write)"
 	}
 	g.chroot("Generate the GRUB configuration", "grub2-mkconfig", "-o", "/boot/grub2/grub.cfg")
-	g.run("Add a firmware boot entry", "efibootmgr", "--create", "--disk", disk, "--part", fmt.Sprint(r.ESPNumber),
+	g.run("Add a firmware boot entry", "basalt-installer", "boot-entry", "--disk", disk, "--part", fmt.Sprint(r.ESPNumber),
 		"--label", "Basalt OS", "--loader", `\EFI\fedora\shimx64.efi`).Optional = true
-	g.out[len(g.out)-1].Note = "the firmware's fallback path (\\EFI\\BOOT\\BOOTX64.EFI, also Fedora's shim) boots the disk without it"
+	g.out[len(g.out)-1].Note = "efibootmgr --create, unless the same entry is already there (a reinstall over the same ESP); " +
+		"the firmware's fallback path (\\EFI\\BOOT\\BOOTX64.EFI, also Fedora's shim) boots the disk without it"
 
 	// --- disk unlock -------------------------------------------------------------------------
 	if p.Encrypted() {

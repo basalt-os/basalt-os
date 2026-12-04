@@ -78,6 +78,20 @@ scripts/release/upload.sh /tmp/testing-out
 
 `CLIENT_TEST_DEPS_URL` adds the published basalt repository to the test
 container, because `basalt-shell-selinux` needs `basalt-agent-selinux`.
+Leave it out when the packages under test also exist in basalt, such as
+`basalt-installer` (basalt carries an older version): the client test's
+tampered metadata check would then be answered by the basalt repository
+and fail with "dnf accepted a tampered repomd.xml". For the installer:
+
+```sh
+packages/basalt-installer/build.sh
+mkdir -p /tmp/inst-in && cp build/rpms/44/basalt-installer*-<version>-*.rpm /tmp/inst-in/ && (cd /tmp/inst-in && sha256sum *.rpm > SHA256SUMS)
+OB_REPO=basalt-testing scripts/release/merge-published.sh /tmp/inst-in
+OB_REPO=basalt-testing scripts/release/sign.sh --op /tmp/inst-in /tmp/inst-out
+OB_REPO=basalt-testing scripts/release/client-test.sh /tmp/inst-out packages/basalt-release/RPM-GPG-KEY-basalt basalt-installer basalt-installer-gui
+scripts/release/upload.sh /tmp/inst-out
+make release-live-desktop-iso
+```
 
 ### basalt-nonfree
 

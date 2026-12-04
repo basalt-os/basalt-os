@@ -63,7 +63,7 @@ func TestDualBootKeepsWindows(t *testing.T) {
 	if !strings.Contains(strings.Join(s.Undo, " "), "--delete=5 --delete=6 --delete=7") || !strings.Contains(s.Note, "Windows data") {
 		t.Fatalf("partition step: undo %v, note %q", s.Undo, s.Note)
 	}
-	mustFind(t, list, "efibootmgr --create --disk /dev/nvme0n1 --part 5")
+	mustFind(t, list, "basalt-installer boot-entry --disk /dev/nvme0n1 --part 5")
 	mustFind(t, list, "mkfs.vfat -F 32 -n EFI")
 
 	// Sharing Windows' EFI system partition: not formatted, used by number.
@@ -75,7 +75,7 @@ func TestDualBootKeepsWindows(t *testing.T) {
 	if i, _ := find(list, "mkfs.vfat"); i >= 0 {
 		t.Fatal("a shared EFI system partition is formatted")
 	}
-	mustFind(t, list, "efibootmgr --create --disk /dev/nvme0n1 --part 1")
+	mustFind(t, list, "basalt-installer boot-entry --disk /dev/nvme0n1 --part 1")
 }
 
 func TestDualBootNeedsSpace(t *testing.T) {

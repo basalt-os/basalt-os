@@ -42,6 +42,12 @@ type Facts struct {
 	SecureBootDB SecureBootDB `json:"secure_boot_db"`
 	// Live is the language, keyboard and time zone of the live system.
 	Live LiveSettings `json:"live"`
+	// ESPStubs maps an EFI system partition of the target disk to the file
+	// system UUID of the /boot that its EFI/fedora/grub.cfg stub boots from
+	// ("" when it has none). The installer session reads them (read-only)
+	// when a plan reuses a /boot, to recognize the ESP of the system that
+	// plan replaces (an interrupted installation, for example).
+	ESPStubs map[string]string `json:"esp_stubs,omitempty"`
 }
 
 // KeyMedium is a writable file system on a removable disk.

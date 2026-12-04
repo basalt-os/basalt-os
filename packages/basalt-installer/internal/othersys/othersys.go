@@ -274,3 +274,69 @@ func HasVendorDir(ctx context.Context, work, dev, vendor string) (bool, error) {
 	}
 	return found, nil
 }
+
+// fedoraStub finds the /boot UUID in Fedora's ESP stub grub.cfg
+// ("search --no-floppy --fs-uuid --set=dev UUID").
+var fedoraStub = regexp.MustCompile(`(?m)^\s*search\s.*--fs-uuid\s+--set=dev\s+([0-9A-Fa-f-]{4,40})\s*$`)
+
+// FedoraBootUUID mounts an EFI system partition read-only under work and
+// returns the file system UUID of the /boot that EFI/fedora/grub.cfg
+// points at ("" when there is no such stub), then unmounts it.
+func FedoraBootUUID(ctx context.Context, work, dev string) (string, error) {
+	if err := os.MkdirAll(work, 0o700); err != nil {
+		return "", err
+	}
+	dir, err := os.MkdirTemp(work, "esp-stub-")
+	if err != nil {
+		return "", err
+	}
+	defer os.Remove(dir)
+	if b, err := exec.CommandContext(ctx, "mount", "-t", "vfat", "-o", "ro,nosuid,nodev,noexec", dev, dir).CombinedOutput(); err != nil {
+		return "", fmt.Errorf("%s could not be read: %v: %s", dev, err, strings.TrimSpace(string(b)))
+	}
+	uuid := ""
+	if efi := findDir(dir, "EFI"); efi != "" {
+		if fed := findEntry(efi, "fedora", true); fed != "" {
+			if cfg := findFile(fed, "grub.cfg"); cfg != "" {
+				uuid = StubBootUUID(cfg)
+			}
+		}
+	}
+	if b, err := exec.CommandContext(ctx, "umount", dir).CombinedOutput(); err != nil {
+		return uuid, fmt.Errorf("unmount %s: %v: %s", dir, err, strings.TrimSpace(string(b)))
+	}
+	return uuid, nil
+}
+
+// StubBootUUID reads the /boot UUID from a Fedora ESP stub grub.cfg file.
+func StubBootUUID(path string) string {
+	b, err := os.ReadFile(path)
+	if err != nil || len(b) > 64<<10 {
+		return ""
+	}
+	if m := fedoraStub.FindSubmatch(b); m != nil {
+		return string(m[1])
+	}
+	return ""
+}
+
+// FindBootEntry returns the number (Boot0003 -> "0003") of a firmware boot
+// entry in `efibootmgr -v` output that has this label and starts this
+// loader from the partition with this PARTUUID, or "". Both output styles
+// are read: "HD(...)/\EFI\fedora\shimx64.efi" and "HD(...)/File(\EFI\...)".
+func FindBootEntry(out, label, partUUID, loader string) string {
+	partUUID, loader = strings.ToLower(partUUID), strings.ToLower(loader)
+	for _, line := range strings.Split(out, "\n") {
+		m := bootLine.FindStringSubmatch(line)
+		if m == nil || strings.TrimSpace(m[2]) != label {
+			continue
+		}
+		rest := strings.ToLower(m[3])
+		if partUUID != "" && strings.Contains(rest, ","+partUUID+",") && strings.Contains(rest, loader) {
+			return m[1]
+		}
+	}
+	return ""
+}
+
+var bootLine = regexp.MustCompile(`^Boot([0-9A-Fa-f]{4})\*?\s+([^\t]*?)\s*\t(.*)$`)

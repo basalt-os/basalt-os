@@ -118,6 +118,16 @@ boot); every frontend offers them and the plan records them.
   /boot (an old Linux, for example). Those two are formatted; every other
   partition is left exactly as it is. Windows data (NTFS, BitLocker), EFI
   system partitions and the adopted /home cannot be picked.
+- Over an interrupted installation. An installation cut off before it
+  finished (power loss, a reset) leaves its EFI system partition, /boot
+  and system partitions, and often no free space. Reusing that /boot and
+  system (custom layout) also reuses its ESP: the installer reads,
+  read-only, the `EFI/fedora/grub.cfg` stub of each ESP of the disk, and
+  the one that boots from the /boot being reused belongs to the system
+  being replaced, so it is shared instead of a new one being made (the
+  refusal of an ESP that holds another Fedora makes this one exception).
+  The firmware boot entry step (`basalt-installer boot-entry`) keeps an
+  identical entry the first attempt added instead of adding a second one.
 - What the disks hold. The disk page shows each disk's model, serial
   number, size and what is on it: the systems named by the firmware's
   boot entries and Windows' partition types, LUKS and BitLocker volumes,

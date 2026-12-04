@@ -124,3 +124,32 @@ func TestScriptEntryPerLoader(t *testing.T) {
 		}
 	}
 }
+
+func TestFindBootEntry(t *testing.T) {
+	out := "BootCurrent: 0001\nBootOrder: 0003,0001,0000\n" +
+		"Boot0000* UiApp\tFvVol(7cb8bdc9-f8eb-4f34-aaea-3ee4af6516a1)/FvFile(462caa21-7614-4503-836e-8ab6f4662331)\n" +
+		"Boot0001* Fedora\tHD(5,GPT,aaaa1111-0000-4000-8000-000000000005,0x800,0x96000)/File(\\EFI\\fedora\\shimx64.efi)\n" +
+		"Boot0003* Basalt OS\tHD(8,GPT,dc77d035-9cb8-4e5b-be5a-82bd59f15e01,0x355e3800,0x12c000)/File(\\EFI\\fedora\\shimx64.efi)\n" +
+		"Boot0004* Basalt OS\tHD(8,GPT,dc77d035-9cb8-4e5b-be5a-82bd59f15e01,0x355e3800,0x12c000)/\\EFI\\fedora\\grubx64.efi\n"
+	if n := FindBootEntry(out, "Basalt OS", "DC77D035-9CB8-4E5B-BE5A-82BD59F15E01", `\EFI\fedora\shimx64.efi`); n != "0003" {
+		t.Fatalf("got %q", n)
+	}
+	if n := FindBootEntry(out, "Basalt OS", "aaaa1111-0000-4000-8000-000000000005", `\EFI\fedora\shimx64.efi`); n != "" {
+		t.Fatalf("another partition matched: %q", n)
+	}
+	if n := FindBootEntry(out, "Basalt", "dc77d035-9cb8-4e5b-be5a-82bd59f15e01", `\EFI\fedora\shimx64.efi`); n != "" {
+		t.Fatalf("another label matched: %q", n)
+	}
+}
+
+func TestStubBootUUID(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "grub.cfg")
+	stub := "search --no-floppy --root-dev-only --fs-uuid --set=dev a3027c47-daeb-434c-b8ca-bf202bc49c7e\nset prefix=($dev)/grub2\nexport $prefix\nconfigfile $prefix/grub.cfg\n"
+	if err := os.WriteFile(p, []byte(stub), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if u := StubBootUUID(p); u != "a3027c47-daeb-434c-b8ca-bf202bc49c7e" {
+		t.Fatalf("got %q", u)
+	}
+}
