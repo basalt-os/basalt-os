@@ -9,8 +9,9 @@
 #
 # QEMU q35 + KVM, OVMF with Secure Boot on (Microsoft and Red Hat keys),
 # swtpm, two blank virtio disks (vda: serial basalt-disk; vdb: serial
-# basalt-other) and the live ISO; -no-shutdown keeps the VM when the
-# firmware is asked to power off (what shim does when it halts).
+# basalt-other), the live ISO (ejected by the driver before the reboot
+# into vda) and a VGA display for screendumps; -no-shutdown keeps the VM
+# when the firmware is asked to power off (what shim does when it halts).
 # tests/drive-othersys-sb.py installs Basalt OS on vdb (the other Linux),
 # then on vda, reboots into vda and boots vdb's system from vda's menu.
 set -euo pipefail
@@ -66,6 +67,8 @@ python3 -m http.server "$REPO_PORT" --bind 127.0.0.1 --directory /repo >"$LOGS/h
 http_pid=$!
 reproduce=()
 [[ "$REPRODUCE_OLD" == 1 ]] && reproduce=(--reproduce-old)
+# The documented fix for 0.2.5 installs (docs/secure-boot.md), if given.
+[[ -s "$W/fix-command.txt" ]] && reproduce+=(--fix-command "$W/fix-command.txt")
 
 # QEMU options are comma separated by design.
 # shellcheck disable=SC2054
@@ -80,7 +83,7 @@ args=(
   -device virtio-blk-pci,drive=disk0,serial=basalt-disk,bootindex=2
   -drive "if=none,id=disk1,file=$S/other.qcow2,format=qcow2,cache=unsafe,discard=unmap"
   -device virtio-blk-pci,drive=disk1,serial=basalt-other
-  -drive "if=none,id=cd0,media=cdrom,readonly=on,file=/vm/live.iso" -device ide-cd,bus=ide.0,drive=cd0,bootindex=1
+  -drive "if=none,id=cd0,media=cdrom,readonly=on,file=/vm/live.iso" -device ide-cd,id=cdrom0,bus=ide.0,drive=cd0,bootindex=1
   -netdev user,id=net0 -device virtio-net-pci,netdev=net0
   -object rng-random,id=rng0,filename=/dev/urandom -device virtio-rng-pci,rng=rng0
   -chardev "socket,id=ser0,path=$S/serial.sock,server=on,wait=off,logfile=$LOGS/serial-install.log"
@@ -88,7 +91,7 @@ args=(
   -chardev "socket,id=ser1,path=$S/shell.sock,server=on,wait=off,logfile=$LOGS/serial-shell.log"
   -serial chardev:ser1
   -qmp "unix:$S/qmp.sock,server=on,wait=off"
-  -display none -monitor none -vga none -no-shutdown
+  -display none -monitor none -vga std -no-shutdown
 )
 
 log "booting the live installer: ${VM_VCPUS} vCPU, ${VM_MEMORY_MB} MiB, two 30 GiB disks"

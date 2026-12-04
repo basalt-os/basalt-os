@@ -32,6 +32,8 @@ source "$(dirname "$0")/../../../scripts/lib.sh"
 tests="$REPO_ROOT/packages/basalt-installer/tests"
 : "${SSH_PORT:=2291}"
 : "${REPO_PORT:=8191}"
+# Container names start with this (a shared lab host keeps runs apart).
+: "${TEST_NAME_PREFIX:=basalt-inst-test}"
 iso="$BUILD_DIR/live/$(iso_name server lab).iso"
 
 build_iso() {
@@ -66,7 +68,7 @@ run_vm() {
   sudo rm -rf "$vmdir"
   mkdir -p "$vmdir"
   log "installer test ($mode) in $FEDORA_IMAGE (logs: $vmdir/logs)"
-  $PODMAN run --rm --name "basalt-inst-test-$mode" --network=host --security-opt label=disable --device /dev/kvm \
+  $PODMAN run --rm --name "$TEST_NAME_PREFIX-$mode" --network=host --security-opt label=disable --device /dev/kvm \
     -v "$tests:/t:ro" -v "$REPO_ROOT/scripts/ci:/ci:ro" -v "$iso:/vm/live.iso:ro" -v "$REPO_DIR:/repo:ro" \
     -v "$LAB_DIR/keys:/keys:ro" -v "$vmdir:/work" \
     -e MODE="$mode" -e SSH_PORT="$SSH_PORT" -e REPO_PORT="$REPO_PORT" -e HOST_OWNER="$(id -u):$(id -g)" \
@@ -90,7 +92,7 @@ run_dualboot_home() {
     extra=(-v "$vmdir/extra:/extra:ro")
   fi
   log "installer dual boot /home test in $FEDORA_IMAGE (logs: $vmdir/logs)"
-  $PODMAN run --rm --name basalt-inst-test-dualboot-home --network=host --security-opt label=disable --device /dev/kvm \
+  $PODMAN run --rm --name "$TEST_NAME_PREFIX-dualboot-home" --network=host --security-opt label=disable --device /dev/kvm \
     -v "$tests:/t:ro" -v "$iso:/vm/live.iso:ro" -v "$REPO_DIR:/repo:ro" -v "$LAB_DIR/keys:/keys:ro" "${extra[@]}" \
     -v "$vmdir:/work" -e REPO_PORT="$REPO_PORT" -e HOST_OWNER="$(id -u):$(id -g)" \
     -e FILES="${FILES:-300000}" -e MAX_RELABEL="${MAX_RELABEL:-120}" -e INSTALL_TIMEOUT="${INSTALL_TIMEOUT:-3600}" \
@@ -107,11 +109,13 @@ run_othersys_sb() {
   [[ -c /dev/kvm ]] || die "no /dev/kvm"
   sudo rm -rf "$vmdir"
   mkdir -p "$vmdir"
+  # The sed line docs/secure-boot.md gives for systems installed by 0.2.5.
+  sed -n 's/^sudo \(sed -i .*35_basalt_other_systems\)$/\1/p' "$REPO_ROOT/docs/secure-boot.md" >"$vmdir/fix-command.txt"
   log "installer other system under Secure Boot test in $FEDORA_IMAGE (logs: $vmdir/logs)"
-  $PODMAN run --rm --name basalt-inst-test-othersys-sb --network=host --security-opt label=disable --device /dev/kvm \
+  $PODMAN run --rm --name "$TEST_NAME_PREFIX-othersys-sb" --network=host --security-opt label=disable --device /dev/kvm \
     -v "$tests:/t:ro" -v "$iso:/vm/live.iso:ro" -v "$REPO_DIR:/repo:ro" -v "$LAB_DIR/keys:/keys:ro" \
     -v "$vmdir:/work" -e REPO_PORT="$REPO_PORT" -e HOST_OWNER="$(id -u):$(id -g)" \
-    -e REPRODUCE_OLD="${REPRODUCE_OLD:-1}" -e INSTALL_TIMEOUT="${INSTALL_TIMEOUT:-3600}" \
+    -e REPRODUCE_OLD="${REPRODUCE_OLD:-1}" -e EXTRA_PORT="${EXTRA_PORT:-8192}" -e INSTALL_TIMEOUT="${INSTALL_TIMEOUT:-3600}" \
     -e VM_MEMORY_MB="${VM_MEMORY_MB:-4096}" -e VM_VCPUS="${VM_VCPUS:-4}" \
     "$FEDORA_IMAGE" /t/vm-othersys-sb-test.sh || rc=$?
   sudo rm -rf "$vmdir/state"
@@ -125,7 +129,7 @@ run_kickstart() {
   sudo rm -rf "$vmdir"
   mkdir -p "$vmdir"
   log "kickstart comparison in $FEDORA_IMAGE (logs: $vmdir/logs)"
-  $PODMAN run --rm --name basalt-inst-test-kickstart --network=host --security-opt label=disable --device /dev/kvm \
+  $PODMAN run --rm --name "$TEST_NAME_PREFIX-kickstart" --network=host --security-opt label=disable --device /dev/kvm \
     -v "$REPO_ROOT/scripts/ci:/ci:ro" -v "$ks_iso:/vm/installer.iso:ro" -v "$REPO_DIR:/repo:ro" \
     -v "$LAB_DIR/keys:/keys:ro" -v "$vmdir:/work" \
     -e SSH_PORT="$SSH_PORT" -e REPO_PORT="$REPO_PORT" -e HOST_OWNER="$(id -u):$(id -g)" \

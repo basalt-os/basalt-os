@@ -155,7 +155,12 @@ boot); every frontend offers them and the plan records them.
   other disks) is mounted read-only, searched for Windows' boot manager
   and other distributions' shim, GRUB or systemd-boot, and unmounted;
   `/etc/grub.d/35_basalt_other_systems` chainloads each one
-  (`basalt-installer other-systems`). Other file systems are never
+  (`basalt-installer other-systems`). A Linux that boots through its own
+  shim is started through its own `grubx64.efi` instead: a second shim
+  started from Basalt's GRUB makes Basalt's shim halt the machine under
+  Secure Boot (see "Other systems in Basalt's boot menu" in
+  [secure-boot.md](secure-boot.md), which also has the fix for systems
+  installed by 0.2.5 and older). Other file systems are never
   mounted: os-prober is not used, because it mounts btrfs volumes
   read-write. The firmware's own boot entries and their order are kept;
   `efibootmgr --create` adds Basalt OS at the front.

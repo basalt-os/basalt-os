@@ -77,3 +77,50 @@ func TestScanSkipsUnsafeNames(t *testing.T) {
 		t.Errorf("unsafe loader written:\n%s", s)
 	}
 }
+
+// The entry per loader type. Windows: chainloaded as is. A Linux started
+// by its shim: its own grubx64.efi when the file is there (a shim started
+// from Basalt's shim-started GRUB halts the machine under Secure Boot),
+// else a message under Secure Boot and its shim without. A GRUB or
+// systemd-boot without shim: chainloaded as is.
+func TestScriptEntryPerLoader(t *testing.T) {
+	root := t.TempDir()
+	touch(t, root, "EFI/Microsoft/Boot/bootmgfw.efi", "EFI/fedora/shimx64.efi", "EFI/fedora/grubx64.efi",
+		"EFI/ubuntu/shimx64.efi", "EFI/arch/grubx64.efi", "EFI/systemd/systemd-bootx64.efi")
+	s := Script(Scan(root, "/dev/sda1", "ABCD-1234", nil))
+	entry := func(name string) string {
+		i := strings.Index(s, "menuentry '"+name)
+		if i < 0 {
+			t.Fatalf("no entry %s:\n%s", name, s)
+		}
+		j := strings.Index(s[i:], "\n}\n")
+		return s[i : i+j+3]
+	}
+	win := entry("Windows Boot Manager")
+	if !strings.Contains(win, "\tchainloader /EFI/Microsoft/Boot/bootmgfw.efi\n") || strings.Contains(win, "shim_lock") {
+		t.Errorf("windows entry:\n%s", win)
+	}
+	for _, v := range []string{"fedora", "ubuntu"} {
+		name := map[string]string{"fedora": "Fedora", "ubuntu": "Ubuntu"}[v]
+		e := entry(name)
+		want := "\tif [ -f /EFI/" + v + "/grubx64.efi ]; then\n\t\tchainloader /EFI/" + v + "/grubx64.efi\n" +
+			"\telif [ \"${shim_lock}\" = y ]; then\n"
+		if !strings.Contains(e, want) || !strings.Contains(e, "firmware boot menu") ||
+			!strings.Contains(e, "\telse\n\t\tchainloader /EFI/"+v+"/shimx64.efi\n\tfi\n") {
+			t.Errorf("%s entry:\n%s", name, e)
+		}
+	}
+	if e := entry("Arch Linux"); !strings.Contains(e, "\tchainloader /EFI/arch/grubx64.efi\n") || strings.Contains(e, "shim_lock") {
+		t.Errorf("GRUB-only entry:\n%s", e)
+	}
+	if e := entry("Linux (systemd-boot)"); !strings.Contains(e, "\tchainloader /EFI/systemd/systemd-bootx64.efi\n") || strings.Contains(e, "shim_lock") {
+		t.Errorf("systemd-boot entry:\n%s", e)
+	}
+	// A shim is only ever started from the branch Secure Boot does not take.
+	for _, line := range strings.Split(s, "\n") {
+		if strings.Contains(line, "chainloader") && strings.Contains(line, "shim") && line != "\t\tchainloader /EFI/fedora/shimx64.efi" &&
+			line != "\t\tchainloader /EFI/ubuntu/shimx64.efi" {
+			t.Errorf("a shim chainloaded outside the else branch: %q", line)
+		}
+	}
+}

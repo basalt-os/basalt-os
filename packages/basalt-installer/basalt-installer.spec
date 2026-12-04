@@ -123,6 +123,12 @@ done
   hardware_clock (auto, utc, local). With a local hardware clock the
   installer's own clock is set from it first (hwclock --hctosys
   --localtime, read only).
+- Other systems in the boot menu: an entry for a Linux started by its own
+  shim starts that system's grubx64.efi instead (looked for when the
+  entry is chosen). A second shim started from Basalt's GRUB made
+  Basalt's shim halt the machine under Secure Boot ("System is
+  compromised"). Without a grubx64.efi the entry says to use the firmware
+  boot menu when Secure Boot is on. Windows' entry is unchanged.
 
 * Thu Dec 03 2026 Basalt OS project <noreply@basalt-os.org> - 0.2.5-1
 - The attribute scan before the SELinux relabel visits only what setfiles
