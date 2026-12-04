@@ -6,12 +6,14 @@
 # panel, else the largest display, scaled for a high-density panel) and
 # the other displays are turned off through wlr-randr (cage implements
 # wlr-output-management). Any failure leaves the displays as they are.
+# What it did is in the journal: journalctl -t gui-session.
+say() { logger -t gui-session -- "$*" 2>/dev/null || echo "gui-session: $*"; }
 plan="$(wlr-randr 2>/dev/null | /usr/libexec/basalt-installer/gui-display-plan)" || plan=""
-echo "gui-session: display plan: ${plan//$'\n'/; }"
+say "display plan: ${plan//$'\n'/; }"
 while read -r what name scale; do
   case "$what" in
-    off) if wlr-randr --output "$name" --off; then echo "gui-session: display $name turned off"; else echo "gui-session: display $name could not be turned off"; fi ;;
-    use) if wlr-randr --output "$name" --scale "$scale"; then echo "gui-session: the installer uses display $name, scale $scale"; else echo "gui-session: display $name, scale $scale could not be set"; fi ;;
+    off) if wlr-randr --output "$name" --off; then say "display $name turned off"; else say "display $name could not be turned off"; fi ;;
+    use) if wlr-randr --output "$name" --scale "$scale"; then say "the installer uses display $name, scale $scale"; else say "display $name, scale $scale could not be set"; fi ;;
   esac
 done <<<"$plan"
 exec /usr/bin/quickshell -p /usr/share/basalt-installer/gui

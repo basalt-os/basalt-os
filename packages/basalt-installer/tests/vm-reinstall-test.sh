@@ -21,6 +21,7 @@ export PYTHONDONTWRITEBYTECODE=1
 : "${VM_VCPUS:=4}"
 : "${INSTALL_TIMEOUT:=3600}"
 : "${HOST_OWNER:=0:0}"
+: "${CUT_AT:=Build the initramfs}"
 
 W=/work
 S="$W/state"
@@ -95,7 +96,7 @@ kill -0 "$qemu_pid" 2>/dev/null || { cat "$LOGS/qemu-install.log" >&2; die "QEMU
 
 rc=0
 python3 /t/drive-reinstall.py --shell "$S/shell.sock" --qmp "$S/qmp.sock" --out "$LOGS" --repo-url "http://10.0.2.2:$REPO_PORT" \
-  --ssh-key /keys/vm_ed25519 --ssh-port "$SSH_PORT" --install-timeout "$INSTALL_TIMEOUT" 2>&1 | tee "$LOGS/driver.log" || rc=$?
+  --cut-at "$CUT_AT" --ssh-key /keys/vm_ed25519 --ssh-port "$SSH_PORT" --install-timeout "$INSTALL_TIMEOUT" 2>&1 | tee "$LOGS/driver.log" || rc=$?
 [[ -f "$LOGS/summary.txt" ]] && cat "$LOGS/summary.txt" >&2
 [[ $rc == 0 ]] || die "reinstall test failed (exit $rc)"
 log "reinstall test passed"

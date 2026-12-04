@@ -171,6 +171,7 @@ def main():
                  "XDG_RUNTIME_DIR=/run/user/$u WAYLAND_DISPLAY=$s wlr-randr")
 
         def displays(tag):
+            """Each output's state from wlr-randr: enabled, current mode, scale."""
             _, out = sh.run(randr, timeout=20)
             with open(os.path.join(a.shots, f"wlr-randr-{tag}.txt"), "w") as f:
                 f.write(out)
@@ -178,8 +179,15 @@ def main():
             for line in out.splitlines():
                 if line and not line.startswith(" "):
                     cur = line.split()[0]
+                    state[cur] = {"on": "", "mode": (0, 0), "scale": ""}
                 elif cur and line.strip().startswith("Enabled:"):
-                    state[cur] = line.split()[-1]
+                    state[cur]["on"] = line.split()[-1]
+                elif cur and line.strip().startswith("Scale:"):
+                    state[cur]["scale"] = line.split()[-1]
+                elif cur and "current" in line:
+                    m = re.match(r"\s*(\d+)x(\d+) px", line)
+                    if m:
+                        state[cur]["mode"] = (int(m.group(1)), int(m.group(2)))
             print(f"--> displays ({tag}): {state}", flush=True)
             return state
 
@@ -192,14 +200,15 @@ def main():
                 time.sleep(2)
             time.sleep(10)
 
+        def one_display(st, want):
+            on = [k for k, v in st.items() if v["on"] == "yes"]
+            return on == [want]
+
         st = displays("new")
-        _, jl = sh.run("journalctl -b -u basalt-installer-gui.service -o cat | grep gui-session", timeout=20)
+        _, jl = sh.run("journalctl -b -t gui-session -o cat", timeout=20)
         print("--> journal: " + " | ".join(jl.strip().splitlines()), flush=True)
         shot("two-heads-new-head0", 0)
         shot("two-heads-new-head1", 1)
-        check(st.get("Virtual-1") == "yes" and st.get("Virtual-2") == "no",
-              "two displays: the installer uses Virtual-1 (the larger) and turned Virtual-2 off")
-        check("uses display Virtual-1" in jl, "gui-session logged its choice")
         # The old behavior: cage straight on Quickshell spans both heads.
         drop = "/run/systemd/system/basalt-installer-gui.service.d"
         sh.run(f"mkdir -p {drop} && printf '[Service]\\nExecStart=\\nExecStart=/usr/bin/cage -s -- "
@@ -208,14 +217,28 @@ def main():
         old = displays("old")
         shot("two-heads-old-head0", 0)
         shot("two-heads-old-head1", 1)
-        check(old.get("Virtual-1") == "yes" and old.get("Virtual-2") == "yes",
+        check(all(v["on"] == "yes" for v in old.values()) and len(old) == 2,
               "reproduced: without gui-session both displays stay on (one window across both)")
+        # The larger display by its current mode (gui-display-plan's rule
+        # when there is no internal panel).
+        want = max(old, key=lambda k: old[k]["mode"][0] * old[k]["mode"][1]) if old else ""
+        check(one_display(st, want), f"two displays: the installer uses {want} (the larger) and turned the other off")
+        check(f"uses display {want}" in jl, "gui-session logged its choice (journalctl -t gui-session)")
+        w, h = old.get(want, {}).get("mode", (0, 0))
+        note_scale = st.get(want, {}).get("scale", "")
+        print(f"--> {want}: {w}x{h}, scale {note_scale}", flush=True)
         sh.run(f"rm -f {drop}/90-old.conf")
         restart_gui()
         st = displays("new-again")
         shot("two-heads-again-head0", 0)
         shot("two-heads-again-head1", 1)
-        check(st.get("Virtual-1") == "yes" and st.get("Virtual-2") == "no", "after the restart the installer again uses one display")
+        check(one_display(st, want), "after a restart the installer again uses one display")
+        # The click targets below are measured on a 1280x800 window: the
+        # rest of the run uses Virtual-1 (head 0), switched by hand.
+        if want != "Virtual-1":
+            sh.run(randr + " --output Virtual-1 --on --scale 1 --output " + want + " --off", timeout=20)
+            time.sleep(5)
+            displays("for-the-clicks")
     shot("welcome")
     for name in ("disk", "options", "accounts"):
         click("primary")

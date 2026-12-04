@@ -20,7 +20,8 @@
 #   packages/basalt-installer/tests/install-test.sh clock      the hardware clock in local time next to a Windows
 #                                                            layout: the installed system's clock is right
 #   packages/basalt-installer/tests/install-test.sh reinstall  a first install cut off by a reset, then a second one
-#                                                            over its leftovers (no free space, adopted /home)
+#                                                            over its leftovers (no free space, adopted /home);
+#                                                            CUT_AT names the step it is cut at (CUT_NAME tags the run)
 #   packages/basalt-installer/tests/install-test.sh kickstart  the same checks on a kickstart install of the same
 #                                                            repository (scripts/iso.sh build with SITE_DIR), for comparison
 #
@@ -61,11 +62,10 @@ repos:
     installed_url: http://10.0.2.2:$REPO_PORT
 finish: poweroff
 EOF
-  # video=Virtual-2:1024x768e: the second head of a two-head virtio GPU
-  # (gui2) is connected, at 1024x768 (QEMU reports no mode for it, and the
-  # compositor would take the largest one it lists); no such connector
-  # exists in the other tests.
-  LIVE_PLANS="$plans" LIVE_NAME=lab LIVE_TIMEOUT=3 LIVE_CMDLINE="basalt.inst.debug-shell video=Virtual-2:1024x768e" \
+  # video=Virtual-2:e: the second head of a two-head virtio GPU (gui2) is
+  # connected (QEMU reports it only to a display that asks); no such
+  # connector exists in the other tests.
+  LIVE_PLANS="$plans" LIVE_NAME=lab LIVE_TIMEOUT=3 LIVE_CMDLINE="basalt.inst.debug-shell video=Virtual-2:e" \
     "$REPO_ROOT/packages/basalt-installer/live/build-live.sh"
   rm -rf "$plans"
 }
@@ -144,7 +144,7 @@ run_lab() {
     -v "$tests:/t:ro" -v "$iso:/vm/live.iso:ro" -v "$REPO_DIR:/repo:ro" -v "$LAB_DIR/keys:/keys:ro" \
     -v "$vmdir:/work" -e REPO_PORT="$REPO_PORT" -e SSH_PORT="$SSH_PORT" -e HOST_OWNER="$(id -u):$(id -g)" \
     -e INSTALL_TIMEOUT="${INSTALL_TIMEOUT:-3600}" -e VM_MEMORY_MB="${VM_MEMORY_MB:-4096}" -e VM_VCPUS="${VM_VCPUS:-4}" \
-    "$FEDORA_IMAGE" "/t/$script" || rc=$?
+    -e CUT_AT="${CUT_AT:-Build the initramfs}" "$FEDORA_IMAGE" "/t/$script" || rc=$?
   # The disks and the TPM state hold the lab install and its recovery keys.
   sudo rm -rf "$vmdir/state"
   return "$rc"
@@ -176,6 +176,6 @@ case "${1:-}" in
   dualboot-home) run_dualboot_home ;;
   othersys-sb) run_othersys_sb ;;
   clock) run_lab clock vm-clock-test.sh ;;
-  reinstall) run_lab reinstall vm-reinstall-test.sh ;;
-  *) sed -n '2,35p' "$0"; exit 2 ;;
+  reinstall) run_lab "reinstall${CUT_NAME:+-$CUT_NAME}" vm-reinstall-test.sh ;;
+  *) sed -n '2,36p' "$0"; exit 2 ;;
 esac

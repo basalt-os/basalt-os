@@ -64,6 +64,8 @@ def main():
     ap.add_argument("--ssh-port", required=True)
     ap.add_argument("--repo-url", required=True)
     ap.add_argument("--install-timeout", type=int, default=3600)
+    ap.add_argument("--cut-at", default="Build the initramfs",
+                    help="the step title (start) at which the first installation is cut off")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     lines, fails = [], []
@@ -132,22 +134,24 @@ finish: none
 
     # --- the first installation, cut off --------------------------------------------------
     put_plan("plan1.yaml", plan("{disk: /dev/vda, wipe: true}"))
-    log("first installation (whole disk), to be cut off while it builds the initramfs")
+    log(f"first installation (whole disk), to be cut off at: {a.cut_at}")
     do("(basalt-installer install --plan /root/plan1.yaml --confirm basalt-disk --no-finish "
-       "--recovery-key-out /root/key1.txt > /root/install1.out 2>&1; echo $? > /root/install1.done) < /dev/null > /dev/null 2>&1 & echo started")
-    # The initramfs build (dracut, tens of seconds) comes after the firmware
-    # entry, the user and its directory, and the TPM enrollment of the
-    # adopted /home: late, as the owner's interrupted installation was.
-    t0, step = time.time(), ""
+       "--recovery-key-out /root/key1.txt > /root/install1.out 2>&1; echo DONE=$? > /root/install1.done) "
+       "< /dev/null > /dev/null 2>&1 & echo started")
+    # Late steps (the initramfs build) come after the firmware entry, the
+    # user and its directory, and the TPM enrollment of the adopted /home;
+    # the package step comes before the boot loader is set up.
+    t0, step, done = time.time(), "", False
     while time.time() - t0 < a.install_timeout:
-        _, out = sh.run("grep -o '^\\[[0-9]*/[0-9]*\\] .*' /root/install1.out | tail -1; cat /root/install1.done 2>/dev/null", timeout=20)
-        lines_ = [x for x in out.strip().splitlines() if x.strip()]
-        step = next((x for x in reversed(lines_) if x.startswith("[")), "")
-        if "Build the initramfs" in step or (lines_ and not lines_[-1].startswith("[")):
+        _, out = sh.run("grep -o '^\\[[0-9]*/[0-9]*\\] .*' /root/install1.out | tail -1; cat /root/install1.done 2>/dev/null; true", timeout=20)
+        steps_ = re.findall(r"^\[\d+/\d+\] .*$", out, re.M)
+        step = steps_[-1] if steps_ else step
+        done = "DONE=" in out
+        if a.cut_at in step or done:
             break
         time.sleep(1)
-    note(f"first installation cut off at: {step}")
-    check("Build the initramfs" in step, "the first installation reached a late step (the initramfs build)")
+    note(f"first installation cut off at: {step}" + (" (it had finished)" if done else ""))
+    check(a.cut_at in step and not done, f"the first installation was cut off at: {a.cut_at}")
     time.sleep(3)
     q.cmd("system_reset")
     log("reset: the live ISO boots again")

@@ -302,10 +302,12 @@ def main():
         at_menu("menu-old")
         press(q, "c", 2)
         con.buf = b""
+        # The old entry's lines, as in its menu entry.
+        for mod in ("part_gpt", "fat", "chain"):
+            grub_line(f"insmod {mod}", 0.8)
         grub_line(f"search --no-floppy --fs-uuid --set=root {uuid}")
         grub_line("chainloader /EFI/fedora/shimx64.efi")
         shots.take("old-entry-typed")
-        press(q, "ret", 0.1)
         # The old entry ended with the chainload; GRUB boots it at the end of
         # an entry, here the boot command does.
         grub_line("boot", 0.5)
