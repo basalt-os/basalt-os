@@ -83,9 +83,14 @@ mkdir -p selinux
 cp -p %{SOURCE6} %{SOURCE7} %{SOURCE8} selinux/
 
 %build
+# LLAMA_USE_PREBUILT_UI=OFF: no web UI in the server. llama.cpp 0.5.0
+# otherwise downloads the UI assets from a Hugging Face bucket while it
+# builds, falling back to the bucket's "latest", which stopped matching the
+# asset list this release checks; the build then failed. basalt-llm-start
+# runs the server with --no-webui anyway, so nothing a person uses changes.
 %cmake -DGGML_NATIVE=OFF -DGGML_BACKEND_DL=ON -DGGML_CPU_ALL_VARIANTS=ON \
        -DLLAMA_OPENSSL=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF \
-       -DLLAMA_BUILD_SERVER=ON -DBUILD_SHARED_LIBS=ON \
+       -DLLAMA_BUILD_SERVER=ON -DLLAMA_USE_PREBUILT_UI=OFF -DBUILD_SHARED_LIBS=ON \
        -DCMAKE_SKIP_INSTALL_RPATH=OFF -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON -DCMAKE_INSTALL_RPATH='$ORIGIN'
 %cmake_build
 make -C selinux -f %{_datadir}/selinux/devel/Makefile %{modulename}.pp
