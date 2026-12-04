@@ -255,10 +255,13 @@ install -pm 0644 LICENSE LICENSE.presets licenses/
 
 %check
 # AppStream derives the id from the domain, so it keeps the hyphen of
-# basalt-os.org; the validator only warns about that, and the warning is
-# expected here (any other warning or error fails the build).
-appstreamcli validate --no-net --override=cid-rdns-contains-hyphen=info \
-    %{buildroot}%{_metainfodir}/org.basalt-os.basalt.metainfo.xml
+# basalt-os.org; the validator warns about that (and does not let the
+# warning be lowered). That warning is expected; any other warning or error
+# fails the build.
+out=$(appstreamcli validate --no-net --no-color %{buildroot}%{_metainfodir}/org.basalt-os.basalt.metainfo.xml 2>&1) || :
+printf '%%s\n' "$out"
+if printf '%%s\n' "$out" | grep -E '^[EW]: ' | grep -qv ' cid-rdns-contains-hyphen '; then exit 1; fi
+printf '%%s\n' "$out" | grep -qE '^(W: .* cid-rdns-contains-hyphen |✔ )'
 
 # The os-release link, in Lua: system-release sits at the very start of
 # the install ordering, before coreutils and even /bin/sh exist (see the
