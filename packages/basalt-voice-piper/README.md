@@ -76,6 +76,13 @@ is sunny with a light breeze from the west." (about 3.6 s of audio):
 | peak memory (maximum resident set) | 200 to 215 MB |
 | `pt_BR-cadu-medium`, an 11-word Portuguese sentence, cold | 1.62 s (5.2 s of audio), 268 MB |
 
+Through the voice service in a Fedora 44 VM (4 vCPU on the same server,
+SELinux enforcing, the program in its own domain), Settings' Test with a
+cold synthesizer, from the request to the first sound on the PipeWire
+sink: 1.95 s for `en_US-ljspeech-medium`, 1.57 s for
+`pt_BR-faber-medium`, 1.59 s for `pt_BR-cadu-medium`. The program writes
+32-bit float WAV files; pw-play plays them as they are.
+
 The voice service only pays the cold start once per session and voice:
 the process stays warm, and an answer is spoken sentence by sentence (the
 first sentence plays while the next is synthesized). Libpiper runs
@@ -95,7 +102,7 @@ here.
 | Path | What |
 |---|---|
 | `/usr/libexec/basalt-voice/piper/piper` | the program (`basalt_voice_tts_exec_t`) |
-| `/usr/libexec/basalt-voice/piper/libpiper.so` | its library (private, found through `$ORIGIN`) |
+| `/usr/libexec/basalt-voice/piper/libpiper.so` | its library (private, found through the program's absolute run path: started through an SELinux domain transition, the program runs in secure-execution mode, where the loader ignores `$ORIGIN`) |
 | `/usr/libexec/basalt-voice/piper/espeak-ng-data` | link to `/usr/share/espeak-ng-data` |
 
 `packages/basalt-voice-piper/build.sh [OUT_DIR]` builds the RPM in a

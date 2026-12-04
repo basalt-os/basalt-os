@@ -45,6 +45,7 @@ ExclusiveArch:  x86_64 aarch64
 BuildRequires:  gcc-c++
 BuildRequires:  espeak-ng-devel
 BuildRequires:  onnxruntime-devel
+BuildRequires:  binutils
 # The phoneme data is Fedora's (espeak-ng-data), found next to the program
 # through a symbolic link.
 Requires:       espeak-ng%{?_isa}
@@ -75,7 +76,11 @@ directory.
 cd libpiper
 flags="%{optflags} -std=c++17 -fPIC -Iinclude -Isrc/main -Isrc/main/utils -I%{_includedir}/onnxruntime -DPIPER_VERSION=\"%{piper_version}\""
 g++ $flags -shared %{build_ldflags} -o libpiper.so src/piper.cpp src/chinese_phonemizer.cpp -lespeak-ng -lonnxruntime
-g++ $flags %{build_ldflags} -o piper src/main/main.cpp src/main/utils/*.cpp -L. -lpiper -lonnxruntime -Wl,-rpath,'$ORIGIN'
+# An absolute run path, not $ORIGIN: the voice service starts the program
+# through an SELinux domain transition (basalt_voice_tts_t), so it runs in
+# secure-execution mode, where the loader ignores $ORIGIN and
+# LD_LIBRARY_PATH.
+g++ $flags %{build_ldflags} -o piper src/main/main.cpp src/main/utils/*.cpp -L. -lpiper -lonnxruntime -Wl,-rpath,%{piperdir}
 
 %install
 install -d %{buildroot}%{piperdir}
@@ -87,11 +92,14 @@ install -pm 0644 COPYING basalt-licenses/piper1-gpl.COPYING
 install -pm 0644 %{SOURCE1} basalt-licenses/README.basalt.md
 
 %check
-# The program starts, finds its library through $ORIGIN and reports the
-# version it was built from.
+# The program starts and reports the version it was built from (its run
+# path is the installed directory: the build root's library here).
+export LD_LIBRARY_PATH=%{buildroot}%{piperdir}
 test "$(%{buildroot}%{piperdir}/piper --version)" = "%{piper_version}"
 # It refuses a missing voice with an error, not a crash.
 if %{buildroot}%{piperdir}/piper --model /nonexistent.onnx --json-input </dev/null 2>/dev/null; then exit 1; fi
+# The run path is the installed directory.
+readelf -d %{buildroot}%{piperdir}/piper | grep -q 'R.*PATH.*\[%{piperdir}\]'
 
 %posttrans
 # The program runs in the voice service's text-to-speech domain only with
@@ -113,3 +121,5 @@ fi
   built against Fedora's onnxruntime and espeak-ng, with stdout flushed
   after each output path in --json-input mode (the voice service's warm
   process reads it line by line).
+- An absolute run path to its library: started through an SELinux domain
+  transition, it runs in secure-execution mode, where $ORIGIN is ignored.
