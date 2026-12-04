@@ -166,9 +166,12 @@ func Script(list []Loader) string {
 		if l.Class != "os" {
 			class = "--class " + l.Class + " " + class
 		}
-		fmt.Fprintf(&b, "menuentry '%s' %s {\n\tinsmod part_gpt\n\tinsmod fat\n\tinsmod chain\n"+
-			"\tsearch --no-floppy --fs-uuid --set=root %s\n", strings.ReplaceAll(title, "'", ""), class, l.FSUUID)
-		b.WriteString(chainBody(l))
+		fmt.Fprintf(&b, "menuentry '%s' %s {\n\tinsmod part_gpt\n\tinsmod fat\n\tinsmod chain\n", strings.ReplaceAll(title, "'", ""), class)
+		if l.Class == "os" && isShim(l.Path) {
+			b.WriteString(shimBody(l))
+		} else {
+			fmt.Fprintf(&b, "\tsearch --no-floppy --fs-uuid --set=root %s\n\tchainloader %s\n", l.FSUUID, l.Path)
+		}
 		b.WriteString("}\n")
 	}
 	b.WriteString("EOF\n")
@@ -182,21 +185,29 @@ func isShim(path string) bool {
 	return strings.HasPrefix(strings.ToLower(filepath.Base(path)), "shim")
 }
 
-// chainBody is the part of a menu entry that starts the loader (see Script).
-func chainBody(l Loader) string {
-	if l.Class != "os" || !isShim(l.Path) {
-		return fmt.Sprintf("\tchainloader %s\n", l.Path)
-	}
+// shimBody is the body of an entry for a system started by its shim (see
+// Script). The partition is searched into a variable of its own, so a
+// partition that is not there is reported as such and never falls back to
+// the current root (which could hold Basalt's own EFI/fedora).
+func shimBody(l Loader) string {
 	grub := l.GRUB
 	if grub == "" || !safeEFIPath.MatchString(grub) {
 		grub = filepath.Dir(l.Path) + "/grubx64.efi"
 	}
-	return fmt.Sprintf("\tif [ -f %s ]; then\n\t\tchainloader %s\n", grub, grub) +
-		"\telif [ \"${shim_lock}\" = y ]; then\n" +
-		"\t\techo 'Secure Boot is on and this system has no GRUB of its own next to its shim.'\n" +
-		"\t\techo 'Start it from the firmware boot menu: its shim would halt the machine from here.'\n" +
+	return "\tunset basalt_other_root\n" +
+		fmt.Sprintf("\tsearch --no-floppy --fs-uuid --set=basalt_other_root %s\n", l.FSUUID) +
+		"\tif [ -z \"${basalt_other_root}\" ]; then\n" +
+		fmt.Sprintf("\t\techo 'The EFI system partition of this system (%s) was not found.'\n", l.FSUUID) +
 		"\t\tsleep --interruptible 10\n" +
-		fmt.Sprintf("\telse\n\t\tchainloader %s\n\tfi\n", l.Path)
+		"\telse\n" +
+		"\t\tset root=\"${basalt_other_root}\"\n" +
+		fmt.Sprintf("\t\tif [ -f %s ]; then\n\t\t\tchainloader %s\n", grub, grub) +
+		"\t\telif [ \"${shim_lock}\" = y ]; then\n" +
+		"\t\t\techo 'Secure Boot is on and this system has no GRUB of its own next to its shim.'\n" +
+		"\t\t\techo 'Start it from the firmware boot menu: its shim would halt the machine from here.'\n" +
+		"\t\t\tsleep --interruptible 10\n" +
+		fmt.Sprintf("\t\telse\n\t\t\tchainloader %s\n\t\tfi\n", l.Path) +
+		"\tfi\n"
 }
 
 // Partition is an EFI system partition to search: device, FAT volume ID

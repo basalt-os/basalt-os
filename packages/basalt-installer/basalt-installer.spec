@@ -129,7 +129,9 @@ done
   entry is chosen). A second shim started from Basalt's GRUB made
   Basalt's shim halt the machine under Secure Boot ("System is
   compromised"). Without a grubx64.efi the entry says to use the firmware
-  boot menu when Secure Boot is on. Windows' entry is unchanged.
+  boot menu when Secure Boot is on, and when its partition is not found
+  it says so (searched into a variable of its own, never falling back to
+  the current root). Windows' entry is unchanged.
 - Reinstall over an interrupted installation: reusing its /boot and
   system partitions also reuses its EFI system partition (the one whose
   EFI/fedora stub boots from that /boot, read read-only), so it works

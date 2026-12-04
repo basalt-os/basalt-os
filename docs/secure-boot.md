@@ -57,7 +57,10 @@ Fedora's built in, or the firmware's db, or the MOK list) and that GRUB
 verifies its kernel through Basalt's shim, the same chain Basalt itself
 boots with. An entry looks for the `grubx64.efi` when it is chosen; if
 there is none and Secure Boot is on, it says to start that system from
-the firmware boot menu instead of halting. A GRUB signed by a key
+the firmware boot menu instead of halting, and if the system's partition
+is not there at all, it says that. In the lab the halt shows when the
+two shims differ (Basalt's 16.1 and a Fedora 41 shim, 15.8, as released);
+with the same shim on both, chaining the second one happened to boot. A GRUB signed by a key
 Basalt's shim does not trust is refused with an error, and the menu
 comes back. The firmware boot menu (a key at power on, F12 or Esc on many
 machines) always works, because there the firmware starts the other shim

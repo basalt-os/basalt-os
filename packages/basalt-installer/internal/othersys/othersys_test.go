@@ -103,11 +103,19 @@ func TestScriptEntryPerLoader(t *testing.T) {
 	for _, v := range []string{"fedora", "ubuntu"} {
 		name := map[string]string{"fedora": "Fedora", "ubuntu": "Ubuntu"}[v]
 		e := entry(name)
-		want := "\tif [ -f /EFI/" + v + "/grubx64.efi ]; then\n\t\tchainloader /EFI/" + v + "/grubx64.efi\n" +
-			"\telif [ \"${shim_lock}\" = y ]; then\n"
-		if !strings.Contains(e, want) || !strings.Contains(e, "firmware boot menu") ||
-			!strings.Contains(e, "\telse\n\t\tchainloader /EFI/"+v+"/shimx64.efi\n\tfi\n") {
-			t.Errorf("%s entry:\n%s", name, e)
+		for _, want := range []string{
+			"\tsearch --no-floppy --fs-uuid --set=basalt_other_root ABCD-1234\n",
+			"\tif [ -z \"${basalt_other_root}\" ]; then\n\t\techo 'The EFI system partition of this system (ABCD-1234) was not found.'\n",
+			"\t\tset root=\"${basalt_other_root}\"\n\t\tif [ -f /EFI/" + v + "/grubx64.efi ]; then\n\t\t\tchainloader /EFI/" + v + "/grubx64.efi\n",
+			"\t\telif [ \"${shim_lock}\" = y ]; then\n",
+			"\t\telse\n\t\t\tchainloader /EFI/" + v + "/shimx64.efi\n\t\tfi\n\tfi\n",
+		} {
+			if !strings.Contains(e, want) {
+				t.Errorf("%s entry lacks %q:\n%s", name, want, e)
+			}
+		}
+		if strings.Contains(e, "--set=root") {
+			t.Errorf("%s entry searches into root:\n%s", name, e)
 		}
 	}
 	if e := entry("Arch Linux"); !strings.Contains(e, "\tchainloader /EFI/arch/grubx64.efi\n") || strings.Contains(e, "shim_lock") {
@@ -118,10 +126,13 @@ func TestScriptEntryPerLoader(t *testing.T) {
 	}
 	// A shim is only ever started from the branch Secure Boot does not take.
 	for _, line := range strings.Split(s, "\n") {
-		if strings.Contains(line, "chainloader") && strings.Contains(line, "shim") && line != "\t\tchainloader /EFI/fedora/shimx64.efi" &&
-			line != "\t\tchainloader /EFI/ubuntu/shimx64.efi" {
+		if strings.Contains(line, "chainloader") && strings.Contains(line, "shim") && line != "\t\t\tchainloader /EFI/fedora/shimx64.efi" &&
+			line != "\t\t\tchainloader /EFI/ubuntu/shimx64.efi" {
 			t.Errorf("a shim chainloaded outside the else branch: %q", line)
 		}
+	}
+	if !strings.Contains(win, "\tsearch --no-floppy --fs-uuid --set=root ABCD-1234\n\tchainloader /EFI/Microsoft/Boot/bootmgfw.efi\n") {
+		t.Errorf("windows entry changed:\n%s", win)
 	}
 }
 
