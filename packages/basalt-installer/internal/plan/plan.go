@@ -47,15 +47,15 @@ type Plan struct {
 	// installing machine has a real UART (probe.Facts.SerialConsole), so
 	// a laptop without one does not get a serial login that fails and
 	// restarts forever.
-	SerialConsole *bool `json:"serial_console,omitempty" yaml:"serial_console,omitempty"`
-	Home       Home       `json:"home,omitempty" yaml:"home,omitempty"`
-	Accounts   Accounts   `json:"accounts" yaml:"accounts"`
-	SSH        SSH        `json:"ssh" yaml:"ssh"`
-	Network    Network    `json:"network" yaml:"network"`
-	Repos      Repos      `json:"repos" yaml:"repos"`
-	Assistant  *bool      `json:"assistant,omitempty" yaml:"assistant,omitempty"`
-	Packages   Packages   `json:"packages" yaml:"packages"`
-	Finish     string     `json:"finish" yaml:"finish"`
+	SerialConsole *bool    `json:"serial_console,omitempty" yaml:"serial_console,omitempty"`
+	Home          Home     `json:"home,omitempty" yaml:"home,omitempty"`
+	Accounts      Accounts `json:"accounts" yaml:"accounts"`
+	SSH           SSH      `json:"ssh" yaml:"ssh"`
+	Network       Network  `json:"network" yaml:"network"`
+	Repos         Repos    `json:"repos" yaml:"repos"`
+	Assistant     *bool    `json:"assistant,omitempty" yaml:"assistant,omitempty"`
+	Packages      Packages `json:"packages" yaml:"packages"`
+	Finish        string   `json:"finish" yaml:"finish"`
 }
 
 // Target is the disk the system is installed on.

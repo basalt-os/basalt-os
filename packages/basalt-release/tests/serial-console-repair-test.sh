@@ -2,6 +2,8 @@
 # Test of basalt-serial-console-repair on fixture trees: the installer's
 # console=ttyS0,115200n8 leaves a desktop without a serial port, and
 # nothing else changes anywhere.
+# The variables a check reads are used inside its eval string.
+# shellcheck disable=SC2034
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 t=$(mktemp -d)

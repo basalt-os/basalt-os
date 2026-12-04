@@ -550,6 +550,7 @@ repos:
   third_party:
     tui_tools: false      # tui-tools: third-party repository signed by a separate key (opt-in)
 assistant: true
+# serial_console: true   # unset: servers yes, a desktop only with a serial port (ttyS0 a UART)
 finish: reboot            # reboot | poweroff | none
 `
 }

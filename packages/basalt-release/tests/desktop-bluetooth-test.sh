@@ -2,6 +2,8 @@
 # Test of basalt-desktop-bluetooth with a fake systemctl: Bluetooth is
 # enabled once on the desktop edition when the unit is in Basalt's preset
 # default state, and an administrator's choice is never overridden.
+# The variables a check reads are used inside its eval string.
+# shellcheck disable=SC2034
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 t=$(mktemp -d)
