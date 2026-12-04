@@ -24,6 +24,9 @@ Source10:       snapshots.conf
 Source11:       basalt-initial-snapshot.service
 Source12:       basalt-snapshots-auto.service
 Source13:       80-basalt-snapshots.preset
+Source14:       basalt-boot-entry-check.service
+Source15:       basalt-rollback-pending.actions
+Source16:       basalt-rollback-pending
 
 BuildRequires:  systemd-rpm-macros
 Requires:       snapper
@@ -55,6 +58,8 @@ cp -p %{sources} .
 install -Dpm 0644 basalt-root %{buildroot}%{_datadir}/snapper/config-templates/basalt-root
 install -Dpm 0644 basalt-snapper.actions %{buildroot}%{_sysconfdir}/dnf/libdnf5-plugins/actions.d/basalt-snapper.actions
 install -Dpm 0755 basalt-snapshot-dnf %{buildroot}%{_libexecdir}/basalt/basalt-snapshot-dnf
+install -Dpm 0644 basalt-rollback-pending.actions %{buildroot}%{_sysconfdir}/dnf/libdnf5-plugins/actions.d/basalt-rollback-pending.actions
+install -Dpm 0755 basalt-rollback-pending %{buildroot}%{_libexecdir}/basalt/basalt-rollback-pending
 install -Dpm 0755 basalt-snapshot-boot %{buildroot}%{_bindir}/basalt-snapshot-boot
 install -Dpm 0755 basalt-snapshots-setup %{buildroot}%{_bindir}/basalt-snapshots-setup
 install -Dpm 0755 basalt-rollback %{buildroot}%{_bindir}/basalt-rollback
@@ -62,6 +67,7 @@ install -Dpm 0755 42_basalt_snapshots %{buildroot}%{_sysconfdir}/grub.d/42_basal
 install -Dpm 0644 basalt-snapshot-boot.service %{buildroot}%{_unitdir}/basalt-snapshot-boot.service
 install -Dpm 0644 basalt-initial-snapshot.service %{buildroot}%{_unitdir}/basalt-initial-snapshot.service
 install -Dpm 0644 basalt-snapshots-auto.service %{buildroot}%{_unitdir}/basalt-snapshots-auto.service
+install -Dpm 0644 basalt-boot-entry-check.service %{buildroot}%{_unitdir}/basalt-boot-entry-check.service
 install -Dpm 0644 80-basalt-snapshots.preset %{buildroot}%{_presetdir}/80-basalt-snapshots.preset
 install -Dpm 0644 snapper-cleanup-basalt.conf %{buildroot}%{_unitdir}/snapper-cleanup.service.d/basalt.conf
 install -Dpm 0644 snapshots.conf %{buildroot}%{_sysconfdir}/basalt/snapshots.conf
@@ -74,9 +80,25 @@ install -d licenses && install -pm 0644 LICENSE licenses/
 if [ $1 -gt 1 ] && [ ! -e %{_unitdir}/basalt-snapshots-auto.service ]; then
     mkdir -p /run/basalt-snapshots && touch /run/basalt-snapshots/preset-auto || :
 fi
+# The same for basalt-boot-entry-check.service on upgrades from versions
+# without it.
+if [ $1 -gt 1 ] && [ ! -e %{_unitdir}/basalt-boot-entry-check.service ]; then
+    mkdir -p /run/basalt-snapshots && touch /run/basalt-snapshots/preset-entry-check || :
+fi
 
 %post
-%systemd_post basalt-snapshot-boot.service basalt-initial-snapshot.service basalt-snapshots-auto.service
+%systemd_post basalt-snapshot-boot.service basalt-initial-snapshot.service basalt-snapshots-auto.service basalt-boot-entry-check.service
+if [ -e /run/basalt-snapshots/preset-entry-check ]; then
+    systemctl --no-reload preset basalt-boot-entry-check.service >/dev/null 2>&1 || :
+    rm -f /run/basalt-snapshots/preset-entry-check
+fi
+# The check runs when the unit stops (at shutdown): start it now on a
+# running system, so this shutdown is covered too.
+if [ -d /run/systemd/system ] && ! systemd-detect-virt -q --chroot 2>/dev/null &&
+    systemctl -q is-enabled basalt-boot-entry-check.service 2>/dev/null; then
+    systemctl daemon-reload >/dev/null 2>&1 || :
+    systemctl start basalt-boot-entry-check.service >/dev/null 2>&1 || :
+fi
 if [ -e /run/basalt-snapshots/preset-auto ]; then
     systemctl --no-reload preset basalt-snapshots-auto.service >/dev/null 2>&1 || :
     rm -f /run/basalt-snapshots/preset-auto
@@ -106,10 +128,10 @@ fi
 :
 
 %preun
-%systemd_preun basalt-snapshot-boot.service basalt-initial-snapshot.service basalt-snapshots-auto.service
+%systemd_preun basalt-snapshot-boot.service basalt-initial-snapshot.service basalt-snapshots-auto.service basalt-boot-entry-check.service
 
 %postun
-%systemd_postun basalt-snapshot-boot.service basalt-initial-snapshot.service basalt-snapshots-auto.service
+%systemd_postun basalt-snapshot-boot.service basalt-initial-snapshot.service basalt-snapshots-auto.service basalt-boot-entry-check.service
 if [ $1 -eq 0 ]; then
     rm -f /boot/grub2/basalt-snapshots.cfg || :
 fi
@@ -120,8 +142,10 @@ fi
 %dir %{_datadir}/snapper/config-templates
 %{_datadir}/snapper/config-templates/basalt-root
 %config(noreplace) %{_sysconfdir}/dnf/libdnf5-plugins/actions.d/basalt-snapper.actions
+%config(noreplace) %{_sysconfdir}/dnf/libdnf5-plugins/actions.d/basalt-rollback-pending.actions
 %dir %{_libexecdir}/basalt
 %{_libexecdir}/basalt/basalt-snapshot-dnf
+%{_libexecdir}/basalt/basalt-rollback-pending
 %{_bindir}/basalt-snapshot-boot
 %{_bindir}/basalt-snapshots-setup
 %{_bindir}/basalt-rollback
@@ -129,6 +153,7 @@ fi
 %{_unitdir}/basalt-snapshot-boot.service
 %{_unitdir}/basalt-initial-snapshot.service
 %{_unitdir}/basalt-snapshots-auto.service
+%{_unitdir}/basalt-boot-entry-check.service
 %{_presetdir}/80-basalt-snapshots.preset
 %dir %{_unitdir}/snapper-cleanup.service.d
 %{_unitdir}/snapper-cleanup.service.d/basalt.conf

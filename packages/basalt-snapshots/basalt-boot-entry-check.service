@@ -1,0 +1,26 @@
+[Unit]
+Description=Check at shutdown that the default boot entry can start the next root
+Documentation=https://github.com/basalt-os/basalt-os
+# Kernels live on /boot, outside the snapshots. A kernel installed while a
+# rollback waits for the restart becomes the default boot entry although its
+# modules exist only in the root being left. At shutdown (ExecStop), when
+# the default entry's kernel cannot start the root of the next start, the
+# newest kernel that can becomes the default; /var/log/basalt/snapshots.log
+# and the journal say so. Ordered after the local file systems, so /boot and
+# /.snapshots are still mounted when it runs.
+ConditionPathIsDirectory=/.snapshots
+DefaultDependencies=no
+RequiresMountsFor=/boot /.snapshots /var/log
+After=local-fs.target sysinit.target
+Before=shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/true
+ExecStop=/usr/bin/basalt-rollback --check-boot-entry
+TimeoutStopSec=60
+
+[Install]
+WantedBy=multi-user.target
