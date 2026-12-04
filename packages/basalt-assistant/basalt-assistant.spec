@@ -34,6 +34,8 @@ BuildRequires:  gettext
 # own dependencies).
 BuildRequires:  xkeyboard-config
 BuildRequires:  kbd
+# %%check validates the AppStream metadata.
+BuildRequires:  appstream
 
 Requires:       systemd
 Requires:       snapper
@@ -112,10 +114,17 @@ bzip2 -9 selinux/%{modulename}.pp
 %check
 export GOFLAGS="-mod=mod" GOTOOLCHAIN=local GOPROXY=off
 go test ./...
+appstreamcli validate --no-net %{buildroot}%{_metainfodir}/org.basalt_os.Assistant.metainfo.xml
 
 %install
 install -Dpm 0755 bin/basalt %{buildroot}%{_bindir}/basalt
 install -Dpm 0755 bin/basalt-mcp %{buildroot}%{_bindir}/basalt-mcp
+# AppStream metadata for software centers (docs/appstream.md): this
+# version, dated by SOURCE_DATE_EPOCH (the newest changelog entry).
+appstream_date=$(date -u -d "@${SOURCE_DATE_EPOCH:-$(date +%%s)}" +%%Y-%%m-%%d)
+install -d %{buildroot}%{_metainfodir}
+sed -e "s/@VERSION@/%{version}/" -e "s/@DATE@/$appstream_date/" dist/org.basalt_os.Assistant.metainfo.xml.in \
+    >%{buildroot}%{_metainfodir}/org.basalt_os.Assistant.metainfo.xml
 install -Dpm 0755 bin/basalt-assistantd %{buildroot}%{_libexecdir}/basalt/basalt-assistantd
 install -Dpm 0755 bin/basalt-notify %{buildroot}%{_libexecdir}/basalt/basalt-notify
 install -Dpm 0755 dist/basalt-policy-query %{buildroot}%{_libexecdir}/basalt/basalt-policy-query
@@ -182,6 +191,7 @@ fi
 %license licenses/LICENSE licenses/tui-kit.LICENSE licenses/nvidia-gpus.LICENSE licenses/NVIDIA-Driver-License-Agreement.txt
 %{_bindir}/basalt
 %{_bindir}/basalt-mcp
+%{_metainfodir}/org.basalt_os.Assistant.metainfo.xml
 %dir %{_libexecdir}/basalt
 %{_libexecdir}/basalt/basalt-assistantd
 %{_libexecdir}/basalt/basalt-notify

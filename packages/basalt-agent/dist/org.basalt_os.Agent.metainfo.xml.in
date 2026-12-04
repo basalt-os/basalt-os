@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- AppStream metadata of basalt-agent (docs/appstream.md).
+     @VERSION@ and @DATE@ are filled in by basalt-agent.spec. -->
+<component type="console-application">
+  <id>org.basalt_os.Agent</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>Apache-2.0</project_license>
+
+  <name>Basalt Agent</name>
+  <summary>Run AI coding agents confined by SELinux</summary>
+  <summary xml:lang="pt-BR">Rode agentes de IA de programação confinados pelo SELinux</summary>
+
+  <description>
+    <p>
+      Basalt Agent runs an AI coding agent CLI inside a confinement profile,
+      so that a prompt-injected or buggy agent cannot reach SSH keys,
+      keyrings, browser profiles, other projects or the network beyond a
+      per-profile allowlist. API keys never enter the session: a filtering
+      proxy adds them only to requests for the provider they belong to.
+    </p>
+    <p xml:lang="pt-BR">
+      O basalt-agent roda a CLI de um agente de IA de programação dentro de
+      um perfil de confinamento, para que um agente com prompt injetado ou
+      com defeito não alcance chaves SSH, chaveiros, perfis de navegador,
+      outros projetos ou a rede além de uma lista permitida por perfil. As
+      chaves de API nunca entram na sessão: um proxy de filtragem só as
+      adiciona às requisições para o provedor a que pertencem.
+    </p>
+    <p>
+      Container mode, the default, uses rootless podman with a unique
+      SELinux category per session. Native mode runs the agent in its own
+      SELinux domain. Profiles ship for Claude Code, Codex CLI, Gemini CLI
+      and Aider, with a template for others.
+    </p>
+    <p xml:lang="pt-BR">
+      O modo contêiner, o padrão, usa podman sem root com uma categoria
+      SELinux única por sessão. O modo nativo roda o agente no seu próprio
+      domínio SELinux. Há perfis para Claude Code, Codex CLI, Gemini CLI e
+      Aider, e um modelo para outros.
+    </p>
+  </description>
+
+  <provides>
+    <binary>basalt-agent</binary>
+  </provides>
+  <categories>
+    <category>Development</category>
+    <category>Security</category>
+  </categories>
+  <keywords>
+    <keyword>ai</keyword>
+    <keyword>agent</keyword>
+    <keyword>sandbox</keyword>
+    <keyword>selinux</keyword>
+    <keyword>confinement</keyword>
+    <keyword xml:lang="pt-BR">ia</keyword>
+    <keyword xml:lang="pt-BR">agente</keyword>
+    <keyword xml:lang="pt-BR">confinamento</keyword>
+  </keywords>
+
+  <url type="homepage">https://basalt-os.org/</url>
+  <url type="bugtracker">https://github.com/basalt-os/basalt-os/issues</url>
+  <url type="vcs-browser">https://github.com/basalt-os/basalt-os</url>
+  <developer id="org.basalt-os">
+    <name>Basalt OS</name>
+  </developer>
+
+  <content_rating type="oars-1.1"/>
+
+  <releases>
+    <release version="@VERSION@" date="@DATE@"/>
+  </releases>
+</component>

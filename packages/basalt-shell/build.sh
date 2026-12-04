@@ -50,7 +50,7 @@ cp -p "$REPO_ROOT/packages/basalt-agent/selinux/basalt_agent_base.if" "$work/"
 tarball="$(go_toolchain)"
 log "basalt-shell $ver (commit ${BASALT_SHELL_COMMIT:0:12}) in $FEDORA_IMAGE (Go $GO_VERSION)"
 in_fedora -v "$work:/rpmbuild" -v "$tarball:/go.tar.gz:ro" -e VER="$ver" "$FEDORA_IMAGE" bash -euc '
-  dnf -q -y install rpm-build systemd systemd-rpm-macros gcc make selinux-policy-devel bzip2 >/dev/null 2>&1 ||
+  dnf -q -y install rpm-build systemd systemd-rpm-macros gcc make selinux-policy-devel bzip2 appstream desktop-file-utils >/dev/null 2>&1 ||
     { echo "dnf install failed"; exit 1; }
   tar -C /opt -xzf /go.tar.gz
   export PATH=/opt/go/bin:$PATH GOTOOLCHAIN=local GOPROXY=off

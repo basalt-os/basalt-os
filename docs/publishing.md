@@ -52,7 +52,9 @@ and noarch RPMs) is signed the same way. `sign.sh` records the repository in
 container, as on an installed system.
 Where rootless podman cannot reach the network while building (pasta
 sandbox errors), build the signer image once by hand with
-`podman build --network=host -t localhost/basalt-signer:<releasever>`;
+`podman build --network=host -t localhost/basalt-signer:<releasever>-<digest>`
+and the packages `sign.sh` names when it cannot build it (the tag carries a
+digest of that package list, so a new tool in the list means a new image);
 `sign.sh` reuses an existing image.
 
 ### basalt-testing
@@ -191,6 +193,9 @@ exists):
    export that contains the secret primary key, and signs with exactly
    the packages subkey (`302461D26520E077D07FFCA9AA27C62C36CCFC4B!`):
    `rpmsign --addsign` on every binary and source RPM, `createrepo_c`,
+   the AppStream catalog of the binary tree, so software centers list
+   the components its packages describe (`appstream-catalog.sh`,
+   docs/appstream.md),
    and a detached armored signature of each `repomd.xml` that expires
    after `OB_METADATA_VALID_DAYS` days (default 30, see Metadata
    validity);

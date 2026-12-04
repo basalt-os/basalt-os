@@ -64,6 +64,10 @@ contents:
     dst: /usr/share/doc/cotty/THIRD-PARTY-LICENSES.gz
     expand: true
     file_info: {mode: 0644}
+  - src: ${BUILD}/org.openbasalt.cotty.metainfo.xml
+    dst: /usr/share/metainfo/org.openbasalt.cotty.metainfo.xml
+    expand: true
+    file_info: {mode: 0644}
   - src: ${SRC}/README.md
     dst: /usr/share/doc/cotty/README.md
     expand: true
