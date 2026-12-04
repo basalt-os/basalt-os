@@ -26,7 +26,8 @@ Environment=XDG_SESSION_TYPE=wayland WLR_RENDERER=pixman QT_QUICK_BACKEND=softwa
 # gui-session picks one display (the internal panel, else the largest),
 # turns the others off and scales a high-density panel, then starts
 # Quickshell: cage alone stretches its window across every display.
-ExecStart=/usr/bin/cage -s -- /usr/libexec/basalt-installer/gui-session
+# -d: no client-side title bar (a kiosk has nothing to move or close).
+ExecStart=/usr/bin/cage -s -d -- /usr/libexec/basalt-installer/gui-session
 Restart=on-failure
 RestartSec=2
 
