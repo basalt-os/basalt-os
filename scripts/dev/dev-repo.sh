@@ -478,7 +478,7 @@ inrepo_refusal() {
   if [[ ! -f "$spec" ]]; then
     other="$(find "$t/packages" -mindepth 2 -maxdepth 3 -name "$n.spec" -printf '%P\n' 2>/dev/null | head -1)"
     case "$n:$other" in
-      kmod-* | *nvidia* | *:nvidia/*)
+      kmod-* | *nvidia*)
         printf '%s' "$KMOD_REFUSAL" ;;
       *:lab/*)
         printf 'packages/%s is a lab fixture for the module signing tests (scripts/lab), not a package: out of scope for basalt-dev' "$other" ;;
