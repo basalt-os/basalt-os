@@ -220,8 +220,6 @@ install -Dpm 0644 20-basalt-defaults.conf %{buildroot}%{_datadir}/dnf5/libdnf.co
 # Enabled statically for every user session, at login and when the system's
 # dnf cache changes; no scriptlet (see the note on the install ordering).
 install -Dpm 0755 basalt-dnf-user-keys %{buildroot}%{_libexecdir}/basalt-release/basalt-dnf-user-keys
-%{_libexecdir}/basalt-release/basalt-serial-console-repair
-%{_libexecdir}/basalt-release/basalt-desktop-bluetooth
 # One-time repairs of installed desktops, run by %%posttrans (each script
 # says what it changes and when; both always exit 0).
 install -pm 0755 basalt-serial-console-repair basalt-desktop-bluetooth %{buildroot}%{_libexecdir}/basalt-release/
