@@ -18,19 +18,21 @@ liveshell.py) in a VM with Secure Boot on and two blank disks: vda
 3. Checks the documented fix for systems installed by 0.2.5 and older
    (--fix-command: the sed line of docs/secure-boot.md) on an old-style
    entry, in the live system.
-4. Ejects the live ISO, sets GRUB's next_entry to the other system's entry
-   (grub2-editenv on vda's /boot, so the menu entry is chosen by its title,
-   not by counting items), and reboots; the firmware starts the newest boot
-   entry, vda's. Keys go to GRUB through QEMU's keyboard (send-key): the
-   serial port's input garbles typing at GRUB's graphical prompt. On the
-   GRUB command line the driver shows shim_lock, then goes back to the
-   menu, where the other system's entry is selected, and starts it: the
-   other system must boot to its login prompt (basalt-other login: on the
-   serial console), with no "System is compromised".
-5. With --reproduce-old, resets the VM, and on the GRUB command line of
-   the next boot runs the pre-0.2.6 entry by hand (chainloading the other
-   system's shimx64.efi), records the screen and the VM state (a halted
-   shim powers the VM off; -no-shutdown keeps it).
+4. With --reproduce-old, writes the pre-0.2.6 entry (chainloading the
+   other system's shimx64.efi) to vda's /boot/grub2/custom.cfg, which
+   Fedora's grub.cfg sources, as a menu entry of its own.
+5. Ejects the live ISO, sets GRUB's next_entry (grub2-editenv on vda's
+   /boot) to the old entry (or the new one without --reproduce-old), and
+   reboots; the firmware starts the newest boot entry, vda's. Keys go to
+   GRUB through QEMU's keyboard (send-key): the serial port's input
+   garbles typing at GRUB's graphical prompt. On the GRUB command line
+   the driver shows shim_lock (screenshot), goes back to the menu and
+   starts the default entry. The old entry must halt the machine (shim
+   powers the VM off; -no-shutdown keeps it) or say "System is
+   compromised"; the VM is then reset, and the other system's new entry
+   is selected with the arrow keys and started: the other system must
+   boot to its login prompt (basalt-other login: on the serial console),
+   with no "System is compromised".
 
 The VM has a VGA display too: screendumps of the menu, of the old entry's
 halt and of the new entry's boot go to DIR/screens/.
@@ -237,10 +239,20 @@ def main():
         check(ok, "the documented fix turns an old entry's shimx64.efi into grubx64.efi and leaves Windows alone")
 
     shots.take("live-after-install")
-    # The other system's entry is the default of the next boot only.
+    # The pre-0.2.6 entry, exactly as that installer wrote it, as a menu
+    # entry of its own: Fedora's grub.cfg sources /boot/grub2/custom.cfg.
+    old_title = "Fedora, pre-0.2.6 entry (/dev/vdb1)"
+    old_entry = (f"menuentry '{old_title}' --class os {{\n\tinsmod part_gpt\n\tinsmod fat\n\tinsmod chain\n"
+                 f"\tsearch --no-floppy --fs-uuid --set=root {uuid}\n\tchainloader /EFI/fedora/shimx64.efi\n}}\n")
+    first = old_title if a.reproduce_old else title
+    b64 = base64.b64encode(old_entry.encode()).decode()
     rc, out = sh.run("mkdir -p /run/m && mount /dev/vda2 /run/m && "
-                     f"grub2-editenv /run/m/grub2/grubenv set next_entry='{title}' && grub2-editenv /run/m/grub2/grubenv list; umount /run/m")
-    check(rc == 0 and f"next_entry={title}" in out, "GRUB's next boot defaults to the other system's entry (next_entry)")
+                     + (f"echo {b64} | base64 -d > /run/m/grub2/custom.cfg && " if a.reproduce_old else "")
+                     + f"grub2-editenv /run/m/grub2/grubenv set next_entry='{first}' && grub2-editenv /run/m/grub2/grubenv list; umount /run/m")
+    check(rc == 0 and f"next_entry={first}" in out, f"GRUB's next boot defaults to '{first}' (next_entry)")
+    if a.reproduce_old:
+        with open(os.path.join(a.out, "custom.cfg"), "w") as f:
+            f.write(old_entry)
     # A reset must not boot the live ISO again (bootindex=1): eject it.
     q.cmd("eject", id="cdrom0", force=True)
     log("rebooting into the installed system (vda, the newest firmware entry)")
@@ -249,9 +261,10 @@ def main():
     con.buf = b""
     sh.run("systemctl reboot", timeout=5)
 
+    pat = r"Use the .{0,3} and .{0,3} keys|Press enter to boot|GNU GRUB|GRUB version|choose"
+
     def at_menu(name):
-        # GRUB's menu: wait for it on the console, stop the countdown with a key.
-        pat = r"Use the .{0,3} and .{0,3} keys|Press enter to boot|GNU GRUB|GRUB version|choose"
+        # GRUB's menu: wait for it on the console.
         if not con.wait(pat, 180):
             # The lab firmware sometimes hangs after the ISO is ejected:
             # one reset, recorded.
@@ -269,73 +282,61 @@ def main():
         type_keys(q, cmd)
         press(q, "ret", wait)
 
+    def boot_and_watch(tag, want, seconds):
+        """Start the selected entry; watch the console, the screen and the VM."""
+        con.buf = b""
+        press(q, "ret", 1)
+        got, state, t0, last = None, "", time.time(), 0
+        while time.time() - t0 < seconds:
+            got = con.wait(want, 5)
+            state = q.status()
+            if got or state != "running":
+                break
+            if time.time() - t0 < 30 or time.time() - last > 20:
+                shots.take(f"{tag}-%03ds" % int(time.time() - t0))
+                last = time.time()
+        con.pump(3)
+        shots.take(f"{tag}-end")
+        con.save(os.path.join(a.out, f"console-{tag}.log"))
+        return got, state, int(time.time() - t0)
+
     at_menu("menu")
     press(q, "c", 2)  # the command line; it also stops the countdown
     grub_line("echo SHIMLOCK=[$shim_lock] LOCKDOWN=[$lockdown] DEFAULT=[$default]", 2)
     shots.take("grub-variables")
-    con.pump(1)
-    mm = re.search(r"SHIMLOCK=\[(\w*)\] LOCKDOWN=\[(\w*)\] DEFAULT=\[([^\]]*)\]", con.text())
-    note("GRUB variables under Secure Boot: " + (mm.group(0) if mm else "not on the serial console (see the screenshot grub-variables)"))
-    if mm:
-        check(mm.group(1) == "y", "GRUB sets shim_lock=y with Secure Boot on")
-        check(mm.group(3) == title, "the menu's default is the other system's entry")
+    note("GRUB variables: see the screenshot grub-variables (GRUB's graphical prompt does not echo to the serial console)")
     press(q, "esc", 2)  # back to the menu, the default entry selected
-    shots.take("entry-selected")
-    log(f"starting '{title}' from Basalt's menu")
-    con.buf = b""
-    press(q, "ret", 1)
-    got, t0, last = None, time.time(), 0
-    while time.time() - t0 < 420:
-        got = con.wait(r"compromised|halting|basalt-other login:", 10)
-        if got:
-            break
-        if q.status() != "running":
-            break
-        if time.time() - last > 20:
-            shots.take("new-entry-%03ds" % int(time.time() - t0))
-            last = time.time()
-    con.pump(3)
-    txt = con.text()
-    shots.take("new-entry-end")
-    con.save(os.path.join(a.out, "console-new-entry.log"))
-    note(f"VM after the new entry: {q.status()}")
-    check(bool(got) and "basalt-other login:" in got.group(0), "the other system boots to its login prompt from Basalt's menu")
-    check("compromised" not in txt.lower(), "no 'System is compromised' on the screen")
+    shots.take("first-entry-selected")
 
     if a.reproduce_old:
-        log("reset; pre-0.2.6 entry by hand on the next boot: chainload the other system's shim")
-        con.buf = b""
-        q.cmd("system_reset")
-        at_menu("menu-old")
-        press(q, "c", 2)
-        con.buf = b""
-        # The old entry's lines, as in its menu entry.
-        for mod in ("part_gpt", "fat", "chain"):
-            grub_line(f"insmod {mod}", 0.8)
-        grub_line(f"search --no-floppy --fs-uuid --set=root {uuid}")
-        grub_line("chainloader /EFI/fedora/shimx64.efi")
-        shots.take("old-entry-typed")
-        # The old entry ended with the chainload; GRUB boots it at the end of
-        # an entry, here the boot command does.
-        grub_line("boot", 0.5)
-        state, halted_at, t0 = "", None, time.time()
-        while time.time() - t0 < 240:
-            con.pump(2)
-            state = q.status()
-            if state != "running" or re.search(r"login:|compromised", con.text()):
-                halted_at = time.time() - t0
-                break
-            if time.time() - t0 < 30 or int(time.time() - t0) % 20 < 2:
-                shots.take("old-entry-%03ds" % int(time.time() - t0))
-        con.pump(2)
-        shots.take("old-entry-end")
-        txt = con.text()
-        msg = [ln.strip() for ln in txt.splitlines() if re.search(r"compromised|halting|verif|violation|login:", ln, re.I)]
-        note("old entry, serial console: " + (" / ".join(msg) if msg else "no message from shim on the serial console"))
-        note(f"VM after the old entry: {state}" + (f" after {int(halted_at)}s" if halted_at is not None else " (240 s)"))
-        con.save(os.path.join(a.out, "console-old-entry.log"))
+        log(f"starting '{old_title}' (the pre-0.2.6 entry) from Basalt's menu")
+        got, state, took = boot_and_watch("old-entry", r"compromised|halting|login:", 240)
+        txt = ANSI.sub(b"", open(os.path.join(a.out, "console-old-entry.log"), "rb").read()).decode("utf-8", "replace")
+        msg = [ln.strip() for ln in txt.replace("\r", "").splitlines() if re.search(r"compromised|halting|verif|violation|login:", ln, re.I)]
+        note("old entry, serial console: " + (" / ".join(msg) if msg else "no message on the serial console"))
+        note(f"VM after the old entry: {state} after {took} s")
         check(state == "shutdown" or any("compromised" in x.lower() for x in msg),
               "reproduced: the pre-0.2.6 entry (the other system's shim) halts the machine")
+        log("reset")
+        q.cmd("system_reset")
+        if q.status() != "running":
+            q.cmd("cont")
+        at_menu("menu-second")
+        # The new entry by position: the BLS entries, UEFI Firmware Settings,
+        # then the other systems (as on the screenshot of the menu).
+        index = int(nbls.strip() or "0") + (1 if "fwsetup" in cfg else 0)
+        press(q, "home", 0.5)
+        for _ in range(index):
+            press(q, "down", 0.5)
+        shots.take("new-entry-selected")
+        note(f"'{title}' selected as item {index} (see the screenshot new-entry-selected)")
+
+    log(f"starting '{title}' from Basalt's menu")
+    got, state, took = boot_and_watch("new-entry", r"compromised|halting|basalt-other login:", 420)
+    txt = ANSI.sub(b"", open(os.path.join(a.out, "console-new-entry.log"), "rb").read()).decode("utf-8", "replace")
+    note(f"VM after the new entry: {state} after {took} s")
+    check(bool(got) and "basalt-other login:" in got.group(0), "the other system boots to its login prompt from Basalt's menu")
+    check("compromised" not in txt.lower(), "no 'System is compromised' on the screen")
     finish()
     if fails:
         raise SystemExit(f"{len(fails)} check(s) failed")
