@@ -29,18 +29,20 @@ with the other blobs, before `repomd.xml`.
 
 What reads them, as tested in Fedora 44 containers:
 
-- PackageKit (its dnf5 backend) downloads both records on a refresh
-  (`pkcon refresh force`, and every refresh GNOME Software asks for) and,
-  through libdnf5's appstream plugin, installs them in
-  `/var/cache/swcatalog/xml/<repository id>.xml` and
-  `/var/cache/swcatalog/icons/<repository id>/`. The catalog's origin is
+- GNOME Software 50 refreshes through its dnf5 plugin and
+  dnf5daemon-server, which download both records with the repository
+  metadata; libdnf5's appstream plugin (which gnome-software requires)
+  installs them in `/var/cache/swcatalog/xml/<repository id>.xml` and
+  `/var/cache/swcatalog/icons/<repository id>/`. PackageKit (its dnf5
+  backend, `pkcon refresh force`) does the same. The catalog's origin is
   rewritten to the client's repository id, so it does not need to match.
-- GNOME Software 50 reads `/var/cache/swcatalog` and finds the components
-  by name, summary and keywords. It lists `desktop-application` components
-  (with their icon); it leaves out `console-application` components by
-  design (its log says "app invalid as console"), so a command line tool
-  is found by `appstreamcli` and other readers that list console
-  applications, not by GNOME Software.
+- GNOME Software then finds the components by name, summary and keywords
+  and shows their page (icon, summary, description, the repository it
+  comes from, Install). It lists `desktop-application` and
+  `operating-system` components; it leaves out `console-application`
+  components by design (its log says "app invalid as console"), so a
+  command line tool is found by `appstreamcli` and other readers that list
+  console applications, not by GNOME Software.
 - `appstreamcli search` and `appstreamcli get` read the same cache.
 - The dnf command line does not download the catalog unless asked
   (`optional_metadata_types` in Fedora 44 is `comps,updateinfo`): a plain
@@ -155,3 +157,9 @@ the published RPM (see Later publishes in docs/publishing.md).
 - GNOME Software lists no `console-application`; a command line tool shows
   there only with a launcher (a desktop file with `Terminal=true`), which
   is a product decision per tool.
+- GNOME Software marks our packages "Provided by a third party" because the
+  Basalt repositories are not in its `official-repos` setting
+  (`org.gnome.software`); the desktop edition's gschema override can list
+  them.
+- The operating system component has no icon yet (`basalt-release` ships
+  none; `basalt-logos` has the mark).
