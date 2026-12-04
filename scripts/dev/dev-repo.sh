@@ -8,10 +8,16 @@
 # On the build host (podman, rpm, gpg, git; BASALT_DEV_HOME, default ~/basalt-dev):
 #   dev-repo.sh key                          create the development key once, print its fingerprint
 #   dev-repo.sh build COMPONENT --ref REF [--src DIR|URL] [--base VERSION] [--no-published-check]
-#                                            build COMPONENT (basalt-shell, cotty) at REF of its
-#                                            source repository (a branch, tag or commit; or a path
-#                                            to a local clone, built at its HEAD), sign the RPMs,
-#                                            refresh and sign the repository metadata
+#                                            build COMPONENT at REF of its source repository (a
+#                                            branch, tag or commit; or a path to a local clone,
+#                                            built at its HEAD), sign the RPMs, refresh and sign
+#                                            the repository metadata. COMPONENT: basalt-shell or
+#                                            cotty (their own repositories), or a package of the
+#                                            basalt-os tree itself (packages/NAME/NAME.spec, such
+#                                            as basalt-assistant or basalt-gate)
+#   dev-repo.sh build --changed --ref REF [--since REF] [--src DIR|URL] [--no-published-check]
+#                                            build every basalt-os package whose directory REF
+#                                            changes since it left --since (default main)
 #   dev-repo.sh list                         packages in the repository and the builds behind them
 #   dev-repo.sh prune [--keep N]             keep the N newest builds of each package (default 3)
 #   dev-repo.sh verify                       check package and metadata signatures
@@ -33,7 +39,8 @@
 #
 # Versions: a dev build of a component is <released version>^dev<UTC build
 # time>.g<commit>, where the released version is the one the pinned commit
-# in packages/<component>/source.conf produces (what basalt-testing ships).
+# in packages/<component>/source.conf produces (what basalt-testing ships);
+# for a package of the basalt-os tree, the Version of its spec at REF.
 # rpm sorts it above the released version and below any later release, so
 # a dev build upgrades over the installed package and the next release
 # upgrades over the dev build. The build refuses a version that does not
@@ -53,9 +60,11 @@ DEV_REPO="$BASALT_DEV_HOME/repo"
 SYS_KEY="/etc/pki/rpm-gpg/$DEV_KEY_NAME"
 SYS_REPO="/etc/yum.repos.d/$DEV_REPO_ID.repo"
 # The OpenBasalt release key and its packages signing subkey: never usable here.
+# The basalt-os repository, source of the in-tree packages (build --src overrides it).
+BASALT_OS_URL=https://github.com/basalt-os/basalt-os.git
 RELEASE_FPRS="3601734842BD4E482D19DE4AE4EED5ECA395B302 302461D26520E077D07FFCA9AA27C62C36CCFC4B"
 
-usage() { sed -n '2,38p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,47p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 
 # fpr_of FILE: the fingerprint of the single public key in FILE.
 fpr_of() {
@@ -168,18 +177,26 @@ published_check() {
 }
 
 cmd_build() {
-  local comp="${1:-}" ref="" src="" base="" check=1 gitd sha released ts dev log out f nevr osrev
-  [[ -n "$comp" ]] || usage
-  shift
+  local comp="" ref="" src="" base="" since="" changed=0 check=1 names n
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --ref) ref="${2:?--ref REF}"; shift 2 ;;
       --src) src="${2:?--src DIR|URL}"; shift 2 ;;
       --base) base="${2:?--base VERSION}"; shift 2 ;;
+      --since) since="${2:?--since REF}"; shift 2 ;;
+      --changed) changed=1; shift ;;
       --no-published-check) check=0; shift ;;
-      *) die "unknown option $1" ;;
+      -*) die "unknown option $1" ;;
+      *) [[ -z "$comp" ]] || die "one component per build (or --changed)"; comp="$1"; shift ;;
     esac
   done
+  if [[ $changed == 1 ]]; then
+    [[ -z "$comp" ]] || die "--changed builds the changed packages of basalt-os: name no component"
+    [[ -z "$base" ]] || die "--base applies to one component, not to --changed"
+  else
+    [[ -n "$comp" ]] || usage
+    [[ -z "$since" ]] || die "--since goes with --changed"
+  fi
   [[ -n "$ref" ]] || die "--ref REF is required (a branch, tag or commit, or a path to a local clone)"
   if [[ -z "$src" && -d "$ref" ]]; then src="$ref" ref=HEAD; fi
   [[ -z "$src" || ! -d "$src" ]] || src="$(cd "$src" && pwd)"
@@ -187,9 +204,55 @@ cmd_build() {
   [[ -s "$GNUPG_DEV/keyid" ]] || die "no development key in $GNUPG_DEV (dev-repo.sh key)"
   not_release_key "$(cat "$GNUPG_DEV/keyid")"
   lock_home
+  mkdir -p "$BASALT_DEV_HOME"/{git,logs,tmp,build}
+
+  case "$comp" in
+    basalt-shell | cotty) build_external; return ;;
+  esac
+
+  # The basalt-os repository itself: one package directory, or every one
+  # that --changed finds.
+  local gitd="$BASALT_DEV_HOME/git/basalt-os" sha tree
+  src="${src:-$BASALT_OS_URL}"
+  [[ -d "$gitd/.git" ]] || git -C "$BASALT_DEV_HOME/git" init -q basalt-os
+  sha="$(fetch_commit "$gitd" "$src" "$ref" build)"
+  tree="$BASALT_DEV_HOME/tmp/tree-${sha:0:12}-$$"
+  rm -rf "$tree"
+  # shellcheck disable=SC2064  # the path is fixed now; the variable is local
+  trap "rm -rf '$tree'" EXIT
+  git clone -q --shared --no-checkout "$gitd" "$tree"
+  git -C "$tree" -c advice.detachedHead=false checkout -q --detach "$sha"
+  if [[ $changed == 1 ]]; then
+    local since_sha mb
+    since="${since:-main}"
+    since_sha="$(fetch_commit "$gitd" "$src" "$since" since)"
+    mb="$(git -C "$gitd" merge-base "$since_sha" "$sha")" || die "$ref and $since have no common history"
+    log "packages of basalt-os that $ref (${sha:0:12}) changes since it left $since (${mb:0:12})"
+    names=()
+    for n in $(inrepo_dirs "$tree"); do
+      git -C "$gitd" diff --quiet "$mb" "$sha" -- "packages/$n" && continue
+      if [[ -n "$(inrepo_refusal "$tree" "$n")" ]]; then
+        log "  $n: changed, skipped: $(inrepo_refusal "$tree" "$n")"
+        continue
+      fi
+      log "  $n: changed"
+      names+=("$n")
+    done
+    [[ ${#names[@]} -gt 0 ]] || { log "no buildable package changed"; return 0; }
+  else
+    names=("$comp")
+  fi
+  for n in "${names[@]}"; do
+    build_inrepo "$n"
+  done
+}
+
+# build_external: basalt-shell or cotty, from the repository pinned in its
+# source.conf (cmd_build's variables).
+build_external() {
+  local gitd sha released ts dev log out
   component_conf "$comp"
   src="${src:-$URL}"
-  mkdir -p "$BASALT_DEV_HOME"/{git,logs,tmp,build}
   gitd="$BASALT_DEV_HOME/git/$comp"
   [[ -d "$gitd/.git" ]] || git -C "$BASALT_DEV_HOME/git" init -q "$comp"
 
@@ -223,9 +286,17 @@ cmd_build() {
       dev_env COTTY_SRC="$gitd" COTTY_COMMIT_OVERRIDE="$sha" COTTY_VERSION_OVERRIDE="$dev" \
         "$REPO_ROOT/packages/cotty/build.sh" "$out" >"$log" 2>&1 ;;
   esac || { tail -40 "$log" >&2; die "$comp build failed (log: $log)"; }
+  publish_build "$out" "$comp" "$dev" "$sha" "$(git -C "$REPO_ROOT" rev-parse --short=12 HEAD 2>/dev/null || echo unknown)"
+}
 
+# publish_build DIR COMPONENT VERSION COMMIT OSREV: check that every RPM in
+# DIR carries VERSION, sign them into the repository, refresh and verify the
+# metadata, record the build (cmd_build's ref, src, ts and log).
+publish_build() {
+  local out="$1" comp="$2" dev="$3" sha="$4" osrev="$5" f nevr
   shopt -s nullglob
   local rpms=("$out"/*.rpm)
+  shopt -u nullglob
   [[ ${#rpms[@]} -gt 0 ]] || die "the build produced no RPMs (log: $log)"
   for f in "${rpms[@]}"; do
     [[ "$(rpm -qp --nosignature --qf '%{VERSION}' "$f" 2>/dev/null)" == "$dev" ]] ||
@@ -235,7 +306,6 @@ cmd_build() {
     { tail -20 "$log" >&2; die "signing or indexing failed (log: $log)"; }
   dev_env "$REPO_ROOT/scripts/repo.sh" verify >>"$log" 2>&1 ||
     { tail -20 "$log" >&2; die "verification failed (log: $log)"; }
-  osrev="$(git -C "$REPO_ROOT" rev-parse --short=12 HEAD 2>/dev/null || echo unknown)"
   printf '%s\t%s\t%s\t%s\t%s\t%s\tbasalt-os %s\n' "$ts" "$comp" "$dev" "$sha" "$ref" "$src" "$osrev" >>"$BASALT_DEV_HOME/builds.tsv"
   for f in "${rpms[@]}"; do
     nevr="$(rpm -qp --nosignature --qf '%{NAME}-%{VERSION}-%{RELEASE}.%|SOURCERPM?{%{ARCH}}:{src}|' "$f" 2>/dev/null)"
@@ -243,6 +313,115 @@ cmd_build() {
   done
   rm -rf "$out"
   log "$comp $dev is in $DEV_REPO (signed with $(cat "$GNUPG_DEV/keyid"))"
+}
+
+# --- packages built from the basalt-os tree itself ----------------------------------
+
+# inrepo_dirs TREE: the package directories of TREE that hold a spec of
+# the same name (packages/NAME/NAME.spec), the candidates for a dev build.
+inrepo_dirs() {
+  local d
+  for d in "$1"/packages/*/; do
+    d="$(basename "$d")"
+    if [[ -f "$1/packages/$d/$d.spec" ]]; then printf '%s\n' "$d"; fi
+  done
+}
+
+# inrepo_refusal TREE NAME: why packages/NAME of TREE is not a dev
+# component; nothing when it is one.
+inrepo_refusal() {
+  local t="$1" n="$2" d="$1/packages/$2" spec other
+  spec="$d/$n.spec"
+  if [[ -f "$d/source.conf" ]]; then
+    printf 'built from another repository pinned in packages/%s/source.conf (of those, basalt-dev builds basalt-shell and cotty)' "$n"; return
+  fi
+  if [[ ! -f "$spec" ]]; then
+    other="$(find "$t/packages" -mindepth 2 -maxdepth 3 -name "$n.spec" -printf '%P\n' 2>/dev/null | head -1)"
+    case "$n:$other" in
+      kmod-* | *nvidia* | *:nvidia/* | *:lab/*)
+        printf 'kernel modules and the non-free driver set (packages/nvidia, packages/lab) need the release module signing key and the basalt-nonfree repositories: out of scope for basalt-dev' ;;
+      *:?*) printf 'packages/%s is built by a release script of its own, not as a dev component' "$other" ;;
+      *) printf 'no packages/%s/%s.spec: not a package of basalt-os (components: %s)' "$n" "$n" \
+           "$(printf '%s\n' basalt-shell cotty $(inrepo_dirs "$t" | while read -r c; do [[ -z "$(inrepo_refusal "$t" "$c")" ]] && echo "$c"; done) | sort -u | paste -sd' ')" ;;
+    esac
+    return
+  fi
+  if compgen -G "$d/*.repo" >/dev/null; then
+    printf 'ships dnf repository definitions or keys: a dev build would change what the machine trusts'; return
+  fi
+  if grep -qE '^BuildRequires:.*kernel-devel|/lib/modules/|\.ko(\.xz)?([[:space:]]|$)' "$spec"; then
+    printf 'builds kernel modules, which need the release module signing key: out of scope for basalt-dev'; return
+  fi
+  if ! awk '/^Version:/ { v = $2; exit } END { exit !(v ~ /^[0-9][0-9A-Za-z.+~]*$/) }' "$spec"; then
+    printf 'its Version comes from build time data (%s), not from the spec' "$(awk '/^Version:/ { print $2; exit }' "$spec")"; return
+  fi
+  if ! awk '/^Release:/ { r = $2; exit } END { exit !(r ~ /^[0-9]+%\{\?dist\}$/) }' "$spec"; then
+    printf 'its Release (%s) is not a plain number with %%{?dist}' "$(awk '/^Release:/ { print $2; exit }' "$spec")"; return
+  fi
+}
+
+# build_inrepo NAME: build packages/NAME of the checked out tree (cmd_build's
+# tree, sha, ref, src, base, check) with a dev version, then publish it.
+# The version before the caret is the spec's Version at that commit: rpm
+# sorts the dev build above the published build of that version and below
+# the next Version.
+build_inrepo() {
+  local n="$1" why spec ver rel ts dev log out
+  why="$(inrepo_refusal "$tree" "$n")"
+  [[ -z "$why" ]] || die "$n: $why"
+  spec="$tree/packages/$n/$n.spec"
+  ver="$(awk '/^Version:/ { print $2; exit }' "$spec")"
+  rel="$(awk '/^Release:/ { sub(/%\{\?dist\}$/, "", $2); print $2; exit }' "$spec")"
+  local b="${base:-$ver}"
+  [[ "$b" =~ ^[0-9][0-9A-Za-z.+~]*$ ]] || die "bad base version: $b"
+  ts="$(date -u +%Y%m%d%H%M%S)"
+  dev="$b^dev$ts.g${sha:0:12}"
+  log "$n at $ref ($sha) from $src"
+  log "spec version $ver-$rel; dev version $dev-$rel"
+  if [[ $check == 1 ]]; then
+    published_check "$n" "$dev-$rel.fc$FEDORA_RELEASE" || die "published version check failed"
+  fi
+  # The tree is a throwaway checkout: the spec carries the dev version, so
+  # the package's own build script (which reads Version from the spec)
+  # names the source tarball and the binaries' version after it.
+  sed -i "s/^Version:\([[:space:]]*\).*/Version:\1$dev/" "$spec"
+
+  log="$BASALT_DEV_HOME/logs/build-$n-$ts.log"
+  out="$BASALT_DEV_HOME/tmp/out-$n-$ts"
+  rm -rf "$out" "$BASALT_DEV_HOME/build/rpms"
+  mkdir -p "$out"
+  log "building (log: $log)"
+  if [[ -x "$tree/packages/$n/build.sh" ]]; then
+    # Its own script, as scripts/build-rpms.sh and the release scripts run
+    # it; it leaves the RPMs under $BUILD_DIR/rpms/.
+    dev_env "$tree/packages/$n/build.sh" >"$log" 2>&1 || { tail -40 "$log" >&2; die "$n build failed (log: $log)"; }
+    find "$BASALT_DEV_HOME/build/rpms" -name '*.rpm' -exec mv {} "$out/" \;
+  else
+    build_spec_only "$tree/packages/$n" "$out" >"$log" 2>&1 || { tail -40 "$log" >&2; die "$n build failed (log: $log)"; }
+  fi
+  git -C "$tree" checkout -q -- "packages/$n/$n.spec"
+  publish_build "$out" "$n" "$dev" "$sha" "${sha:0:12}"
+}
+
+# build_spec_only DIR OUT: a package with no build script of its own, built
+# as scripts/build-rpms.sh builds it: every file next to the spec is a
+# source, and a tree/ directory travels as <name>-<version>.tar.gz
+# (basalt-logos).
+build_spec_only() {
+  local d="$1" out="$2" n ver work
+  n="$(basename "$d")"
+  ver="$(awk '/^Version:/ { print $2; exit }' "$d/$n.spec")"
+  work="$(mktemp -d -p "$BASALT_DEV_HOME/tmp")"
+  mkdir -p "$work/SOURCES" "$work/SPECS"
+  find "$d" -maxdepth 1 -type f ! -name "$n.spec" -exec cp -p {} "$work/SOURCES/" \;
+  cp -p "$d/$n.spec" "$work/SPECS/"
+  [[ ! -d "$d/tree" ]] || tar -C "$d" --owner=0 --group=0 --sort=name -czf "$work/SOURCES/$n-$ver.tar.gz" tree
+  in_fedora -v "$work:/rpmbuild" "$FEDORA_IMAGE" bash -euc '
+    dnf -q -y install rpm-build systemd-rpm-macros >/dev/null 2>&1 || { echo "dnf install failed"; exit 1; }
+    rpmbuild --define "_topdir /rpmbuild" -ba /rpmbuild/SPECS/*.spec' || { sudo rm -rf "$work"; return 1; }
+  sudo find "$work/RPMS" "$work/SRPMS" -name '*.rpm' -exec cp {} "$out/" \;
+  sudo chown -R "$(id -u):$(id -g)" "$out"
+  sudo rm -rf "$work"
 }
 
 cmd_list() {
