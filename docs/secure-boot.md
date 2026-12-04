@@ -104,9 +104,16 @@ SHA-512 crypt hash, which `basalt-secureboot enroll-mok --password-hash`
 gives to `mokutil --import --hash-file` through a file under /run that it
 removes again. The password is shown once on the page and stored nowhere;
 the firmware keeps the same hash until the next start, as it does for
-`mokutil --import`. A new password replaces a request still waiting for
-the console. The page then walks the person through MokManager and, after
-the restart, says whether the CA was enrolled. The approval gate always
+`mokutil --import`. Each password comes with a check code, the first ten
+hex digits of the SHA-256 of its hash: the page shows it next to the
+password, the approval shows it too, and the page refuses to apply a
+proposal whose hash has another code. A new password is a new proposal and
+closes the one before it (never a new hash under the old id), and it
+replaces a request still waiting for the console, unless another key (of
+akmods or of another vendor) waits in that same request: then
+`basalt-secureboot` stops instead of dropping it, and says so. The page
+then walks the person through MokManager and, after the restart, says
+whether the CA was enrolled. The approval gate always
 asks for `mok.enroll` (hardlimits.json) and refuses it to agents.
 
 `basalt-secureboot unenroll-mok` queues the removal the same way.

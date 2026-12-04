@@ -70,6 +70,16 @@ func CertCN(subject string) string {
 	return strings.TrimSpace(strings.SplitN(cn, ",", 2)[0])
 }
 
+// MOKCheck is the check code of a mok.enroll hash: the first ten hex
+// digits of its SHA-256. The desktop shows it next to the one-time
+// password, the approval shows it as the check argument, and the desktop
+// refuses to apply a proposal whose hash has another code, so a hash
+// changed after the person wrote the password down cannot pass silently.
+func MOKCheck(hash string) string {
+	s := sha256.Sum256([]byte(hash))
+	return hex.EncodeToString(s[:])[:10]
+}
+
 // ModuleCAName is the one certificate mok.enroll queues: the Basalt kernel
 // module CA that basalt-security ships (docs/secure-boot.md).
 const ModuleCAName = "basalt-module-ca"
@@ -436,6 +446,9 @@ func (a Action) Validate() error {
 		}
 		if !reSHA512Crypt.MatchString(p["hash"]) {
 			return errors.New("hash is not a SHA-512 crypt hash of a one-time password")
+		}
+		if c, ok := p["check"]; ok && c != MOKCheck(p["hash"]) {
+			return errors.New("check is not the code of this hash")
 		}
 	case UpdateCheck:
 	case UpdateInstall:
