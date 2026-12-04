@@ -170,12 +170,11 @@ finish: none
              "mount -o ro,noload /dev/mapper/labhome /run/h && ls -lnd /run/h/lab /run/h/lab-basalt; umount /run/h; cryptsetup close labhome; "
              "cryptsetup luksDump /dev/vdb1 | grep -c 'systemd-tpm2' || true")
     save("leftover-home.txt", out)
+    # Read without replaying the journal (ro,noload): what the reset left
+    # may still be in the journal only; the reinstall below says whether
+    # the directory was there (useradd's warning).
     left = "/run/h/lab-basalt" in out and "No such file" not in out
-    if "Install the" in a.cut_at:
-        # Cut before the accounts: no user directory yet.
-        note("the first attempt left /home/lab-basalt: " + ("yes" if left else "no (cut before the accounts)"))
-    else:
-        check(left, "the first attempt left /home/lab-basalt on the adopted /home")
+    note("/home/lab-basalt seen without replaying the journal: " + ("yes" if left else "no"))
 
     # --- the reinstall ------------------------------------------------------------------------
     put_plan("plan2.yaml", plan("{disk: /dev/vda, wipe: false, boot: /dev/vda2, system: /dev/vda3}"))
@@ -192,6 +191,11 @@ finish: none
                      timeout=a.install_timeout)
     save("install2.txt", out)
     check("rc=0" in out, "the reinstall over the leftovers succeeded")
+    existed = "/home/lab-basalt already exists" in out
+    if "Install the" in a.cut_at:
+        note("the leftover /home/lab-basalt: " + ("there" if existed else "none (cut before the accounts)"))
+    else:
+        check(existed, "the first attempt's /home/lab-basalt was there and the reinstall kept it (useradd: already exists)")
     if entries1:
         check("kept, no duplicate added" in out, "the firmware entry step kept the first attempt's entry")
     else:
