@@ -648,26 +648,36 @@ Nothing is vendored into the repository.
   partition is intact. `OLD_WALK` times the pre-0.2.5 scan for
   comparison.
 - Another Linux under Secure Boot (`install-test.sh othersys-sb`):
-  Basalt OS on two disks; the second one's menu must boot the first to
-  its login prompt. `REPRODUCE_OLD=1` first runs the pre-0.2.6 entry by
-  hand (the other system's shim) and records the halt; the VM has a VGA
-  display and the driver keeps QMP screendumps of the menu, the halt and
-  the boot, and checks the documented fix for older installs on an
-  old-style file.
+  Basalt OS on two disks; on the first boot of the second one, its menu
+  entry for the first must boot it to its login prompt.
+  `OTHER_SHIM_RELEASE=41` gives the other system Fedora 41's shim as
+  released (15.8), as a Fedora installed from older media has.
+  `REPRODUCE_OLD=1` runs the pre-0.2.6 entry instead (written to
+  `custom.cfg`) and expects shim's "System is compromised. halting.": in
+  the lab it shows when the two shims differ, and with the same shim on
+  both the old entry happened to boot. Keys go to GRUB through QEMU's
+  keyboard, the entry is chosen with `next_entry`, the VM has a VGA
+  display with QMP screendumps, and the driver checks the documented fix
+  for older installs on an old-style file.
 - The hardware clock next to Windows (`install-test.sh clock`): the VM's
   hardware clock holds local time (America/Sao_Paulo) and a second disk
-  has a Windows layout; the live clock is three hours behind before the
-  installation and right after it, and the installed system boots with
-  the right time, `RTC in local TZ: yes` and chronyd running.
+  has a Windows layout; the live clock is behind before the installation
+  (three hours, or as far as systemd moves it forward to the image's
+  clock epoch on a freshly built ISO) and right after it, and the
+  installed system boots with the right time, `RTC in local TZ: yes`,
+  chronyd running and ptrace scope 1.
 - Reinstall over an interrupted installation (`install-test.sh
-  reinstall`): a first installation adopting a LUKS /home is reset at the
-  relabel; a second one reusing its /boot and system, with no free space
-  left, reuses its ESP and firmware entry and the leftover user
-  directory, and the result boots to SSH.
+  reinstall`): a first installation adopting a LUKS /home is reset during
+  a step (`CUT_AT`: the packages, before the boot loader is set up, or the
+  initramfs, after it); a second one reusing its /boot and system, with
+  no free space left, reuses its ESP and firmware entry and the leftover
+  user directory, and the result boots to SSH with the /home unlocked by
+  the TPM.
 - Two displays (`install-test.sh gui2`): the graphical installer on a
-  two-head virtio GPU uses one head and turns the other off (screenshots
-  of both, and of the old behavior through a drop-in), then installs as
-  in `gui`.
+  two-head virtio GPU uses the larger head, scaled, and turns the other
+  off (screenshots of both, and of the old behavior through a drop-in),
+  then installs as in `gui` with a screenshot of the progress page every
+  20 seconds.
 
 ## Translations
 
