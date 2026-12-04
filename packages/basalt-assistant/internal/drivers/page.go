@@ -32,6 +32,12 @@ type Page struct {
 	// with the consent Consent names.
 	TestingOffer bool   `json:"testing_offer"`
 	Consent      string `json:"consent,omitempty"`
+	// InstallConsent: the install would come from the preview channel
+	// (basalt-nonfree-testing). The page asks the person to agree to
+	// preview builds of the NVIDIA driver and, only when they do, passes
+	// this token with the install (basalt drivers install nvidia --consent
+	// TOKEN): it is never inferred from the channels the system follows.
+	InstallConsent string `json:"install_consent,omitempty"`
 	// The facts the page's sentences need.
 	Channel       string   `json:"channel,omitempty"`
 	Kernel        string   `json:"kernel,omitempty"`
@@ -190,6 +196,9 @@ func PageOf(r Report, bootID string) Page {
 			pg.Remedies = []string{RemedyRestartForMOK}
 		}
 		pg.CanInstall = len(rec.Blockers) == 0
+		if st.Channel != nil && st.Channel.Testing {
+			pg.InstallConsent = sources.TestingConsentToken
+		}
 		return pg
 	}
 	pg.State = PageUnsupported

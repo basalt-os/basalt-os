@@ -137,7 +137,7 @@ func TestInstallRefusedWithTheReason(t *testing.T) {
 		if !strings.Contains(strings.Join(rec.Notes, " "), c.want) {
 			t.Errorf("%s: notes %q lack %q", c.name, rec.Notes, c.want)
 		}
-		_, err := InstallProposal(r, "cli", "")
+		_, err := InstallProposal(r, "cli", "", "")
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: proposal not refused with the reason: %v", c.name, err)
 		}
@@ -174,9 +174,21 @@ func TestInstallFromTestingChannel(t *testing.T) {
 	if !strings.Contains(rec.Changes[0], "basalt-nonfree-testing channel is turned on, because this system follows basalt-testing") {
 		t.Errorf("changes: %v", rec.Changes)
 	}
-	p, err := InstallProposal(r, "cli", "")
+	// Following basalt-testing is not consent to preview builds of the
+	// driver: without the person's token the install is refused, and the
+	// page asks for it.
+	if _, err := InstallProposal(r, "cli", "", ""); err == nil || !strings.Contains(err.Error(), "consent") {
+		t.Errorf("an install from the preview channel without consent: %v", err)
+	}
+	if pg := PageOf(r, ""); pg.InstallConsent != "preview-builds-1" || !pg.CanInstall {
+		t.Errorf("page: %+v", pg)
+	}
+	p, err := InstallProposal(r, "cli", "", "preview-builds-1")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(p.Evidence, "\n"), "consent to preview builds of the NVIDIA driver (preview-builds-1): sent with this request") {
+		t.Errorf("evidence: %v", p.Evidence)
 	}
 	if err := p.Validate(); err != nil {
 		t.Fatal(err)

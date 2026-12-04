@@ -377,139 +377,144 @@ msgstr ""
 msgid "Applied on %s UTC: %s (snapshots %d before, %d after; audit record #%d)"
 msgstr ""
 
-#: internal/cli/drivers.go:139
+#: internal/cli/drivers.go:155
 #, c-format
 msgid "One-time password: %s"
 msgstr ""
 
-#: internal/cli/drivers.go:140
+#: internal/cli/drivers.go:156
+#, c-format
+msgid "Check code: %s (the approval shows the same code)"
+msgstr ""
+
+#: internal/cli/drivers.go:157
 msgid "Write it down now: it is not stored and is shown only this once. Apply the proposal below, restart, and type it on the blue MokManager screen (Enroll MOK, Continue, Yes, the password, Reboot)."
 msgstr ""
 
-#: internal/cli/drivers.go:149
+#: internal/cli/drivers.go:166
 msgid "No driver change is being applied."
 msgstr ""
 
-#: internal/cli/drivers.go:167
+#: internal/cli/drivers.go:184
 msgid "No snapshot from before the NVIDIA driver install is known on this system."
 msgstr ""
 
-#: internal/cli/drivers.go:239
+#: internal/cli/drivers.go:270
 msgid "Graphics hardware"
 msgstr ""
 
-#: internal/cli/drivers.go:241
+#: internal/cli/drivers.go:272
 msgid "No display controller was found."
 msgstr ""
 
-#: internal/cli/drivers.go:249
+#: internal/cli/drivers.go:280
 #, c-format
 msgid "driver now: %s"
 msgstr ""
 
-#: internal/cli/drivers.go:251
+#: internal/cli/drivers.go:282
 msgid "shows the boot screen"
 msgstr ""
 
-#: internal/cli/drivers.go:259
+#: internal/cli/drivers.go:290
 #, c-format
 msgid "Recommended: the NVIDIA driver %s (proprietary) for %s."
 msgstr ""
 
-#: internal/cli/drivers.go:260
+#: internal/cli/drivers.go:291
 msgid "What changes if you install it:"
 msgstr ""
 
-#: internal/cli/drivers.go:264
+#: internal/cli/drivers.go:295
 #, c-format
 msgid "Packages: %s"
 msgstr ""
 
-#: internal/cli/drivers.go:266
+#: internal/cli/drivers.go:297
 #, c-format
 msgid "From: %s (%s)"
 msgstr ""
 
-#: internal/cli/drivers.go:269
+#: internal/cli/drivers.go:300
 #, c-format
 msgid "The NVIDIA driver %s is installed (%s)."
 msgstr ""
 
-#: internal/cli/drivers.go:271
+#: internal/cli/drivers.go:302
 #, c-format
 msgid "The NVIDIA driver %s is installed but switched off since %s: %s. nouveau is used."
 msgstr ""
 
-#: internal/cli/drivers.go:275
+#: internal/cli/drivers.go:306
 msgid "Driver installation is coming soon: the basalt-nonfree repository is not published yet."
-msgstr ""
-
-#: internal/cli/drivers.go:277
-#, c-format
-msgid "The NVIDIA driver %s for %s cannot be installed now."
-msgstr ""
-
-#: internal/cli/drivers.go:280
-msgid "No NVIDIA GPU: the drivers already installed are the right ones."
-msgstr ""
-
-#: internal/cli/drivers.go:286
-msgid "Before installing:"
-msgstr ""
-
-#: internal/cli/drivers.go:292
-msgid "waiting for the first start to check it"
-msgstr ""
-
-#: internal/cli/drivers.go:294
-msgid "in use"
-msgstr ""
-
-#: internal/cli/drivers.go:296
-msgid "off, nouveau is used"
-msgstr ""
-
-#: internal/cli/drivers.go:298
-msgid "not set up"
-msgstr ""
-
-#: internal/cli/drivers.go:300
-#, c-format
-msgid "State: %s."
-msgstr ""
-
-#: internal/cli/drivers.go:302
-#, c-format
-msgid "This start uses: %s %s"
-msgstr ""
-
-#: internal/cli/drivers.go:305
-#, c-format
-msgid "Kernel %s waits for its NVIDIA module; the computer keeps starting an older kernel."
 msgstr ""
 
 #: internal/cli/drivers.go:308
 #, c-format
-msgid "Secure Boot: %s."
+msgid "The NVIDIA driver %s for %s cannot be installed now."
 msgstr ""
 
-#: internal/cli/drivers.go:316
-msgid "Read the license: basalt drivers license nvidia"
+#: internal/cli/drivers.go:311
+msgid "No NVIDIA GPU: the drivers already installed are the right ones."
 msgstr ""
 
 #: internal/cli/drivers.go:317
-msgid "Install it: sudo basalt drivers install nvidia --apply"
-msgstr ""
-
-#: internal/cli/drivers.go:320
-msgid "Return to the snapshot taken before the install: sudo basalt drivers rollback --apply"
-msgstr ""
-
-#: internal/cli/drivers.go:321
-msgid "Try the NVIDIA driver again at the next start: sudo basalt-nvidia retry"
+msgid "Before installing:"
 msgstr ""
 
 #: internal/cli/drivers.go:323
+msgid "waiting for the first start to check it"
+msgstr ""
+
+#: internal/cli/drivers.go:325
+msgid "in use"
+msgstr ""
+
+#: internal/cli/drivers.go:327
+msgid "off, nouveau is used"
+msgstr ""
+
+#: internal/cli/drivers.go:329
+msgid "not set up"
+msgstr ""
+
+#: internal/cli/drivers.go:331
+#, c-format
+msgid "State: %s."
+msgstr ""
+
+#: internal/cli/drivers.go:333
+#, c-format
+msgid "This start uses: %s %s"
+msgstr ""
+
+#: internal/cli/drivers.go:336
+#, c-format
+msgid "Kernel %s waits for its NVIDIA module; the computer keeps starting an older kernel."
+msgstr ""
+
+#: internal/cli/drivers.go:339
+#, c-format
+msgid "Secure Boot: %s."
+msgstr ""
+
+#: internal/cli/drivers.go:347
+msgid "Read the license: basalt drivers license nvidia"
+msgstr ""
+
+#: internal/cli/drivers.go:348
+msgid "Install it: sudo basalt drivers install nvidia --apply"
+msgstr ""
+
+#: internal/cli/drivers.go:351
+msgid "Return to the snapshot taken before the install: sudo basalt drivers rollback --apply"
+msgstr ""
+
+#: internal/cli/drivers.go:352
+msgid "Try the NVIDIA driver again at the next start: sudo basalt-nvidia retry"
+msgstr ""
+
+#: internal/cli/drivers.go:354
 #, c-format
 msgid "More: %s"
 msgstr ""

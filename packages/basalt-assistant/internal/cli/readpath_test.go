@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/action"
 	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/audit"
 	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/config"
 	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/decide"
@@ -143,8 +144,9 @@ func TestDesktopDriverRequests(t *testing.T) {
 		t.Fatal(err)
 	}
 	var ref struct {
-		ID  string `json:"id"`
-		OTP string `json:"one_time_password"`
+		ID    string `json:"id"`
+		OTP   string `json:"one_time_password"`
+		Check string `json:"check"`
 	}
 	if err := json.Unmarshal([]byte(out), &ref); err != nil || len(ref.OTP) != 8 || ref.ID == "" {
 		t.Fatalf("%v %s", err, out)
@@ -157,14 +159,28 @@ func TestDesktopDriverRequests(t *testing.T) {
 		}
 		return nil
 	})
-	// A second request replaces the first one: one open enrollment.
+	st := proposal.Store{Dir: filepath.Join(d, "proposals")}
+	first, err := st.Load(ref.ID)
+	if err != nil || ref.Check == "" || first.Actions[0].Params["check"] != ref.Check || action.MOKCheck(first.Actions[0].Params["hash"]) != ref.Check {
+		t.Fatalf("check code %q, stored %+v %v", ref.Check, first, err)
+	}
+	// A second request (any administrator's program may make one) gets a
+	// new proposal and closes the first: the id the page holds never gets
+	// another hash, and one enrollment stays open.
 	out, _ = run("drivers", "mok", "--json", "--cached")
 	var ref2 struct {
-		ID string `json:"id"`
+		ID    string `json:"id"`
+		Check string `json:"check"`
 	}
 	_ = json.Unmarshal([]byte(out), &ref2)
-	if ref2.ID != ref.ID {
-		t.Errorf("a second open enrollment: %s %s", ref.ID, ref2.ID)
+	if ref2.ID == ref.ID || ref2.Check == ref.Check {
+		t.Errorf("the second enrollment reused the first: %s %s", ref.ID, ref2.ID)
+	}
+	if old, err := st.Load(ref.ID); err != nil || old.Status != proposal.Ignored || old.Actions[0].Params["hash"] != first.Actions[0].Params["hash"] {
+		t.Errorf("the first enrollment was not closed as it was: %+v %v", old, err)
+	}
+	if open, _ := st.List(proposal.Pending); len(open) != 1 || open[0].ID != ref2.ID {
+		t.Errorf("open enrollments: %v", open)
 	}
 	if out, err := run("drivers", "progress", "--json"); err != nil || !strings.Contains(out, `"running": false`) {
 		t.Errorf("progress: %v %s", err, out)

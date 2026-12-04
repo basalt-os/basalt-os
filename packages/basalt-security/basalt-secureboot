@@ -105,9 +105,13 @@ mok_request() {
     # The CA still waiting for the console keeps its old password (mokutil
     # skips a key already in the request): a new password replaces that
     # request. Revoking drops the whole waiting request, which is why it
-    # happens only when the CA is in it.
+    # happens only when the CA is in it, and never when another key waits
+    # in the same request (a key of akmods or of another vendor): that one
+    # would be dropped without a word.
     local cn; cn="$(subject "$CA" | sed -n 's/.*CN *= *\([^,]*\).*/\1/p')"
     if [[ "$state" == *"enrollment request"* ]] || { [[ -n "$cn" ]] && mokutil --list-new 2>/dev/null | grep -qF "$cn"; }; then
+      local others; others="$(mokutil --list-new 2>/dev/null | sed -n 's/^ *Subject: *//p' | { if [[ -n "$cn" ]]; then grep -vF "$cn"; else cat; fi; } | paste -sd ';' || true)"
+      [[ -z "$others" ]] || die "other keys wait for enrollment in the same request ($others): a new password would drop them. Confirm them at the next start first (or revoke them yourself with mokutil --revoke-import), then ask again"
       mokutil --revoke-import >/dev/null 2>&1 || true
     fi
     local hf; hf="$(mktemp /run/basalt-secureboot-hash.XXXXXX)"

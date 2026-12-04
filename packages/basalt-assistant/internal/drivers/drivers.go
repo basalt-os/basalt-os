@@ -309,6 +309,53 @@ type State struct {
 	Channel     *Channel   `json:"channel,omitempty"`
 	Repo        *RepoCheck `json:"repo,omitempty"`
 	TestingRepo *RepoCheck `json:"testing_repo,omitempty"` // asked when basalt-nonfree is not published
+	// RemoveAlso: installed packages outside the driver that need it, which
+	// a driver.remove takes away too (dnf removes what requires what it
+	// removes). RemoveAlsoUnknown: they could not be listed here.
+	RemoveAlso        []string `json:"remove_also,omitempty"`
+	RemoveAlsoUnknown bool     `json:"remove_also_unknown,omitempty"`
+}
+
+// removalDependents lists the installed packages that need the driver's
+// packages (rpm -e --test: rpm's own dependency check, nothing removed).
+// known is false when rpm did not answer in a way that can be read.
+func removalDependents(ctx context.Context, r runner.Reader, installed string) (deps []string, known bool) {
+	set := []string{installed, "basalt-nvidia"}
+	for _, l := range strings.Split(r.Read(ctx, "rpm", "-qa", "--qf", "%{NAME}\n", "kmod-nvidia-open*").Out, "\n") {
+		if n := strings.TrimSpace(l); strings.HasPrefix(n, "kmod-nvidia-open") {
+			set = append(set, n)
+		}
+	}
+	res := r.Read(ctx, append([]string{"rpm", "-e", "--test"}, set...)...)
+	if res.OK() {
+		return nil, true
+	}
+	if res.Err != nil {
+		return nil, false
+	}
+	seen := map[string]bool{}
+	for _, l := range strings.Split(res.Out, "\n") {
+		_, nevra, ok := strings.Cut(l, "is needed by (installed) ")
+		nevra = strings.TrimSpace(nevra)
+		if !ok || nevra == "" || seen[nevra] {
+			continue
+		}
+		inSet := false
+		for _, n := range set {
+			if strings.HasPrefix(nevra, n+"-") {
+				inSet = true
+			}
+		}
+		if !inSet {
+			seen[nevra] = true
+			deps = append(deps, nevra)
+		}
+	}
+	if len(deps) == 0 && !strings.Contains(res.Out, "Failed dependencies") {
+		return nil, false
+	}
+	sort.Strings(deps)
+	return deps, true
 }
 
 func keyValues(text string) map[string]string {
@@ -337,6 +384,12 @@ func state(ctx context.Context, s Sys) State {
 		case "basalt-nonfree-release":
 			st.ReleasePackage = true
 		}
+	}
+	if st.Installed != "" {
+		// What a removal would take with it, for the driver.remove
+		// proposal (root's report: rpm reads the package database).
+		deps, known := removalDependents(ctx, s.R, st.Installed)
+		st.RemoveAlso, st.RemoveAlsoUnknown = deps, !known
 	}
 	st.RepoEnabled = repoEnabled(s)
 	st.NonfreeAvailable = st.ReleasePackage || ReleaseOffered(ctx, s.R)
@@ -794,7 +847,21 @@ func (e ErrNothing) Error() string { return e.Why }
 
 // InstallProposal builds the driver.install proposal for the recommended
 // driver. variant "" takes the recommendation's.
-func InstallProposal(r Report, source, variant string) (*proposal.Proposal, error) {
+// ErrConsent: the install would come from the preview channel and the
+// request did not carry the person's consent to preview builds.
+type ErrConsent struct{ Channel, Why string }
+
+func (e ErrConsent) Error() string {
+	return fmt.Sprintf("the NVIDIA driver here would come from %s (%s): installing it needs the person's own consent to preview builds of the driver, "+
+		"asked for this install (Settings, Additional drivers, or sudo basalt drivers install nvidia --consent %s)", e.Channel, e.Why, sources.TestingConsentToken)
+}
+
+// InstallProposal builds the driver.install proposal. consent is the
+// token the person gave with this request ("" when none): a system that
+// follows a testing channel does not stand for consent to preview builds
+// of a proprietary kernel driver (its installer may have turned testing
+// on), so an install from basalt-nonfree-testing needs it every time.
+func InstallProposal(r Report, source, variant, consent string) (*proposal.Proposal, error) {
 	rec := r.Recommendation
 	switch rec.Action {
 	case "install":
@@ -818,10 +885,12 @@ func InstallProposal(r Report, source, variant string) (*proposal.Proposal, erro
 		return nil, ErrNothing{notes[0]}
 	}
 	params := map[string]string{"driver": "nvidia", "variant": variant, "kernel": rec.Kernel, "license": LicenseSHA256()}
-	if r.State.Channel != nil && r.State.Channel.ID == sources.ChanNonfreeTesting {
-		// The system follows a testing channel: the person consented to
-		// preview builds when turning it on.
-		params["channel"], params["consent"] = sources.ChanNonfreeTesting, sources.TestingConsentToken
+	testing := r.State.Channel != nil && r.State.Channel.ID == sources.ChanNonfreeTesting
+	if testing {
+		if consent != sources.TestingConsentToken {
+			return nil, ErrConsent{Channel: sources.ChanNonfreeTesting, Why: r.State.Channel.Why}
+		}
+		params["channel"], params["consent"] = sources.ChanNonfreeTesting, consent
 	}
 	a := action.Action{Kind: action.DriverInstall, Params: params}
 	if err := a.Validate(); err != nil {
@@ -843,6 +912,10 @@ func InstallProposal(r Report, source, variant string) (*proposal.Proposal, erro
 	p.Evidence = append(p.Evidence, "packages: "+strings.Join(rec.Packages, " "))
 	if c := r.State.Channel; c != nil {
 		p.Evidence = append(p.Evidence, fmt.Sprintf("channel: %s (%s), %s", c.ID, c.Why, c.URL))
+	}
+	if testing {
+		p.Evidence = append(p.Evidence, "consent to preview builds of the NVIDIA driver ("+consent+"): sent with this request; "+
+			"the person confirms it by approving this install, whose approval shows it")
 	}
 	if rc := r.State.Repo; rc != nil && rc.Status == RepoOK {
 		p.Evidence = append(p.Evidence, fmt.Sprintf("%s has %s %s and modules for kernels %s", rc.Channel, variantPkg(variant), rc.Packages[variantPkg(variant)],

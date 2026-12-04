@@ -155,7 +155,7 @@ func TestHybridLaptop(t *testing.T) {
 		t.Error("license missing")
 	}
 
-	p, err := InstallProposal(r, "cli", "")
+	p, err := InstallProposal(r, "cli", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +192,7 @@ func TestDesktopNvidiaOnlyAndServer(t *testing.T) {
 	if r.Recommendation.Variant != "compute" || r.Recommendation.Packages[1] != "nvidia-driver-compute" {
 		t.Errorf("server: %+v", r.Recommendation)
 	}
-	p, err := InstallProposal(r, "mcp", "")
+	p, err := InstallProposal(r, "mcp", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,7 +216,7 @@ func TestLegacyAndOther(t *testing.T) {
 		if r.Recommendation.Action != c.action || !strings.Contains(strings.Join(r.Recommendation.Notes, " "), c.note) {
 			t.Errorf("%v: %+v", c.d, r.Recommendation)
 		}
-		if _, err := InstallProposal(r, "cli", ""); err == nil {
+		if _, err := InstallProposal(r, "cli", "", ""); err == nil {
 			t.Errorf("%v: install proposed", c.d)
 		}
 	}
@@ -234,7 +234,7 @@ func TestSecureBootBlocksWithoutCA(t *testing.T) {
 	if !r.SecureBoot.Enabled || r.SecureBoot.CAEnrolled || len(r.Recommendation.Blockers) != 1 {
 		t.Fatalf("%+v %+v", r.SecureBoot, r.Recommendation)
 	}
-	if _, err := InstallProposal(r, "cli", ""); err == nil || !strings.Contains(err.Error(), "enroll-mok") {
+	if _, err := InstallProposal(r, "cli", "", ""); err == nil || !strings.Contains(err.Error(), "enroll-mok") {
 		t.Errorf("install not blocked: %v", err)
 	}
 	answers["mokutil --list-new"] = runner.Result{Out: "  Subject: CN=OpenBasalt Kernel Module CA\n"}
@@ -267,7 +267,7 @@ func TestStateFallback(t *testing.T) {
 	if r.Recommendation.Action != "fallback" {
 		t.Errorf("%+v", r.Recommendation)
 	}
-	if _, err := InstallProposal(r, "cli", ""); err == nil {
+	if _, err := InstallProposal(r, "cli", "", ""); err == nil {
 		t.Error("installed twice")
 	}
 }
@@ -288,7 +288,7 @@ func TestNonfreeNotPublished(t *testing.T) {
 			!strings.Contains(strings.Join(rec.Notes, " "), "not available yet") || rec.Reason != "no-definition" {
 			t.Errorf("%s: %+v %+v", name, r.State, rec)
 		}
-		if _, err := InstallProposal(r, "cli", ""); err == nil || !strings.Contains(err.Error(), "not available yet") {
+		if _, err := InstallProposal(r, "cli", "", ""); err == nil || !strings.Contains(err.Error(), "not available yet") {
 			t.Errorf("%s: install proposed: %v", name, err)
 		}
 	}
@@ -336,7 +336,7 @@ func TestConfinedReport(t *testing.T) {
 	if len(r.GPUs) != 1 || r.Recommendation.Action != "unknown" || len(r.Recommendation.Blockers) != 1 {
 		t.Errorf("confined report: %+v", r.Recommendation)
 	}
-	if _, err := InstallProposal(r, "mcp", ""); err == nil {
+	if _, err := InstallProposal(r, "mcp", "", ""); err == nil {
 		t.Error("an install proposal without root's report")
 	}
 

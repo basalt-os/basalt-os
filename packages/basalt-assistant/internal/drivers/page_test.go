@@ -205,6 +205,17 @@ func TestMOKProposal(t *testing.T) {
 	if strings.Join(cmds, " ") != "basalt-secureboot enroll-mok --yes '--password-hash="+a.Params["hash"]+"'" {
 		t.Errorf("commands %v", cmds)
 	}
+	if a.Params["check"] != action.MOKCheck(a.Params["hash"]) || len(a.Params["check"]) != 10 {
+		t.Errorf("check code %q", a.Params["check"])
+	}
+	bad := action.Action{Kind: action.MOKEnroll, Params: map[string]string{"cert": a.Params["cert"], "hash": a.Params["hash"], "check": "0000000000"}}
+	if bad.Validate() == nil {
+		t.Error("a check code that is not the hash's was accepted")
+	}
+	if ev := LicenseEvidence("NVIDIA Driver License Agreement", LicenseSHA256(), "uid 1000 through pkexec"); strings.Contains(ev, "accepted it") ||
+		!strings.Contains(ev, "uid 1000 through pkexec") || !strings.Contains(ev, "accepts it by approving") {
+		t.Errorf("license evidence: %s", ev)
+	}
 	if q, _, _ := MOKProposal(r, "desktop"); !q.NeedsReview {
 		t.Error("a proposal the command line did not make needs review")
 	}
@@ -244,6 +255,34 @@ func TestRemoveProposal(t *testing.T) {
 	p, _ = RemoveProposal(Report{State: State{Installed: "nvidia-driver-compute", Version: "595.104.02"}}, "cli")
 	if p.Actions[0].Params["variant"] != "compute" {
 		t.Errorf("%+v", p.Actions[0])
+	}
+	p, _ = RemoveProposal(Report{State: State{Installed: "nvidia-driver", Version: "595.104.02", RemoveAlso: []string{"cuda-toolkit-13-0-1.x86_64"}}}, "cli")
+	if !strings.Contains(strings.Join(p.Evidence, "\n"), "dnf also removes these installed packages, which need the driver: cuda-toolkit-13-0-1.x86_64") {
+		t.Errorf("evidence %v", p.Evidence)
+	}
+}
+
+// What a removal takes with it, from rpm's own dependency check.
+func TestRemovalDependents(t *testing.T) {
+	test := runner.Join([]string{"rpm", "-e", "--test", "nvidia-driver", "basalt-nvidia", "kmod-nvidia-open-7.3.6-200.fc44.x86_64"})
+	f := &runner.Fake{Answers: map[string]runner.Result{
+		runner.Join([]string{"rpm", "-qa", "--qf", "%{NAME}\n", "kmod-nvidia-open*"}): {Out: "kmod-nvidia-open-7.3.6-200.fc44.x86_64\n"},
+		test: {Code: 1, Out: "error: Failed dependencies:\n" +
+			"\tnvidia-driver is needed by (installed) basalt-nvidia-0.1.0-1.fc44.noarch\n" +
+			"\tlibnvidia-ml.so.1()(64bit) is needed by (installed) nvtop-3.2.0-1.fc44.x86_64\n" +
+			"\tlibcuda.so.1()(64bit) is needed by (installed) nvtop-3.2.0-1.fc44.x86_64\n"}},
+		Default: &runner.Result{Code: 1}}
+	deps, known := removalDependents(context.Background(), f, "nvidia-driver")
+	if !known || strings.Join(deps, " ") != "nvtop-3.2.0-1.fc44.x86_64" {
+		t.Errorf("%v %v", deps, known)
+	}
+	f.Answers[test] = runner.Result{}
+	if deps, known := removalDependents(context.Background(), f, "nvidia-driver"); !known || len(deps) != 0 {
+		t.Errorf("nothing else: %v %v", deps, known)
+	}
+	f.Answers[test] = runner.Result{Code: 1, Out: "error: can't create transaction lock"}
+	if _, known := removalDependents(context.Background(), f, "nvidia-driver"); known {
+		t.Error("an rpm error read as no dependents")
 	}
 }
 
