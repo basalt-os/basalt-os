@@ -62,6 +62,7 @@ Source25:       basalt-dnf-user-keys
 Source26:       basalt-dnf-keys.service
 Source27:       basalt-dnf-keys.path
 Source28:       30-tui-tools-filter.repo
+Source29:       60-basalt-hardening.conf
 
 Provides:       basalt-release-identity = %{version}-%{release}
 Provides:       system-release
@@ -110,7 +111,8 @@ Requires(posttrans): coreutils
 %description server
 Server defaults for Basalt OS: SSH with public keys only, a firewalld zone
 that only lets SSH in (made the default zone on first install), LLMNR and
-multicast DNS off in systemd-resolved, time synchronisation with chrony. SELinux is expected to be enforcing;
+multicast DNS off in systemd-resolved, time synchronisation with chrony,
+Yama ptrace scope 1 (a process may only attach to its own children). SELinux is expected to be enforcing;
 installing this package warns when it is not.
 
 %prep
@@ -239,6 +241,9 @@ install -Dpm 0600 10-basalt-hardening.conf %{buildroot}%{_sysconfdir}/ssh/sshd_c
 install -Dpm 0644 basalt.xml %{buildroot}%{_prefix}/lib/firewalld/zones/basalt.xml
 install -Dpm 0644 firewalld-basalt.conf %{buildroot}%{_sysconfdir}/firewalld/firewalld-basalt.conf
 install -Dpm 0644 10-basalt-resolved.conf %{buildroot}%{_prefix}/lib/systemd/resolved.conf.d/10-basalt.conf
+# Kernel settings: Yama ptrace scope 1 (only a parent may attach to its
+# children). Sorts after elfutils' 10-default-yama-scope.conf, which sets 0.
+install -Dpm 0644 60-basalt-hardening.conf %{buildroot}%{_prefix}/lib/sysctl.d/60-basalt-hardening.conf
 
 install -d licenses
 install -pm 0644 LICENSE LICENSE.presets licenses/
@@ -273,6 +278,14 @@ if tonumber(arg[3]) == 0 then
   os.remove(link)
   posix.symlink("os-release.d/os-release-server", link)
 end
+
+%post server
+# Apply the kernel settings now on a running system (at boot,
+# systemd-sysctl reads them); nothing to do in an installer's chroot.
+if [ -d /run/systemd/system ] && [ -x %{_prefix}/lib/systemd/systemd-sysctl ]; then
+    %{_prefix}/lib/systemd/systemd-sysctl %{_prefix}/lib/sysctl.d/60-basalt-hardening.conf >/dev/null 2>&1 || :
+fi
+:
 
 %posttrans server
 # Make the "basalt" zone the default on first install. firewalld chooses
@@ -344,6 +357,7 @@ fi
 %config(noreplace) %{_sysconfdir}/firewalld/firewalld-basalt.conf
 %dir %{_prefix}/lib/systemd/resolved.conf.d
 %{_prefix}/lib/systemd/resolved.conf.d/10-basalt.conf
+%{_prefix}/lib/sysctl.d/60-basalt-hardening.conf
 
 %changelog
 * Fri Dec 04 2026 Basalt OS project <noreply@basalt-os.org> - 44-13
@@ -353,6 +367,13 @@ fi
   hardware clock behind the real time, dnf refused repository signatures
   that were "not live yet". The upgrade installs chrony and this
   package's presets enable chronyd.
+- basalt-release-server sets kernel.yama.ptrace_scope = 1
+  (/usr/lib/sysctl.d/60-basalt-hardening.conf, applied at install on a
+  running system): only a parent may attach to its children, as on
+  Fedora Workstation and Ubuntu. Fedora's elfutils-default-yama-scope
+  sets 0; this file sorts after it. Nothing in Basalt OS attaches to
+  processes it did not start; gdb and strace on a program they start
+  still work, gdb -p and strace -p need root.
 
 * Fri Nov 13 2026 Basalt OS project <noreply@basalt-os.org> - 44-12
 - The tui-tools third-party repository only provides its own package

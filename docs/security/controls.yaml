@@ -34,7 +34,7 @@
 # planned = decided or proposed, not built yet (nothing to rely on today).
 
 version: 5
-updated: 2026-10-06
+updated: 2026-12-04
 
 areas:
   BOOT: Secure Boot, kernel lockdown and module signatures
@@ -646,6 +646,26 @@ controls:
     implemented_in: []
     verification: []
     gap: Name decided; the tool is scheduled after phase 2 of the approval gate.
+
+  - id: BSC-MAC-010
+    title: Processes attach only to their own children (Yama ptrace scope 1)
+    requirement: >-
+      Installed systems MUST set kernel.yama.ptrace_scope to 1 or higher, so
+      that a process can attach to another (ptrace, /proc/PID/mem,
+      process_vm_readv) only when it is that process's ancestor or holds
+      CAP_SYS_PTRACE.
+    rationale: >-
+      With scope 0 any process of a user can read and change the memory of
+      every other process of that user: a compromised program can lift
+      secrets out of a password manager, a browser, an SSH agent or a
+      terminal shared with an AI agent. Debugging a program the debugger
+      starts keeps working; attaching to a running one needs root.
+    status: implemented
+    adr: ["0009"]
+    implemented_in:
+      - packages/basalt-release/60-basalt-hardening.conf
+    verification:
+      - {type: lab, file: scripts/ci/vm-test.sh, match: "kernel.yama.ptrace_scope"}
 
   # ---------------------------------------------------------------- GATE
 
