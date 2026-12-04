@@ -26,6 +26,7 @@ import (
 	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/explain"
 	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/proposal"
 	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/runner"
+	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/sources"
 )
 
 //go:embed nvidia-gpus.json
@@ -297,6 +298,13 @@ type State struct {
 	ThisBoot         string `json:"this_boot,omitempty"` // nvidia or nouveau
 	ThisBootReason   string `json:"this_boot_reason,omitempty"`
 	Loaded           bool   `json:"loaded"`
+	// Read only when an install could follow (a supported GPU, no driver
+	// yet): the installed kernels, the channel the driver would come from
+	// and what that channel has (docs/nvidia.md, Installing).
+	Kernels     []string   `json:"kernels,omitempty"`
+	Channel     *Channel   `json:"channel,omitempty"`
+	Repo        *RepoCheck `json:"repo,omitempty"`
+	TestingRepo *RepoCheck `json:"testing_repo,omitempty"` // asked when basalt-nonfree is not published
 }
 
 func keyValues(text string) map[string]string {
@@ -394,8 +402,15 @@ type Recommendation struct {
 	// fallback (installed but off since a failed start), guided (an
 	// NVIDIA GPU of the 580 legacy branch: the assistant guides, nothing
 	// is packaged), unsupported, unknown, none (no NVIDIA GPU).
-	Action   string   `json:"action"`
-	Driver   string   `json:"driver,omitempty"` // nvidia
+	Action string `json:"action"`
+	// Reason says why an "unavailable" install cannot work now:
+	// no-definition (nothing offers basalt-nonfree-release),
+	// repo-not-published, repo-unreachable, packages-missing, no-module
+	// (no module for the running kernel), kernel-newer (an installed kernel
+	// is newer than the one the driver follows). "" otherwise.
+	Reason   string   `json:"reason,omitempty"`
+	Channel  string   `json:"channel,omitempty"` // the basalt-nonfree channel of the install
+	Driver   string   `json:"driver,omitempty"`  // nvidia
 	Version  string   `json:"version,omitempty"`
 	Variant  string   `json:"variant,omitempty"` // display or compute
 	GPU      string   `json:"gpu,omitempty"`     // the NVIDIA GPU it is for
@@ -468,12 +483,149 @@ func Build(ctx context.Context, s Sys, withLicense bool) Report {
 	}
 	r := Report{Time: time.Now().UTC(), GPUs: Detect(s), State: state(ctx, s), SecureBoot: secureBoot(ctx, s), Docs: Docs,
 		License: License{Name: "NVIDIA Driver License Agreement", SHA256: LicenseSHA256()}}
+	if wantsInstall(r.GPUs, r.State) {
+		checkChannels(ctx, s, &r.State)
+	}
 	if withLicense {
 		r.License.Text = NvidiaLicense
 	}
 	r.Recommendation = Recommend(r.GPUs, r.State, r.SecureBoot, s.Kernel(), s.Graphical())
 	r.Notices = notices(r)
 	return r
+}
+
+// wantsInstall: a supported NVIDIA GPU and no driver yet, so the channel
+// is asked what it has (with the network) before anything is offered.
+func wantsInstall(gpus []GPU, st State) bool {
+	if st.Installed != "" || !st.NonfreeAvailable {
+		return false
+	}
+	for _, g := range gpus {
+		if g.Vendor == "nvidia" && g.Support == Supported {
+			return true
+		}
+	}
+	return false
+}
+
+// checkChannels fills in the installed kernels, the channel and what it
+// has; when basalt-nonfree is not published, also what its testing
+// channel has, to say whether preview builds exist.
+func checkChannels(ctx context.Context, s Sys, st *State) {
+	st.Kernels = InstalledKernels(ctx, s.R)
+	c := PickChannel(s)
+	st.Channel = &c
+	rc := CheckChannel(ctx, s.R, c)
+	st.Repo = &rc
+	if c.ID == sources.ChanNonfree && rc.Status == RepoNotPublished {
+		tc := CheckChannel(ctx, s.R, ChannelFor(s, sources.ChanNonfreeTesting, "preview builds"))
+		st.TestingRepo = &tc
+	}
+}
+
+// InstalledKernels lists the installed kernel-core packages (uname -r form).
+func InstalledKernels(ctx context.Context, r runner.Reader) []string {
+	res := r.Read(ctx, "rpm", "-q", "--qf", "%{VERSION}-%{RELEASE}.%{ARCH}\n", "kernel-core")
+	var out []string
+	for _, l := range strings.Split(res.Out, "\n") {
+		l = strings.TrimSpace(l)
+		if l != "" && !strings.Contains(l, " ") {
+			out = append(out, l)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return KernelCompare(out[i], out[j]) < 0 })
+	return out
+}
+
+// Gate is why an install cannot work now (Recommendation.Reason) and
+// what to tell the person. Kernel is the running kernel, pkg the driver
+// package of the variant. Nothing in it changes the system.
+func Gate(st State, kernel, pkg string) (reason string, notes []string) {
+	rc := st.Repo
+	if rc == nil {
+		return "", nil
+	}
+	ch := rc.Channel
+	switch rc.Status {
+	case RepoNotPublished:
+		notes = append(notes, "The NVIDIA driver cannot be installed from "+ch+": that repository is not published yet ("+rc.Detail+"). Nothing was changed.")
+		if t := st.TestingRepo; t != nil && t.Status == RepoOK && t.Packages[pkg] != "" {
+			notes = append(notes, "Preview builds of the driver are on basalt-nonfree-testing. To use them, turn that channel on, then run basalt drivers again: "+
+				"sudo basalt channels enable basalt-nonfree-testing --consent "+sources.TestingConsentToken)
+		}
+		return "repo-not-published", notes
+	case RepoUnreachable:
+		return "repo-unreachable", []string{"The NVIDIA driver cannot be installed now: the " + ch + " repository did not answer (" + rc.Detail + "). " +
+			"Check the network connection, then run basalt drivers again. Nothing was changed."}
+	}
+	var missing []string
+	for _, n := range []string{pkg, "basalt-nvidia", "kmod-nvidia-open"} {
+		if rc.Packages[n] == "" {
+			missing = append(missing, n)
+		}
+	}
+	if len(missing) > 0 {
+		return "packages-missing", []string{"The NVIDIA driver cannot be installed from " + ch + ": the repository does not have " +
+			strings.Join(missing, ", ") + ". Nothing was changed."}
+	}
+	if !rc.HasModule(kernel) {
+		have := "no kernel"
+		if len(rc.ModuleKernels) > 0 {
+			have = "kernels " + strings.Join(rc.ModuleKernels, ", ")
+		}
+		notes = append(notes, "No NVIDIA module for your kernel "+kernel+" yet: "+ch+" has the driver with modules for "+have+
+			". A new kernel gets its module once it is built and signed. Installing now cannot succeed, so nothing is offered; "+
+			"run basalt drivers again later (nouveau keeps driving the GPU until then). Nothing was changed.")
+		if alt := olderKernelWithModule(st, kernel); alt != "" {
+			newer := kernelsNewerThan(st.Kernels, alt)
+			notes = append(notes, "Kernel "+alt+", also installed, has a module. To use the driver before then: start "+alt+
+				" from the boot menu, remove the newer kernels (sudo dnf remove "+prefixAll("kernel-core-", newer)+
+				"), then run sudo basalt drivers install nvidia --apply.")
+		}
+		return "no-module", notes
+	}
+	if rc.Follows != "" {
+		if newer := kernelsNewerThan(st.Kernels, rc.Follows); len(newer) > 0 {
+			return "kernel-newer", []string{"Kernel " + strings.Join(newer, ", ") + " is installed and newer than the kernel the driver follows (" +
+				rc.Follows + "): the driver holds newer kernels until their module is published, so installing now would fail. " +
+				"Wait for that module (run basalt drivers again later), or remove the newer kernel first: sudo dnf remove " +
+				prefixAll("kernel-core-", newer) + ". Nothing was changed."}
+		}
+	}
+	return "", nil
+}
+
+// olderKernelWithModule: an installed kernel other than the running one
+// that has a module and is not newer than the kernel the driver follows.
+func olderKernelWithModule(st State, running string) string {
+	alt := ""
+	for _, k := range st.Kernels {
+		if k == running || !st.Repo.HasModule(k) || (st.Repo.Follows != "" && KernelCompare(k, st.Repo.Follows) > 0) {
+			continue
+		}
+		if alt == "" || KernelCompare(k, alt) > 0 {
+			alt = k
+		}
+	}
+	return alt
+}
+
+func kernelsNewerThan(ks []string, than string) []string {
+	var out []string
+	for _, k := range ks {
+		if KernelCompare(k, than) > 0 {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+func prefixAll(p string, l []string) string {
+	out := make([]string, len(l))
+	for i, x := range l {
+		out[i] = p + x
+	}
+	return strings.Join(out, " ")
 }
 
 // Recommend decides what fits.
@@ -534,9 +686,9 @@ func Recommend(gpus []GPU, st State, sb SecureBoot, kernel string, graphical boo
 	}
 	rec.Driver, rec.Version = "nvidia", table.Driver
 	if st.Installed == "" && !st.NonfreeAvailable {
-		rec.Action = "unavailable"
-		rec.Notes = append(rec.Notes, "The NVIDIA driver for "+best.Name+" is not available yet: the basalt-nonfree repository is not published. "+
-			"A coming update of Basalt OS installs it from Additional drivers; until then nouveau drives this GPU.")
+		rec.Action, rec.Reason = "unavailable", "no-definition"
+		rec.Notes = append(rec.Notes, "The NVIDIA driver for "+best.Name+" is not available yet: no enabled repository offers basalt-nonfree-release, "+
+			"the definition of the basalt-nonfree channels. A coming update of Basalt OS installs it from Additional drivers; until then nouveau drives this GPU.")
 		return rec
 	}
 	rec.Variant = "compute"
@@ -547,6 +699,16 @@ func Recommend(gpus []GPU, st State, sb SecureBoot, kernel string, graphical boo
 	if rec.Variant == "compute" {
 		pkg = "nvidia-driver-compute"
 	}
+	if st.Channel != nil {
+		rec.Channel = st.Channel.ID
+	}
+	if st.Installed == "" {
+		if reason, notes := Gate(st, kernel, pkg); reason != "" {
+			rec.Action, rec.Reason, rec.Variant = "unavailable", reason, ""
+			rec.Notes = append(rec.Notes, notes...)
+			return rec
+		}
+	}
 	rec.Packages = []string{"basalt-nonfree-release", pkg, "kmod-nvidia-open-" + kernel}
 	switch {
 	case st.Installed != "" && st.Mode == "fallback":
@@ -556,8 +718,13 @@ func Recommend(gpus []GPU, st State, sb SecureBoot, kernel string, graphical boo
 	default:
 		rec.Action = "install"
 	}
+	repoChange := "The basalt-nonfree repository is turned on (signed with the OpenBasalt release key, like the other Basalt repositories)."
+	if rec.Channel == sources.ChanNonfreeTesting {
+		repoChange = "The basalt-nonfree-testing channel is turned on, because " + st.Channel.Why + ": it has the preview builds of the driver, " +
+			"tested on real hardware before they reach basalt-nonfree (signed with the OpenBasalt release key, like the other Basalt repositories)."
+	}
 	rec.Changes = []string{
-		"The basalt-nonfree repository is turned on (signed with the OpenBasalt release key, like the other Basalt repositories).",
+		repoChange,
 		"Packages installed: " + pkg + " " + table.Driver + " (NVIDIA's userspace, unmodified) and the NVIDIA open kernel modules, built and signed by Basalt OS for each kernel.",
 		"nouveau, the open driver in use now, is turned off from the next start.",
 		"A snapshot is taken first. The next start checks the driver; if it fails, the start after it uses nouveau again and you can return to the snapshot.",
@@ -629,8 +796,17 @@ func InstallProposal(r Report, source, variant string) (*proposal.Proposal, erro
 	if variant == "" {
 		variant = rec.Variant
 	}
-	a := action.Action{Kind: action.DriverInstall, Params: map[string]string{"driver": "nvidia", "variant": variant,
-		"kernel": rec.Kernel, "license": LicenseSHA256()}}
+	// The other variant may lack its package in the channel.
+	if reason, notes := Gate(r.State, rec.Kernel, variantPkg(variant)); reason != "" {
+		return nil, ErrNothing{notes[0]}
+	}
+	params := map[string]string{"driver": "nvidia", "variant": variant, "kernel": rec.Kernel, "license": LicenseSHA256()}
+	if r.State.Channel != nil && r.State.Channel.ID == sources.ChanNonfreeTesting {
+		// The system follows a testing channel: the person consented to
+		// preview builds when turning it on.
+		params["channel"], params["consent"] = sources.ChanNonfreeTesting, sources.TestingConsentToken
+	}
+	a := action.Action{Kind: action.DriverInstall, Params: params}
 	if err := a.Validate(); err != nil {
 		return nil, err
 	}
@@ -648,11 +824,25 @@ func InstallProposal(r Report, source, variant string) (*proposal.Proposal, erro
 			g.Class, orNone(g.Driver), map[bool]string{true: ", shows the boot screen", false: ""}[g.BootVGA]))
 	}
 	p.Evidence = append(p.Evidence, "packages: "+strings.Join(rec.Packages, " "))
+	if c := r.State.Channel; c != nil {
+		p.Evidence = append(p.Evidence, fmt.Sprintf("channel: %s (%s), %s", c.ID, c.Why, c.URL))
+	}
+	if rc := r.State.Repo; rc != nil && rc.Status == RepoOK {
+		p.Evidence = append(p.Evidence, fmt.Sprintf("%s has %s %s and modules for kernels %s", rc.Channel, variantPkg(variant), rc.Packages[variantPkg(variant)],
+			strings.Join(rc.ModuleKernels, ", ")))
+	}
 	p.Evidence = append(p.Evidence, fmt.Sprintf("license: %s, SHA-256 %s (basalt drivers license nvidia)", r.License.Name, r.License.SHA256))
 	p.Evidence = append(p.Evidence, fmt.Sprintf("Secure Boot: %s", sbWords(r.SecureBoot)))
 	p.Evidence = append(p.Evidence, rec.Notes...)
 	p.Evidence = append(p.Evidence, r.Notices...)
 	return p, nil
+}
+
+func variantPkg(variant string) string {
+	if variant == "compute" {
+		return "nvidia-driver-compute"
+	}
+	return "nvidia-driver"
 }
 
 func orNone(s string) string {

@@ -330,6 +330,8 @@ func (a *app) dispatch(ctx context.Context) error {
 		return a.riskHelper()
 	case "__source":
 		return a.sourceHelper(ctx)
+	case "__drivers":
+		return a.driversHelper(ctx)
 	case "__offline-finish":
 		return a.offlineFinish(ctx)
 	}

@@ -9,9 +9,10 @@ Waiting for your decision, found by basalt on 2026-10-04 10:15 UTC
   from the next start.
 
 What will run (exactly these commands, as root, in this order)
+  $ basalt __drivers check basalt-nonfree 7.2.8-200.fc44.x86_64 compute
   $ dnf -y install basalt-nonfree-release
   $ dnf config-manager setopt basalt-nonfree.enabled=1
-  $ dnf -y install --skip-unavailable nvidia-driver-compute kmod-nvidia-open-7.2.8-200.fc44.x86_64
+  $ dnf -y install nvidia-driver-compute kmod-nvidia-open-7.2.8-200.fc44.x86_64
   $ basalt-nvidia arm
 
 Risk: high (the graphics driver changes at the next start; if it does not work
@@ -27,7 +28,7 @@ Next step
   you accept the NVIDIA Driver License Agreement (basalt drivers license
   nvidia).
   Apply it:   sudo basalt apply p-1a2b3c
-              (without a prompt: sudo basalt apply p-1a2b3c --yes --confirm 94905859)
+              (without a prompt: sudo basalt apply p-1a2b3c --yes --confirm 8e4d9649)
   Ignore it:  sudo basalt ignore p-1a2b3c
 
 Evidence

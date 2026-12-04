@@ -110,7 +110,7 @@ packages/basalt-models/tests/models-test.sh || fail=1
 step "NVIDIA driver (basalt-nonfree): ShellCheck, basalt-nvidia tests (trial, check, fallback, kernel guard)"
 shellcheck -x -S warning packages/nvidia/check-identical.sh packages/nvidia/basalt-nvidia/basalt-nvidia \
   packages/nvidia/basalt-nvidia/99-zz-basalt-nvidia.install packages/nvidia/basalt-nvidia/basalt-nvidia-run \
-  packages/nvidia/tests/basalt-nvidia-test.sh scripts/lab/nvidia-test.sh || fail=1
+  packages/nvidia/tests/basalt-nvidia-test.sh scripts/lab/nvidia-test.sh scripts/release/nonfree-kernels.sh || fail=1
 packages/nvidia/tests/basalt-nvidia-test.sh || fail=1
 
 step "Python syntax: evaluation suite tools, ledger and gate lab fixtures"

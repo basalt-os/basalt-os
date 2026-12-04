@@ -9,10 +9,12 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/action"
 	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/drivers"
 	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/i18n"
 	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/proposal"
 	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/report"
+	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/sources"
 )
 
 // drivers: `basalt drivers` (Additional drivers, docs/nvidia.md).
@@ -123,6 +125,41 @@ func (a *app) drivers(ctx context.Context) error {
 	return fmt.Errorf("unknown: basalt drivers %s (basalt help)", sub)
 }
 
+// driversHelper is `basalt __drivers check CHANNEL KERNEL VARIANT`, the
+// first step of a driver.install: it reads what the channel has and stops
+// the apply, with the reason, before anything changes. Read only.
+func (a *app) driversHelper(ctx context.Context) error {
+	args := a.o.args
+	if len(args) != 5 || args[1] != "check" {
+		return errors.New("usage: basalt __drivers check CHANNEL KERNEL display|compute")
+	}
+	ch, kernel, variant := args[2], args[3], args[4]
+	params := map[string]string{"driver": "nvidia", "variant": variant, "kernel": kernel, "license": action.NvidiaLicenseSHA256, "channel": ch}
+	if ch == sources.ChanNonfreeTesting {
+		params["consent"] = sources.TestingConsentToken
+	}
+	if err := (action.Action{Kind: action.DriverInstall, Params: params}).Validate(); err != nil {
+		return err
+	}
+	pkg := "nvidia-driver"
+	if variant == "compute" {
+		pkg = "nvidia-driver-compute"
+	}
+	sys := drivers.Real(a.env.R)
+	c := drivers.ChannelFor(sys, ch, "the channel of the proposal")
+	rc := drivers.CheckChannel(ctx, sys.R, c)
+	st := drivers.State{Kernels: drivers.InstalledKernels(ctx, sys.R), Channel: &c, Repo: &rc}
+	if reason, notes := drivers.Gate(st, kernel, pkg); reason != "" {
+		for _, n := range notes {
+			fmt.Fprintln(a.out, report.Wrap(n, "", report.Width))
+		}
+		return fmt.Errorf("the NVIDIA driver cannot be installed now (%s); nothing was changed", reason)
+	}
+	fmt.Fprintf(a.out, "%s answers (%s) and has %s %s, basalt-nvidia, kmod-nvidia-open (follows %s) and the module for kernel %s\n",
+		ch, c.URL, pkg, rc.Packages[pkg], rc.Follows, kernel)
+	return nil
+}
+
 // storedRef is the machine answer of a stored proposal. The confirmation
 // code is not in it: the person (or the desktop's confirmation sheet)
 // reads it from `basalt show ID`.
@@ -159,12 +196,20 @@ func (a *app) writeDrivers(r drivers.Report) {
 			say(report.Wrap("- "+c, "  ", report.Width))
 		}
 		say(fmt.Sprintf(i18n.T("Packages: %s"), strings.Join(rec.Packages, " ")))
+		if c := r.State.Channel; c != nil {
+			say(fmt.Sprintf(i18n.T("From: %s (%s)"), c.ID, c.Why))
+		}
 	case "installed":
 		say(fmt.Sprintf(i18n.T("The NVIDIA driver %s is installed (%s)."), st.Version, st.Installed))
 	case "fallback":
 		say(fmt.Sprintf(i18n.T("The NVIDIA driver %s is installed but switched off since %s: %s. nouveau is used."), st.Version, st.Since, st.Reason))
 	case "unavailable":
-		say(i18n.T("Driver installation is coming soon: the basalt-nonfree repository is not published yet."))
+		switch rec.Reason {
+		case "", "no-definition":
+			say(i18n.T("Driver installation is coming soon: the basalt-nonfree repository is not published yet."))
+		default:
+			say(fmt.Sprintf(i18n.T("The NVIDIA driver %s for %s cannot be installed now."), rec.Version, rec.GPU))
+		}
 	case "none":
 		say(i18n.T("No NVIDIA GPU: the drivers already installed are the right ones."))
 	}
