@@ -211,7 +211,8 @@ func TestAnswersInEnglish(t *testing.T) {
 		DiskFree: {"120 GB free of 512 GB on the system disk.", "120 gigabytes free of 512 gigabytes."},
 		Network:  {"You are online, on the Wi-Fi network Casa 5G.", ""},
 		Version:  {"This is Basalt OS 44.0, desktop edition, Linux kernel 7.3.6-200.fc44.x86_64.", "This is Basalt OS 44.0, desktop edition."},
-		Hardware: {"Processor: 13th Gen Intel(R) Core(TM) i7-13700H, 16 threads. Memory: 10 GB in use of 33 GB.", ""},
+		Hardware: {"Processor: 13th Gen Intel(R) Core(TM) i7-13700H, 16 threads. Memory: 10 GB in use of 33 GB.",
+			"The processor is 13th Gen Intel Core i7-13700H, with 16 threads. 10 gigabytes of memory in use, of 33 gigabytes."},
 	}
 	for _, in := range Intents {
 		a := Respond(context.Background(), in, i18n.Tr{}, src)

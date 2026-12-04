@@ -546,7 +546,9 @@ func hardware(tr i18n.Tr, src Sources) (string, string) {
 	var text, spoken []string
 	if model != "" {
 		text = append(text, fmt.Sprintf(tr.N("Processor: %s, %d thread.", "Processor: %s, %d threads.", threads), model, threads))
-		spoken = append(spoken, fmt.Sprintf(tr.N("The processor is %s, with %d thread.", "The processor is %s, with %d threads.", threads), model, threads))
+		// A synthesizer reads "(R)" and "(TM)" letter by letter.
+		plain := strings.Join(strings.Fields(strings.NewReplacer("(R)", "", "(r)", "", "(TM)", "", "(tm)", "").Replace(model)), " ")
+		spoken = append(spoken, fmt.Sprintf(tr.N("The processor is %s, with %d thread.", "The processor is %s, with %d threads.", threads), plain, threads))
 	}
 	if total := mem["MemTotal"]; total > 0 {
 		used := total - min(mem["MemAvailable"], total)

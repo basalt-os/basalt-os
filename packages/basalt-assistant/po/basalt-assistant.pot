@@ -2038,24 +2038,24 @@ msgid_plural "Processor: %s, %d threads."
 msgstr[0] ""
 msgstr[1] ""
 
-#: internal/quick/answer.go:549
+#: internal/quick/answer.go:551
 #, c-format
 msgid "The processor is %s, with %d thread."
 msgid_plural "The processor is %s, with %d threads."
 msgstr[0] ""
 msgstr[1] ""
 
-#: internal/quick/answer.go:555
+#: internal/quick/answer.go:557
 #, c-format
 msgid "Memory: %s in use of %s."
 msgstr ""
 
-#: internal/quick/answer.go:556
+#: internal/quick/answer.go:558
 #, c-format
 msgid "%s of memory in use, of %s."
 msgstr ""
 
-#: internal/quick/answer.go:559
+#: internal/quick/answer.go:561
 msgid "I could not read the processor and memory."
 msgstr ""
 
