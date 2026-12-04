@@ -610,7 +610,9 @@ build_spec_only() {
   cp -p "$d/$n.spec" "$work/SPECS/"
   [[ ! -d "$d/tree" ]] || tar -C "$d" --owner=0 --group=0 --sort=name -czf "$work/SOURCES/$n-$ver.tar.gz" tree
   in_fedora -v "$work:/rpmbuild" "$FEDORA_IMAGE" bash -euc '
-    dnf -q -y install rpm-build systemd-rpm-macros >/dev/null 2>&1 || { echo "dnf install failed"; exit 1; }
+    # The BuildRequires of the spec too (basalt-prompt needs appstream).
+    dnf -q -y install rpm-build systemd-rpm-macros dnf5-plugins >/dev/null 2>&1 &&
+      dnf -q -y builddep /rpmbuild/SPECS/*.spec >/dev/null 2>&1 || { echo "dnf install failed"; exit 1; }
     rpmbuild --define "_topdir /rpmbuild" -ba /rpmbuild/SPECS/*.spec' || { sudo rm -rf "$work"; return 1; }
   sudo find "$work/RPMS" "$work/SRPMS" -name '*.rpm' -exec cp {} "$out/" \;
   sudo chown -R "$(id -u):$(id -g)" "$out"
