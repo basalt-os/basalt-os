@@ -22,7 +22,18 @@ ACTIONLINT_SHA256=8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3
 
 if [[ "${1:-}" == --container ]]; then
   log "running the checks in $FEDORA_IMAGE"
-  in_fedora -v "$REPO_ROOT:/src:ro" -w /src \
+  # The AppStream test renders an SVG icon; Fedora's image loaders (glycin)
+  # run each load in a bwrap sandbox, which needs user namespaces. A host
+  # that restricts them through AppArmor (Ubuntu 24.04, GitHub's runners)
+  # refuses that to the container, and compose then fails with
+  # file-read-error. There, and only there, this throwaway container may
+  # make its own namespaces. Fedora hosts need nothing.
+  sandbox=()
+  if [[ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" == 1 ]]; then
+    sandbox=(--cap-add SYS_ADMIN --security-opt apparmor=unconfined --security-opt seccomp=unconfined)
+    log "this host restricts user namespaces: the check container may create its own (image loader sandbox)"
+  fi
+  in_fedora "${sandbox[@]}" -v "$REPO_ROOT:/src:ro" -w /src \
     -e FEDORA_RELEASE="$FEDORA_RELEASE" -e ACTIONLINT_VERSION="$ACTIONLINT_VERSION" -e ACTIONLINT_SHA256="$ACTIONLINT_SHA256" \
     "$FEDORA_IMAGE" bash -euc '
       dnf -q -y install make ShellCheck rpmlint pykickstart python3 python3-pyyaml tar gzip git zsh fish openssl libxml2 awscli2 bc createrepo_c gnupg2 util-linux-core \
