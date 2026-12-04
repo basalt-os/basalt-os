@@ -140,6 +140,11 @@ done
   internal panel or else the largest, turns the others off through
   wlr-randr and scales a high-density panel (at most its density over
   96 dpi, at least 1280x768 logical pixels left) before Quickshell starts.
+- Graphical installer progress: the running step's elapsed time is in
+  the step line from its first second, and after 10 seconds a line in the
+  body text says how long the step and the whole installation have been
+  running (it was small, muted and easy to miss; on two displays or an
+  unscaled high-density panel it was not seen at all).
 
 * Thu Dec 03 2026 Basalt OS project <noreply@basalt-os.org> - 0.2.5-1
 - The attribute scan before the SELinux relabel visits only what setfiles
