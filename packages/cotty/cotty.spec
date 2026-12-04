@@ -133,7 +133,19 @@ fi
 # The newest entry's version comes from packages/cotty/source.conf, so a pin
 # bump changes no line here; older entries name the version they shipped.
 %changelog
-* Mon Nov 23 2026 Basalt OS project <noreply@basalt-os.org> - %{version}-%{release}
+* Fri Dec 04 2026 Basalt OS project <noreply@basalt-os.org> - %{version}-%{release}
+- Snapshot of cotty main with the session manager (cotty tui, and cotty
+  alone on a terminal) and fixes: cotty ls typed in a shared session no
+  longer hides it from its agents, term_run on a narrow terminal, the
+  session shell's history ends with the session, status line locks.
+
+* Thu Dec 03 2026 Basalt OS project <noreply@basalt-os.org> - 0.1.0~git20261203212830.5acb37fe1595-1
+- Snapshot of cotty main with fixes from real use: shell integration for
+  bash and zsh, agent session binding, sessions that run an agent hidden
+  from agents, status line fixes, bound agent count, cotty kill without
+  the reattach code.
+
+* Mon Nov 23 2026 Basalt OS project <noreply@basalt-os.org> - 0.1.0~git20261116193407.35c0accf85a9-1
 - Snapshot of cotty main with the confirm policy and assurance level fixes
   (completion, history recall, forged confinement, '!' in agent text) and
   updated Go modules.
