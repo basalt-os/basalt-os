@@ -996,9 +996,12 @@ func (a Action) Describe() string {
 	if err != nil {
 		return a.Kind + " (invalid: " + err.Error() + ")"
 	}
-	parts := make([]string, len(cmds))
-	for i, c := range cmds {
-		parts[i] = c.Description
+	// The guard step checks, it changes nothing: titles say the change.
+	parts := make([]string, 0, len(cmds))
+	for _, c := range cmds {
+		if c.Step != "guard" {
+			parts = append(parts, c.Description)
+		}
 	}
 	return strings.Join(parts, "; ")
 }

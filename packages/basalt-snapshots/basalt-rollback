@@ -409,7 +409,9 @@ if [[ -n "$kernel" ]]; then
 else
   kernel="$(usable_kernels "$target_root" | head -1)"
   if [[ -z "$kernel" ]]; then
-    have="$(ls "$target_root/usr/lib/modules" 2>/dev/null | paste -sd, - || true)"
+    # The kernels whose complete modules the snapshot has (an empty or
+    # partial directory is not one).
+    have="$(for d in "$target_root"/usr/lib/modules/*/; do d="${d%/}"; [[ -s "$d/modules.dep" && -d "$d/kernel" ]] && echo "${d##*/}"; done | sort -rV | paste -sd, - || true)"
     printf 'basalt-rollback: no kernel on /boot (%s) can start snapshot %s (it has modules for %s).\n' "$(boot_kernels | paste -sd, -)" "$target" "${have:-none}" >&2
     for k in $(boot_kernels); do printf '  %s\n' "$(kernel_problem "$target_root" "$k")" >&2; done
     echo "Starting it would fail to mount /boot/efi, an encrypted /home and other disks. Install one of its kernels (${have:-none}) on /boot first. Nothing was changed." >&2

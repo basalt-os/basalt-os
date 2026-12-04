@@ -21,6 +21,9 @@ func TestPlanKernels(t *testing.T) {
 	touch(boot, "vmlinuz-0-rescue-abc")
 	_ = os.MkdirAll(filepath.Join(root, "usr/lib/modules/6.1.0-100.fc44.x86_64"), 0o755)
 	kp := PlanKernels(root, false)
+	_ = os.MkdirAll(filepath.Join(root, "usr/lib/modules/6.1.0-100.fc44.x86_64/kernel"), 0o755)
+	_ = os.WriteFile(filepath.Join(root, "usr/lib/modules/6.1.0-100.fc44.x86_64/modules.dep"), []byte("kernel/x.ko.xz:\n"), 0o644)
+	kp = PlanKernels(root, false)
 	if kp.Use != "" || !strings.Contains(kp.Refusal(), "none of the kernels on /boot (7.10.1-200.fc44.x86_64, 7.2.8-200.fc44.x86_64, 6.19.10-300.fc44.x86_64)") ||
 		!strings.Contains(kp.Refusal(), "6.1.0-100.fc44.x86_64") {
 		t.Fatalf("refusal: %+v %q", kp, kp.Refusal())

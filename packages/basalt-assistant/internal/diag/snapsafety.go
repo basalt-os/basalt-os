@@ -90,9 +90,11 @@ func releaseCmp(a, b string) int {
 // and whose initramfs exists is the one it would start.
 func PlanKernels(root string, nvidiaInUse bool) KernelPlan {
 	var kp KernelPlan
+	// Only complete modules trees count as the snapshot's kernels (an
+	// empty directory left behind is not one).
 	mods, _ := os.ReadDir(filepath.Join(root, "usr/lib/modules"))
 	for _, m := range mods {
-		if m.IsDir() && reKernelRelease.MatchString(m.Name()) {
+		if m.IsDir() && reKernelRelease.MatchString(m.Name()) && ModulesProblem(root, m.Name()) == "" {
 			kp.TargetModules = append(kp.TargetModules, m.Name())
 		}
 	}

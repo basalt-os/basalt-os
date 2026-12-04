@@ -128,3 +128,21 @@ func TestPackageKitBusy(t *testing.T) {
 		t.Error("an update did not count")
 	}
 }
+
+// A refusal names as the snapshot's kernels only complete modules trees:
+// an empty directory left behind is not offered as a way back.
+func TestRefusalNamesOnlyCompleteKernels(t *testing.T) {
+	boot, root := t.TempDir(), t.TempDir()
+	old := SafetyPaths.Boot
+	SafetyPaths.Boot = boot
+	defer func() { SafetyPaths.Boot = old }()
+	write(t, filepath.Join(boot, "vmlinuz-7.3.6-200.fc44.x86_64"), "")
+	write(t, filepath.Join(boot, "initramfs-7.3.6-200.fc44.x86_64.img"), "")
+	_ = os.MkdirAll(filepath.Join(root, "usr/lib/modules/7.3.6-200.fc44.x86_64"), 0o755)
+	write(t, filepath.Join(root, "usr/lib/modules/6.19.10-300.fc44.x86_64/modules.dep"), "kernel/x.ko.xz:\n")
+	_ = os.MkdirAll(filepath.Join(root, "usr/lib/modules/6.19.10-300.fc44.x86_64/kernel"), 0o755)
+	r := PlanKernels(root, false).Refusal()
+	if !strings.Contains(r, "it has modules for 6.19.10-300.fc44.x86_64)") || strings.Contains(r, "one of its kernels (7.3.6") {
+		t.Errorf("%s", r)
+	}
+}
