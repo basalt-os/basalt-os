@@ -6,6 +6,7 @@
 #   packages/basalt-installer/tests/install-test.sh iso        lab live ISO (plan on the media)
 #   packages/basalt-installer/tests/install-test.sh tui        install via the text installer (serial)
 #   packages/basalt-installer/tests/install-test.sh gui        install via the graphical installer (screenshots)
+#   packages/basalt-installer/tests/install-test.sh gui2       the same with two displays: the installer takes one
 #   packages/basalt-installer/tests/install-test.sh hold       boot the live ISO and keep it running (debugging)
 #   packages/basalt-installer/tests/install-test.sh dualboot-home
 #                                                            install next to another partition, adopting a LUKS
@@ -16,6 +17,10 @@
 #                                                            Basalt OS on two disks, Secure Boot on: the second
 #                                                            install's menu boots the first (REPRODUCE_OLD=1 also
 #                                                            runs the pre-0.2.5 entry by hand and records the halt)
+#   packages/basalt-installer/tests/install-test.sh clock      the hardware clock in local time next to a Windows
+#                                                            layout: the installed system's clock is right
+#   packages/basalt-installer/tests/install-test.sh reinstall  a first install cut off by a reset, then a second one
+#                                                            over its leftovers (no free space, adopted /home)
 #   packages/basalt-installer/tests/install-test.sh kickstart  the same checks on a kickstart install of the same
 #                                                            repository (scripts/iso.sh build with SITE_DIR), for comparison
 #
@@ -56,7 +61,9 @@ repos:
     installed_url: http://10.0.2.2:$REPO_PORT
 finish: poweroff
 EOF
-  LIVE_PLANS="$plans" LIVE_NAME=lab LIVE_TIMEOUT=3 LIVE_CMDLINE="basalt.inst.debug-shell" \
+  # video=Virtual-2:e: the second head of a two-head virtio GPU (gui2) is
+  # connected; no such connector exists in the other tests.
+  LIVE_PLANS="$plans" LIVE_NAME=lab LIVE_TIMEOUT=3 LIVE_CMDLINE="basalt.inst.debug-shell video=Virtual-2:e" \
     "$REPO_ROOT/packages/basalt-installer/live/build-live.sh"
   rm -rf "$plans"
 }
@@ -122,6 +129,25 @@ run_othersys_sb() {
   return "$rc"
 }
 
+# run_lab NAME SCRIPT: a VM test with its own script (clock, reinstall),
+# SSH to the installed system on SSH_PORT.
+run_lab() {
+  local name="$1" script="$2" vmdir="$BUILD_DIR/installer-test/$1" rc=0
+  [[ -f "$iso" ]] || die "no lab ISO at $iso (install-test.sh iso)"
+  [[ -c /dev/kvm ]] || die "no /dev/kvm"
+  sudo rm -rf "$vmdir"
+  mkdir -p "$vmdir"
+  log "installer $name test in $FEDORA_IMAGE (logs: $vmdir/logs)"
+  $PODMAN run --rm --name "$TEST_NAME_PREFIX-$name" --network=host --security-opt label=disable --device /dev/kvm \
+    -v "$tests:/t:ro" -v "$iso:/vm/live.iso:ro" -v "$REPO_DIR:/repo:ro" -v "$LAB_DIR/keys:/keys:ro" \
+    -v "$vmdir:/work" -e REPO_PORT="$REPO_PORT" -e SSH_PORT="$SSH_PORT" -e HOST_OWNER="$(id -u):$(id -g)" \
+    -e INSTALL_TIMEOUT="${INSTALL_TIMEOUT:-3600}" -e VM_MEMORY_MB="${VM_MEMORY_MB:-4096}" -e VM_VCPUS="${VM_VCPUS:-4}" \
+    "$FEDORA_IMAGE" "/t/$script" || rc=$?
+  # The disks and the TPM state hold the lab install and its recovery keys.
+  sudo rm -rf "$vmdir/state"
+  return "$rc"
+}
+
 run_kickstart() {
   local vmdir="$BUILD_DIR/installer-test/kickstart" ks_iso rc=0
   ks_iso="$BUILD_DIR/iso/$(iso_name server "netinst-$SITE_NAME").iso"
@@ -144,8 +170,10 @@ run_kickstart() {
 case "${1:-}" in
   kickstart) run_kickstart ;;
   iso) build_iso ;;
-  tui | gui | hold) run_vm "$1" ;;
+  tui | gui | gui2 | hold) run_vm "$1" ;;
   dualboot-home) run_dualboot_home ;;
   othersys-sb) run_othersys_sb ;;
-  *) sed -n '2,33p' "$0"; exit 2 ;;
+  clock) run_lab clock vm-clock-test.sh ;;
+  reinstall) run_lab reinstall vm-reinstall-test.sh ;;
+  *) sed -n '2,35p' "$0"; exit 2 ;;
 esac

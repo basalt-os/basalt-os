@@ -14,6 +14,10 @@
 #    the recovery key read off the screen and acknowledged, power off.
 #    MODE=gui: tests/drive-gui.py clicks through the graphical installer
 #    (QMP pointer and keyboard), taking a screenshot of every page.
+#    MODE=gui2: the same on a virtio GPU with two heads (1280x800 and, forced
+#    on by the lab ISO's video=Virtual-2:e, 1024x768): the installer must
+#    take one display and turn the other off; screenshots of both heads,
+#    and of the old behavior (cage across both) through a drop-in.
 # 3. The checks of the kickstart boot test (scripts/ci/vm-test.sh) run on
 #    the installed disk: TPM unlock, os-release, profile, Secure Boot,
 #    SELinux with 0 denials, LUKS slots and PCR 7, snapper pre/post around
@@ -52,7 +56,8 @@ mkdir -p "$S" "$LOGS"
 
 log "installing QEMU, OVMF, swtpm"
 dnf -q -y install qemu-system-x86-core qemu-img edk2-ovmf swtpm swtpm-tools \
-  openssh-clients python3 procps-ng >/dev/null 2>&1 || die "dnf install failed"
+  openssh-clients python3 procps-ng qemu-device-display-virtio-gpu qemu-device-display-virtio-gpu-pci \
+  >/dev/null 2>&1 || die "dnf install failed"
 [[ -c /dev/kvm ]] || die "no /dev/kvm in the container"
 
 cp "$OVMF_VARS" "$S/vars.qcow2"
@@ -94,6 +99,9 @@ args=(
 )
 if [[ "$MODE" == gui || "$MODE" == hold ]]; then
   args+=(-vga std -device qemu-xhci -device usb-tablet)
+elif [[ "$MODE" == gui2 ]]; then
+  # shellcheck disable=SC2054
+  args+=(-vga none -device virtio-gpu-pci,id=gpu0,max_outputs=2,xres=1280,yres=800 -device qemu-xhci -device usb-tablet)
 else
   args+=(-vga none)
 fi
@@ -112,10 +120,12 @@ if [[ "$MODE" == hold ]]; then
   log "holding the live system (MODE=hold)"
   wait "$qemu_pid" || true
   exit 0
-elif [[ "$MODE" == gui ]]; then
+elif [[ "$MODE" == gui || "$MODE" == gui2 ]]; then
+  heads=()
+  [[ "$MODE" == gui2 ]] && heads=(--two-heads gpu0)
   python3 /t/drive-gui.py --qmp "$S/qmp.sock" --shell "$S/shell.sock" --disk vda --shots "$LOGS/screenshots" \
     --key-out "$S/recovery-key.txt" --install-timeout "$INSTALL_TIMEOUT" --selinux-out "$LOGS/live-selinux.txt" \
-    2>&1 | tee "$LOGS/driver.log" || rc=$?
+    "${heads[@]}" 2>&1 | tee "$LOGS/driver.log" || rc=$?
 else
   python3 /t/drive-tui.py --socket "$S/serial.sock" --disk vda --key-out "$S/recovery-key.txt" \
     --shell "$S/shell.sock" --selinux-out "$LOGS/live-selinux.txt" \

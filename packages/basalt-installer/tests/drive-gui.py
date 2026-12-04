@@ -3,6 +3,7 @@
 
 Usage:
   drive-gui.py --qmp QMP.sock --shell SHELL.sock --disk vda --shots DIR --key-out FILE
+               [--two-heads DEVICE]
 
 Input goes through QEMU's QMP socket (absolute pointer on a USB tablet,
 keyboard keys); screenshots are QMP screendumps converted to PNG. The
@@ -15,6 +16,14 @@ The page layout is fixed (window 1280x800 by default in cage): the bottom
 bar's main button, the review page's confirmation field and button, and the
 recovery dialog's field and button are clicked at the positions below,
 scaled to the screen size of the first screenshot.
+
+With --two-heads DEVICE (a virtio GPU with two heads), the driver first
+checks that the installer took one display and turned the other off
+(wlr-randr through the session's Wayland socket, the gui-session lines in
+the journal, screenshots of both heads), then shows the old behavior with
+a drop-in that starts cage straight on Quickshell (one window stretched
+across both heads), removes it and checks again. During the installation
+it takes a screenshot every 20 seconds (the running step and its clock).
 """
 import argparse
 import json
@@ -98,18 +107,28 @@ def main():
     ap.add_argument("--key-out", required=True)
     ap.add_argument("--install-timeout", type=int, default=3600)
     ap.add_argument("--selinux-out", help="write the live system's SELinux mode and denials here")
+    ap.add_argument("--two-heads", metavar="DEVICE", help="the display device has two heads: check that one is used")
     a = ap.parse_args()
     os.makedirs(a.shots, exist_ok=True)
     q = QMP(a.qmp)
     size = [1280, 800]
     count = [0]
 
-    def shot(name):
+    def shot(name, head=None):
         count[0] += 1
         ppm = os.path.join(a.shots, f"{count[0]:02d}-{name}.ppm")
-        q.cmd("screendump", filename=ppm)
-        size[0], size[1] = ppm_to_png(ppm, ppm[:-4] + ".png")
-        print(f"--> screenshot {count[0]:02d}-{name}.png ({size[0]}x{size[1]})", flush=True)
+        args = {"filename": ppm}
+        if a.two_heads:
+            args.update(device=a.two_heads, head=head or 0)
+        try:
+            q.cmd("screendump", **args)
+        except RuntimeError as e:
+            print(f"--> screenshot {name} failed: {e}", flush=True)
+            return
+        w, h = ppm_to_png(ppm, ppm[:-4] + ".png")
+        if not head:
+            size[0], size[1] = w, h
+        print(f"--> screenshot {count[0]:02d}-{name}.png ({w}x{h})", flush=True)
 
     def click(target, pause=1.5):
         fx, fy = TARGETS[target]
@@ -140,6 +159,63 @@ def main():
     else:
         raise SystemExit("the graphical installer did not start")
     time.sleep(8)
+    fails = []
+
+    def check(cond, what):
+        print(("--> PASS " if cond else "--> FAIL ") + what, flush=True)
+        if not cond:
+            fails.append(what)
+
+    if a.two_heads:
+        randr = ("u=$(id -u basalt-live); s=$(ls /run/user/$u | grep -m1 -x 'wayland-[0-9]*'); "
+                 "XDG_RUNTIME_DIR=/run/user/$u WAYLAND_DISPLAY=$s wlr-randr")
+
+        def displays(tag):
+            _, out = sh.run(randr, timeout=20)
+            with open(os.path.join(a.shots, f"wlr-randr-{tag}.txt"), "w") as f:
+                f.write(out)
+            state, cur = {}, None
+            for line in out.splitlines():
+                if line and not line.startswith(" "):
+                    cur = line.split()[0]
+                elif cur and line.strip().startswith("Enabled:"):
+                    state[cur] = line.split()[-1]
+            print(f"--> displays ({tag}): {state}", flush=True)
+            return state
+
+        def restart_gui():
+            sh.run("systemctl daemon-reload && systemctl restart basalt-installer-gui.service", timeout=30)
+            for _ in range(40):
+                rc, _ = sh.run("pgrep -x quickshell >/dev/null")
+                if rc == 0:
+                    break
+                time.sleep(2)
+            time.sleep(10)
+
+        st = displays("new")
+        _, jl = sh.run("journalctl -b -u basalt-installer-gui.service -o cat | grep gui-session", timeout=20)
+        print("--> journal: " + " | ".join(jl.strip().splitlines()), flush=True)
+        shot("two-heads-new-head0", 0)
+        shot("two-heads-new-head1", 1)
+        check(st.get("Virtual-1") == "yes" and st.get("Virtual-2") == "no",
+              "two displays: the installer uses Virtual-1 (the larger) and turned Virtual-2 off")
+        check("uses display Virtual-1" in jl, "gui-session logged its choice")
+        # The old behavior: cage straight on Quickshell spans both heads.
+        drop = "/run/systemd/system/basalt-installer-gui.service.d"
+        sh.run(f"mkdir -p {drop} && printf '[Service]\\nExecStart=\\nExecStart=/usr/bin/cage -s -- "
+               f"/usr/bin/quickshell -p /usr/share/basalt-installer/gui\\n' > {drop}/90-old.conf")
+        restart_gui()
+        old = displays("old")
+        shot("two-heads-old-head0", 0)
+        shot("two-heads-old-head1", 1)
+        check(old.get("Virtual-1") == "yes" and old.get("Virtual-2") == "yes",
+              "reproduced: without gui-session both displays stay on (one window across both)")
+        sh.run(f"rm -f {drop}/90-old.conf")
+        restart_gui()
+        st = displays("new-again")
+        shot("two-heads-again-head0", 0)
+        shot("two-heads-again-head1", 1)
+        check(st.get("Virtual-1") == "yes" and st.get("Virtual-2") == "no", "after the restart the installer again uses one display")
     shot("welcome")
     for name in ("disk", "options", "accounts"):
         click("primary")
@@ -154,12 +230,13 @@ def main():
 
     t0 = time.time()
     key = None
-    progress_shot = False
+    progress_shot, last_shot = False, 0.0
     while time.time() - t0 < a.install_timeout:
         st = sh.json("basalt-installer client status") or {}
-        if not progress_shot and st.get("state") == "installing" and time.time() - t0 > 30:
-            shot("installing")
-            progress_shot = True
+        if st.get("state") == "installing" and time.time() - t0 > 30 and (
+                not progress_shot or (a.two_heads and time.time() - last_shot >= 20 and count[0] < 80)):
+            shot("installing-%04ds" % int(time.time() - t0))
+            progress_shot, last_shot = True, time.time()
         if st.get("recovery_key_pending"):
             for _ in range(5):
                 k = sh.json("basalt-installer client recovery_key") or {}
@@ -200,6 +277,8 @@ def main():
     print(f"--> installed in {int(time.time() - t0)}s", flush=True)
     if a.selinux_out:
         sh.selinux_report(a.selinux_out)
+    if fails:
+        raise SystemExit(f"{len(fails)} check(s) failed: " + "; ".join(fails))
     click("primary", pause=2)  # Power off
     print("--> end action clicked", flush=True)
     return 0
