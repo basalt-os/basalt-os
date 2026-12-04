@@ -640,6 +640,27 @@ Nothing is vendored into the repository.
   `/.autorelabel` is left for the first boot, and that the other
   partition is intact. `OLD_WALK` times the pre-0.2.5 scan for
   comparison.
+- Another Linux under Secure Boot (`install-test.sh othersys-sb`):
+  Basalt OS on two disks; the second one's menu must boot the first to
+  its login prompt. `REPRODUCE_OLD=1` first runs the pre-0.2.6 entry by
+  hand (the other system's shim) and records the halt; the VM has a VGA
+  display and the driver keeps QMP screendumps of the menu, the halt and
+  the boot, and checks the documented fix for older installs on an
+  old-style file.
+- The hardware clock next to Windows (`install-test.sh clock`): the VM's
+  hardware clock holds local time (America/Sao_Paulo) and a second disk
+  has a Windows layout; the live clock is three hours behind before the
+  installation and right after it, and the installed system boots with
+  the right time, `RTC in local TZ: yes` and chronyd running.
+- Reinstall over an interrupted installation (`install-test.sh
+  reinstall`): a first installation adopting a LUKS /home is reset at the
+  relabel; a second one reusing its /boot and system, with no free space
+  left, reuses its ESP and firmware entry and the leftover user
+  directory, and the result boots to SSH.
+- Two displays (`install-test.sh gui2`): the graphical installer on a
+  two-head virtio GPU uses one head and turns the other off (screenshots
+  of both, and of the old behavior through a drop-in), then installs as
+  in `gui`.
 
 ## Translations
 
