@@ -2508,3 +2508,9 @@ msgstr "desligar o %s como tela de login"
 
 msgid "make %s the login screen from the next start"
 msgstr "fazer do %s a tela de login a partir do próximo início"
+
+msgid "could not be read here (sudo basalt status)"
+msgstr "não foi possível ler daqui (sudo basalt status)"
+
+msgid "background service %s, proposals readable by root only (sudo basalt pending)"
+msgstr "serviço em segundo plano %s, propostas legíveis só pelo root (sudo basalt pending)"

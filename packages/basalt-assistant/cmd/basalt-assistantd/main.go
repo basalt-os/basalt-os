@@ -17,11 +17,14 @@ import (
 	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/diag"
 	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/engine"
 	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/proposal"
+	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/runner"
 )
 
 var version = "dev"
 
 func main() {
+	// Commands come from the system directories only (runner.SystemPath).
+	runner.UseSystemPath()
 	path := config.DefaultPath
 	args := os.Args[1:]
 	if len(args) > 1 && args[0] == "--config" {

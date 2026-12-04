@@ -10,8 +10,10 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"strconv"
 	"strings"
 	"time"
@@ -40,19 +42,36 @@ type Server struct {
 	// (/var/lib/basalt-assistant/drivers.json); the confined server reads
 	// it instead of running rpm, dnf or mokutil.
 	DriversCache string
+	// DriversShared is the administrators' copy of that report
+	// (drivers.SharedCache), read when the server runs without root.
+	DriversShared string
 }
 
 // driversReport is root's report when the server is confined and one
-// exists, else the report this process may build.
+// can be read here (root's own, or the administrators' copy), else the
+// report this process may build, which says why root's was not read.
 func (s *Server) driversReport(ctx context.Context) drivers.Report {
 	sys := drivers.Real(s.Env.R)
 	sys.Confined = s.Env.Confined
-	if sys.Confined && s.DriversCache != "" {
-		if r, err := drivers.LoadCache(s.DriversCache, time.Now()); err == nil {
+	if !sys.Confined {
+		return drivers.Build(ctx, sys, false)
+	}
+	var errs []string
+	for _, p := range []string{s.DriversCache, s.DriversShared} {
+		if p == "" {
+			continue
+		}
+		r, err := drivers.LoadCache(p, time.Now())
+		if err == nil {
 			return r
 		}
+		errs = append(errs, err.Error())
 	}
-	return drivers.Build(ctx, sys, false)
+	r := drivers.Build(ctx, sys, false)
+	if len(errs) > 0 {
+		r.Notices = append(r.Notices, "Could not read root's report: "+strings.Join(errs, "; ")+".")
+	}
+	return r
 }
 
 type rpcReq struct {
@@ -264,8 +283,11 @@ func strArg(args map[string]any, k string) string {
 }
 
 func (s *Server) status(ctx context.Context, _ map[string]any) (string, any, error) {
-	ps, _ := s.Store.List(proposal.Pending)
+	ps, perr := s.Store.List(proposal.Pending)
 	st := s.Env.GetStatus(ctx, len(ps))
+	if perr != nil {
+		st.SetPendingUnread(perr)
+	}
 	return toJSON(st), wrap(st), nil
 }
 
@@ -281,6 +303,10 @@ func (s *Server) whyUnit(ctx context.Context, args map[string]any) (string, any,
 
 func (s *Server) denials(ctx context.Context, args map[string]any) (string, any, error) {
 	since := time.Now().Add(-time.Duration(intArg(args, "since_minutes", 60)) * time.Minute)
+	if why := s.Env.JournalUnreadable(); why != "" {
+		// "No denials" would be a claim about a journal not read.
+		return "", nil, fmt.Errorf("could not read the denials: %s", why)
+	}
 	items := s.Env.FixSELinux(ctx, since)
 	var b strings.Builder
 	if len(items) == 0 {
@@ -316,6 +342,9 @@ func (s *Server) drivers(ctx context.Context, _ map[string]any) (string, any, er
 		b.WriteString("- " + l + "\n")
 	}
 	fmt.Fprintf(&b, "state: %s %s\n", r.State.Mode, r.State.Reason)
+	for _, n := range r.Notices {
+		b.WriteString("note: " + n + "\n")
+	}
 	return b.String(), r, nil
 }
 
@@ -329,12 +358,26 @@ func (s *Server) proposeDriver(ctx context.Context, args map[string]any) (string
 }
 
 func (s *Server) snapshots(ctx context.Context, _ map[string]any) (string, any, error) {
-	snaps := s.Env.Snapshots(ctx)
+	view := s.Env.SnapshotsView(ctx)
+	if view.Unread != "" {
+		// Not an empty list: the list was not read.
+		return "", nil, fmt.Errorf("could not read the snapshots: %s", view.Unread)
+	}
 	var b strings.Builder
-	for _, sn := range snaps {
+	if view.Source != "" {
+		b.WriteString("from " + view.Source + "\n")
+	}
+	for _, sn := range view.Snapshots {
 		fmt.Fprintf(&b, "%4d %-6s %4s %s %s\n", sn.Number, sn.Type, preStr(sn.Pre), sn.Date, sn.Description)
 	}
-	return b.String(), map[string]any{"snapshots": snaps}, nil
+	if len(view.Snapshots) == 0 {
+		b.WriteString("no snapshots\n")
+	}
+	out := map[string]any{"snapshots": view.Snapshots}
+	if view.Source != "" {
+		out["source"] = view.Source
+	}
+	return b.String(), out, nil
 }
 
 func preStr(n int) string {
@@ -363,7 +406,7 @@ func (s *Server) pending(_ context.Context, args map[string]any) (string, any, e
 	}
 	ps, err := s.Store.List(st)
 	if err != nil {
-		return "", nil, err
+		return "", nil, fmt.Errorf("could not read the proposals: %v", err)
 	}
 	var b strings.Builder
 	for _, p := range ps {
@@ -377,6 +420,10 @@ func (s *Server) pending(_ context.Context, args map[string]any) (string, any, e
 
 func (s *Server) show(_ context.Context, args map[string]any) (string, any, error) {
 	p, err := s.Store.Load(strArg(args, "id"))
+	if errors.Is(err, fs.ErrPermission) {
+		// Not "no such proposal": the proposals are root's.
+		return "", nil, fmt.Errorf("could not read the proposal: %v", err)
+	}
 	if err != nil {
 		return "", nil, err
 	}
@@ -386,7 +433,7 @@ func (s *Server) show(_ context.Context, args map[string]any) (string, any, erro
 func (s *Server) auditTail(_ context.Context, args map[string]any) (string, any, error) {
 	rs, err := audit.Tail(s.Audit.Path, intArg(args, "n", 20))
 	if err != nil {
-		return "", nil, err
+		return "", nil, fmt.Errorf("could not read the audit log: %v", err)
 	}
 	n, verr := audit.Verify(s.Audit.Path)
 	chain := fmt.Sprintf("chain verifies: %d records", n)

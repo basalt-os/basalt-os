@@ -168,8 +168,9 @@ func WhyUnit(ctx context.Context, e *Env, unit string) (*UnitReport, error) {
 	}
 	rep := &UnitReport{Unit: unit, Features: map[string]bool{}}
 	res := e.R.Read(ctx, "systemctl", "show", "--timestamp=unix", "-p", showProps, unit)
-	if res.Err != nil {
-		return nil, fmt.Errorf("systemctl show %s: %v", unit, res.Err)
+	if why := runner.Failure(res); why != "" {
+		// Not a state: the diagnosis must not go on from an error text.
+		return nil, fmt.Errorf("could not read the state of %s (systemctl show: %s)", unit, why)
 	}
 	shows := ParseShow(res.Out)
 	if len(shows) == 0 {
@@ -535,6 +536,10 @@ func (e *Env) unitDeps(ctx context.Context, rep *UnitReport) {
 	sort.Strings(deps)
 	deps = dedupe(deps)
 	res := e.R.Read(ctx, append([]string{"systemctl", "show", "-p", "Id,ActiveState,Result,LoadState"}, deps...)...)
+	if why := runner.Failure(res); why != "" {
+		rep.Errors = append(rep.Errors, "could not read the state of its dependencies (systemctl show: "+why+")")
+		return
+	}
 	for _, d := range ParseShow(res.Out) {
 		ds := DepState{Unit: d["Id"], Active: d["ActiveState"], Result: d["Result"], Load: d["LoadState"]}
 		if ds.Active == "failed" || (ds.Result != "" && ds.Result != "success") || ds.Load == "not-found" && isHard(rep.State, ds.Unit) {

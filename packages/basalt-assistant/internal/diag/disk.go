@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"regexp"
 	"sort"
@@ -82,6 +84,23 @@ func (e *Env) RecordSample(s FSStat) {
 	defer f.Close()
 	b, _ := json.Marshal(Sample{Time: e.now().UTC().Truncate(time.Second), Used: s.Total - s.Free, Total: s.Total})
 	_, _ = f.Write(append(b, '\n'))
+}
+
+// historyUnreadable says why the usage history cannot be read here (it
+// is root's), or "".
+func (e *Env) historyUnreadable() string {
+	if e.HistoryPath == "" {
+		return ""
+	}
+	f, err := os.Open(e.HistoryPath)
+	if err == nil {
+		f.Close()
+		return ""
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		return ""
+	}
+	return "the usage history could not be read (" + err.Error() + ")"
 }
 
 // LoadSamples reads the history, keeping the last 14 days.
@@ -221,10 +240,15 @@ func (e *Env) Disk(ctx context.Context, th DiskThresholds, maxSnaps int) (*DiskR
 		r.Features["cache_large"] = true
 	}
 
-	snaps := e.Snapshots(ctx)
-	if e.Confined {
+	view := e.SnapshotsView(ctx)
+	snaps := view.Snapshots
+	if e.Confined || !e.SnapshotsReadable() {
 		r.Skipped = append(r.Skipped, "space held by each snapshot (needs `basalt disk` as root)")
-		r.Evidence = append(r.Evidence, fmt.Sprintf("%d snapshots of the root", len(snaps)))
+		if view.Unread != "" {
+			r.Skipped = append(r.Skipped, "the number of snapshots: "+view.Unread)
+		} else {
+			r.Evidence = append(r.Evidence, fmt.Sprintf("%d snapshots of the root", len(snaps)))
+		}
 	} else {
 		start := 0
 		if maxSnaps > 0 && len(snaps) > maxSnaps {
@@ -246,6 +270,10 @@ func (e *Env) Disk(ctx context.Context, th DiskThresholds, maxSnaps int) (*DiskR
 
 	e.RecordSample(st)
 	r.Forecast = Predict(e.LoadSamples(), st)
+	if why := e.historyUnreadable(); why != "" {
+		// "Not enough history" would be wrong: the history is root's.
+		r.Forecast.Note = "no forecast here: " + why
+	}
 	if r.Forecast.DaysToFull >= 0 && r.Forecast.DaysToFull < 7 {
 		r.Features["disk_warn"] = true
 	}

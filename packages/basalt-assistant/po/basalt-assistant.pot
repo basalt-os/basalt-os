@@ -119,7 +119,7 @@ msgstr ""
 msgid "yes"
 msgstr ""
 
-#: internal/apply/apply.go:89 internal/cli/cli.go:1134
+#: internal/apply/apply.go:89 internal/cli/cli.go:1157
 msgid "ok"
 msgstr ""
 
@@ -177,23 +177,23 @@ msgstr ""
 msgid "%s is still staged: it installs when the computer restarts into it."
 msgstr ""
 
-#: internal/cli/cli.go:1047
+#: internal/cli/cli.go:1070
 #, c-format
 msgid "%s is closed without changing anything (recorded in the audit log)."
 msgstr ""
 
-#: internal/cli/cli.go:1136
+#: internal/cli/cli.go:1159
 msgid "FAILED"
 msgstr ""
 
-#: internal/cli/cli.go:1146
+#: internal/cli/cli.go:1169
 #, c-format
 msgid "%d hour"
 msgid_plural "%d hours"
 msgstr[0] ""
 msgstr[1] ""
 
-#: internal/cli/cli.go:1149
+#: internal/cli/cli.go:1172
 #, c-format
 msgid "%d minute"
 msgid_plural "%d minutes"
@@ -204,175 +204,184 @@ msgstr[1] ""
 msgid "This is a preview. Run the same command with sudo to store the proposal and apply it."
 msgstr ""
 
-#: internal/cli/cli.go:432
+#: internal/cli/cli.go:435
 msgid "Everything looks fine."
 msgstr ""
 
-#: internal/cli/cli.go:434
+#: internal/cli/cli.go:437
 #, c-format
 msgid "%d thing needs your attention:"
 msgid_plural "%d things need your attention:"
 msgstr[0] ""
 msgstr[1] ""
 
-#: internal/cli/cli.go:455
+#: internal/cli/cli.go:458
 msgid "System"
 msgstr ""
 
-#: internal/cli/cli.go:458
+#: internal/cli/cli.go:461
 #, c-format
 msgid "%s (protecting the system)"
 msgstr ""
 
-#: internal/cli/cli.go:462 internal/cli/cli.go:464
+#: internal/cli/cli.go:465
+msgid "could not be read here (sudo basalt status)"
+msgstr ""
+
+#: internal/cli/cli.go:467 internal/cli/cli.go:469 internal/cli/cli.go:471
 msgid "Services"
 msgstr ""
 
-#: internal/cli/cli.go:462
+#: internal/cli/cli.go:469
 msgid "none failed"
 msgstr ""
 
-#: internal/cli/cli.go:464
+#: internal/cli/cli.go:471
 #, c-format
 msgid "failed: %s"
 msgstr ""
 
-#: internal/cli/cli.go:467 internal/cli/cli.go:469
+#: internal/cli/cli.go:474 internal/cli/cli.go:476 internal/cli/cli.go:478
 msgid "Denials"
 msgstr ""
 
-#: internal/cli/cli.go:467
+#: internal/cli/cli.go:476
 msgid "none in the last 24 hours"
-msgstr ""
-
-#: internal/cli/cli.go:469
-#, c-format
-msgid "%d in the last 24 hours"
-msgstr ""
-
-#: internal/cli/cli.go:471
-#, c-format
-msgid "%.1f %% used, %s free"
-msgstr ""
-
-#: internal/cli/cli.go:471
-msgid "Disk /"
-msgstr ""
-
-#: internal/cli/cli.go:474 internal/cli/cli.go:476 internal/cli/cli.go:478
-msgid "Snapshots"
-msgstr ""
-
-#: internal/cli/cli.go:474
-msgid "only root can list them (sudo basalt status)"
-msgstr ""
-
-#: internal/cli/cli.go:476 internal/cli/cli.go:537
-msgid "none"
 msgstr ""
 
 #: internal/cli/cli.go:478
 #, c-format
-msgid "%d, newest %s"
+msgid "%d in the last 24 hours"
+msgstr ""
+
+#: internal/cli/cli.go:480
+#, c-format
+msgid "%.1f %% used, %s free"
+msgstr ""
+
+#: internal/cli/cli.go:480
+msgid "Disk /"
+msgstr ""
+
+#: internal/cli/cli.go:483 internal/cli/cli.go:485 internal/cli/cli.go:487
+msgid "Snapshots"
 msgstr ""
 
 #: internal/cli/cli.go:483
-msgid "none waiting"
+msgid "only root can list them (sudo basalt status)"
 msgstr ""
 
-#: internal/cli/cli.go:485
-msgid "only root can check (sudo basalt status)"
+#: internal/cli/cli.go:485 internal/cli/cli.go:552
+msgid "none"
 msgstr ""
 
 #: internal/cli/cli.go:487
+#, c-format
+msgid "%d, newest %s"
+msgstr ""
+
+#: internal/cli/cli.go:492
+msgid "none waiting"
+msgstr ""
+
+#: internal/cli/cli.go:494
+msgid "only root can check (sudo basalt status)"
+msgstr ""
+
+#: internal/cli/cli.go:496
 msgid "pending: reboot to use the rolled-back root"
 msgstr ""
 
-#: internal/cli/cli.go:489
+#: internal/cli/cli.go:498
 msgid "Rollback"
 msgstr ""
 
-#: internal/cli/cli.go:493
+#: internal/cli/cli.go:502
 msgid "active"
 msgstr ""
 
-#: internal/cli/cli.go:495
+#: internal/cli/cli.go:504
 msgid "inactive"
 msgstr ""
 
-#: internal/cli/cli.go:497 internal/report/render.go:148
+#: internal/cli/cli.go:506 internal/report/render.go:148
 msgid "failed"
 msgstr ""
 
-#: internal/cli/cli.go:499
+#: internal/cli/cli.go:511 internal/cli/cli.go:513
 msgid "Assistant"
 msgstr ""
 
-#: internal/cli/cli.go:499
+#: internal/cli/cli.go:511
+#, c-format
+msgid "background service %s, proposals readable by root only (sudo basalt pending)"
+msgstr ""
+
+#: internal/cli/cli.go:513
 #, c-format
 msgid "background service %s, %d proposal waiting"
 msgid_plural "background service %s, %d proposals waiting"
 msgstr[0] ""
 msgstr[1] ""
 
-#: internal/cli/cli.go:502 internal/cli/cli.go:504
+#: internal/cli/cli.go:517 internal/cli/cli.go:519
 msgid "Audit log"
 msgstr ""
 
-#: internal/cli/cli.go:502
+#: internal/cli/cli.go:517
 #, c-format
 msgid "CHAIN BROKEN: %v (basalt audit verify)"
 msgstr ""
 
-#: internal/cli/cli.go:504
+#: internal/cli/cli.go:519
 #, c-format
 msgid "%d record, chain intact"
 msgid_plural "%d records, chain intact"
 msgstr[0] ""
 msgstr[1] ""
 
-#: internal/cli/cli.go:602
+#: internal/cli/cli.go:617
 #, c-format
 msgid "SELinux blocked nothing in the last %s. Nothing to do."
 msgstr ""
 
-#: internal/cli/cli.go:605
+#: internal/cli/cli.go:620
 #, c-format
 msgid "SELinux blocked %d kind of access in the last %s. Each one is explained below."
 msgid_plural "SELinux blocked %d kinds of access in the last %s. Each one is explained below."
 msgstr[0] ""
 msgstr[1] ""
 
-#: internal/cli/cli.go:681
+#: internal/cli/cli.go:696
 #, c-format
 msgid "Checked as root. The hint %s is closed and stored as proposal %s, which you can apply."
 msgstr ""
 
-#: internal/cli/cli.go:859
+#: internal/cli/cli.go:882
 msgid "There are no proposals."
 msgstr ""
 
-#: internal/cli/cli.go:861
+#: internal/cli/cli.go:884
 msgid "Nothing is waiting for your decision."
 msgstr ""
 
-#: internal/cli/cli.go:869
+#: internal/cli/cli.go:892
 msgid "[review]: the assistant is not sure, read it first. [hint]: confirm it as root first. [report]: nothing to apply."
 msgstr ""
 
-#: internal/cli/cli.go:870
+#: internal/cli/cli.go:893
 msgid "Details: basalt show ID.   Then: sudo basalt apply ID, or sudo basalt ignore ID."
 msgstr ""
 
-#: internal/cli/cli.go:958
+#: internal/cli/cli.go:981
 msgid "it worked and every check passed"
 msgstr ""
 
-#: internal/cli/cli.go:960
+#: internal/cli/cli.go:983
 msgid "it did NOT verify"
 msgstr ""
 
-#: internal/cli/cli.go:962
+#: internal/cli/cli.go:985
 #, c-format
 msgid "Applied on %s UTC: %s (snapshots %d before, %d after; audit record #%d)"
 msgstr ""
