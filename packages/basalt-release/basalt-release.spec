@@ -62,6 +62,7 @@ Source25:       basalt-dnf-user-keys
 Source26:       basalt-dnf-keys.service
 Source27:       basalt-dnf-keys.path
 Source28:       30-tui-tools-filter.repo
+Source29:       org.basalt-os.basalt.metainfo.xml.in
 
 Provides:       basalt-release-identity = %{version}-%{release}
 Provides:       system-release
@@ -74,6 +75,8 @@ Conflicts:      fedora-release-common
 Conflicts:      fedora-release-identity
 Conflicts:      generic-release
 Conflicts:      generic-release-common
+# %%check validates the AppStream metadata.
+BuildRequires:  appstream
 # Fedora's repository definitions and package signing keys stay in use.
 Requires:       fedora-repos(%{dist_version})
 # No dependency on libdnf5 for /usr/share/dnf5/repos.override.d: this
@@ -235,8 +238,30 @@ install -Dpm 0644 basalt.xml %{buildroot}%{_prefix}/lib/firewalld/zones/basalt.x
 install -Dpm 0644 firewalld-basalt.conf %{buildroot}%{_sysconfdir}/firewalld/firewalld-basalt.conf
 install -Dpm 0644 10-basalt-resolved.conf %{buildroot}%{_prefix}/lib/systemd/resolved.conf.d/10-basalt.conf
 
+# AppStream metadata of the operating system (docs/appstream.md): the
+# component AppStream derives from os-release (HOME_URL and ID), with the
+# Basalt OS version, its build date and a development release type until
+# the final stage.
+appstream_date=$(date -u -d "@${SOURCE_DATE_EPOCH:-$(date +%%s)}" +%%Y-%%m-%%d)
+case "%{basalt_build}" in
+  20[0-9][0-9][01][0-9][0-3][0-9]) appstream_date=$(echo "%{basalt_build}" | sed 's/^\(....\)\(..\)\(..\)$/\1-\2-\3/') ;;
+esac
+install -d %{buildroot}%{_metainfodir}
+sed -e "s/@VERSION@/%{basalt_version}/" -e "s/@DATE@/$appstream_date/" -e "s/@TYPE@/%{basalt_release_type}/" \
+    org.basalt-os.basalt.metainfo.xml.in >%{buildroot}%{_metainfodir}/org.basalt-os.basalt.metainfo.xml
+
 install -d licenses
 install -pm 0644 LICENSE LICENSE.presets licenses/
+
+%check
+# AppStream derives the id from the domain, so it keeps the hyphen of
+# basalt-os.org; the validator warns about that (and does not let the
+# warning be lowered). That warning is expected; any other warning or error
+# fails the build.
+out=$(appstreamcli validate --no-net --no-color %{buildroot}%{_metainfodir}/org.basalt-os.basalt.metainfo.xml 2>&1) || :
+printf '%%s\n' "$out"
+if printf '%%s\n' "$out" | grep -E '^[EW]: ' | grep -qv ' cid-rdns-contains-hyphen '; then exit 1; fi
+printf '%%s\n' "$out" | grep -qE '^(W: .* cid-rdns-contains-hyphen |✔ )'
 
 # The os-release link, in Lua: system-release sits at the very start of
 # the install ordering, before coreutils and even /bin/sh exist (see the
@@ -332,6 +357,7 @@ fi
 %{_prefix}/lib/systemd/system-preset/99-default-disable.preset
 %{_prefix}/lib/systemd/user-preset/90-default-user.preset
 %{_prefix}/lib/systemd/user-preset/99-default-disable.preset
+%{_metainfodir}/org.basalt-os.basalt.metainfo.xml
 
 %files server
 %config(noreplace) %{_sysconfdir}/ssh/sshd_config.d/10-basalt-hardening.conf

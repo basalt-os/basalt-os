@@ -27,7 +27,7 @@ log "basalt-assistant $ver: $mode in $FEDORA_IMAGE (Go $GO_VERSION)"
 # every expected action passes the action validators runs with the tests.
 in_fedora -v "$work:/rpmbuild" -v "$tarball:/go.tar.gz:ro" -v "$REPO_ROOT/eval/cases:/eval-cases:ro" -e BASALT_EVAL_CASES=/eval-cases \
   -e MODE="$mode" -e VER="$ver" "$FEDORA_IMAGE" bash -euc '
-  dnf -q -y install rpm-build systemd systemd-rpm-macros systemd-devel gcc selinux-policy-devel make bzip2 gettext xkeyboard-config kbd >/dev/null 2>&1 ||
+  dnf -q -y install rpm-build systemd systemd-rpm-macros systemd-devel gcc selinux-policy-devel make bzip2 gettext xkeyboard-config kbd appstream >/dev/null 2>&1 ||
     { echo "dnf install failed"; exit 1; }
   tar -C /opt -xzf /go.tar.gz
   export PATH=/opt/go/bin:$PATH GOTOOLCHAIN=local

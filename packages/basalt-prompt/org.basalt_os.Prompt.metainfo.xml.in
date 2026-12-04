@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- AppStream metadata of basalt-prompt (docs/appstream.md).
+     @VERSION@ and @DATE@ are filled in by basalt-prompt.spec. -->
+<component type="console-application">
+  <id>org.basalt_os.Prompt</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>Apache-2.0</project_license>
+
+  <name>Basalt prompt</name>
+  <summary>A compact, colored shell prompt for bash, zsh and fish</summary>
+  <summary xml:lang="pt-BR">Um prompt de shell compacto e colorido para bash, zsh e fish</summary>
+
+  <description>
+    <p>
+      A compact, colored prompt for interactive shells: user and host over
+      SSH, as root and on servers, the working directory, the git branch
+      with staged, modified and upstream marks, the exit status of a failed
+      command, background jobs, and markers for basalt-agent sessions and
+      containers. Scripts and non-interactive shells are never changed, and
+      basalt-prompt off turns it off for one user.
+    </p>
+    <p xml:lang="pt-BR">
+      Um prompt compacto e colorido para shells interativos: usuário e host
+      via SSH, como root e em servidores, o diretório atual, o branch do git
+      com marcas de staged, modificado e upstream, o código de saída de um
+      comando que falhou, jobs em segundo plano e marcadores para sessões do
+      basalt-agent e contêineres. Scripts e shells não interativos nunca são
+      alterados, e basalt-prompt off desliga o prompt para um usuário.
+    </p>
+  </description>
+
+  <provides>
+    <binary>basalt-prompt</binary>
+  </provides>
+  <categories>
+    <category>System</category>
+    <category>Utility</category>
+  </categories>
+  <keywords>
+    <keyword>prompt</keyword>
+    <keyword>bash</keyword>
+    <keyword>zsh</keyword>
+    <keyword>fish</keyword>
+    <keyword>git</keyword>
+  </keywords>
+
+  <url type="homepage">https://basalt-os.org/</url>
+  <url type="bugtracker">https://github.com/basalt-os/basalt-os/issues</url>
+  <url type="vcs-browser">https://github.com/basalt-os/basalt-os</url>
+  <developer id="org.basalt-os">
+    <name>Basalt OS</name>
+  </developer>
+
+  <content_rating type="oars-1.1"/>
+
+  <releases>
+    <release version="@VERSION@" date="@DATE@"/>
+  </releases>
+</component>
