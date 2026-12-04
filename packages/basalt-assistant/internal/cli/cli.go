@@ -97,6 +97,11 @@ Ask in your own words (optional: needs the local model service basalt-llm
 and [translator] enabled = yes in /etc/basalt/assistant.conf):
   basalt ask "why did nginx stop?"    read-only requests run; a change is printed, never run
 
+Everyday questions about this computer, answered without a model or the network
+(time, date, day of the week, time zone, battery, uptime, free disk space, network,
+system version, processor and memory; English and Brazilian Portuguese):
+  basalt answer [--lang LANG] [--json] "what time is it?"
+
 Tell the Basalt OS project what broke or what you wish it did (opt-in; you
 see exactly what will be sent and confirm it first):
   basalt feedback ["MESSAGE"] [--kind bug|idea|other] [--email ADDRESS]
@@ -143,7 +148,7 @@ type opts struct {
 var valueOpts = map[string]bool{"--consent": true, "--repo-url": true, "--baseurl": true, "--key-url": true, "--name": true,
 	"--expect": true, "--description-hex": true, "--until": true, "--role": true, "--manual-below": true,
 	"--id": true, "--options": true, "--url-type": true, "--url": true, "--fingerprint": true, "--repo-gpgcheck": true, "--catalog": true, "--group": true,
-	"--license": true}
+	"--license": true, "--lang": true}
 
 func parse(argv []string) (opts, error) {
 	o := opts{since: time.Hour, config: config.DefaultPath, kv: map[string]string{}}
@@ -158,6 +163,12 @@ func parse(argv []string) (opts, error) {
 			}
 			i++
 			return argv[i], nil
+		}
+		if a == "--" {
+			// Everything after -- is the request, even words that start
+			// with a dash.
+			o.args = append(o.args, argv[i+1:]...)
+			break
 		}
 		name, _, _ := strings.Cut(a, "=")
 		var err error
@@ -263,6 +274,11 @@ func Main(argv []string, version string) int {
 	if o.args[0] == "version" {
 		fmt.Println("basalt", version)
 		return 0
+	}
+	if o.args[0] == "answer" {
+		// Before the configuration and the decision layer: an answer
+		// needs neither, and the desktop asks on every request.
+		return answerMain(o, os.Stdout)
 	}
 	cfg, err := config.Load(o.config)
 	if err != nil {

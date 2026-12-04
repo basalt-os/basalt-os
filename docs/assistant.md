@@ -146,7 +146,8 @@ Read-only, no confirmation:
 | `basalt drivers` | the display controllers by PCI id and their kernel driver, the driver that fits (the NVIDIA driver of basalt-nonfree for Turing and newer GPUs, from NVIDIA's list of supported GPUs), what installing it changes, the Secure Boot state, and the state of an installed NVIDIA driver (waiting for its first start, in use, fell back to nouveau and why, a kernel held back); `basalt drivers license nvidia` prints the NVIDIA Driver License Agreement (docs/nvidia.md) |
 | `basalt updates` | what the last check for updates found, grouped (security, Basalt OS components, apps, system) with sizes and advisories, whether a restart is needed, an update being installed, the history and the last update that can be undone ([updates.md](updates.md)) |
 | `basalt channels` | Basalt's channels and how each is signed, the sources added through Basalt, other repositories, the catalog of well-known sources |
-| `basalt ask "REQUEST"` | (optional, needs the local model) the request translated into one of the commands above, which then runs; a change (apply, rollback) is only printed, see [local-model.md](local-model.md) |
+| `basalt ask "REQUEST"` | (optional, needs the local model) the request translated into one of the commands above, which then runs; a change (apply, rollback) is only printed, see [local-model.md](local-model.md). The everyday questions below are answered first, without the model |
+| `basalt answer [--lang LANG] [--json] "REQUEST"` | the everyday questions about this computer, answered without a model, the network or root (see below) |
 
 Options: `--json` (machine-readable output), `--verbose` (all evidence and
 the decisions), `--plain` (the template text even with humanize on),
@@ -193,6 +194,59 @@ offered. The program replaces the `basalt` process (same user, same
 environment, no privilege change); `basalt-ledger` decides what you may
 read, exactly as when you call it by its own name.
 
+
+## Everyday questions
+
+`basalt answer` answers a short, fixed list of questions about this
+computer: the time, the date, the day of the week, the time zone, the
+battery (level and whether it charges), how long the computer has been
+on, free disk space (the system disk, and `/home` when it is its own
+file system), the network (the Wi-Fi name and whether it is online), the
+system's version and the processor and memory. It needs no model and no
+network, runs as any user, reads only (`/proc`, `/sys/class/power_supply`,
+`/etc/os-release`, `/etc/localtime`, statfs, and NetworkManager's own state
+through `nmcli general` and `nmcli device wifi list --rescan no`, which
+sends no packet), and answers in English or Brazilian Portuguese.
+
+The scope is strict. A request matches only when, once lower-cased,
+without accents and punctuation and without a few polite words around it
+("hey Basalt", "por favor", "você sabe"), it is one of the fixed phrasings
+of `internal/quick/match.go` as a whole. "What time is it?", "Que horas
+são?" and "tá carregando?" match; "what time is it in Tokyo", "que horas
+o jogo começa", "quanto é 2 mais 2" or "why is the disk full" do not, and
+keep their current path (the desktop's rules and model, `basalt ask`, the
+diagnoses). There is no arithmetic and no general knowledge; a new
+question is added as phrasings in both languages plus tests with
+paraphrases and with requests that must not match
+(`internal/quick/quick_test.go`).
+
+The matching lives in the assistant, so every front end gets the same
+answers: `basalt ask` tries it before the translator, and the desktop
+shell, whose command bar and voice both end in its Ask, calls `basalt
+answer` before anything else that would refuse the request.
+
+Interface for front ends:
+
+```
+basalt answer --json --lang LANG -- REQUEST
+```
+
+- `--lang` is the person's answer language (`en`, `pt_BR`, `pt-BR`; a
+  language without a catalog answers in English). Without it, the
+  process's locale decides.
+- `--` ends the options: everything after it is the request.
+- Output, one line of JSON, exit 0 whether it matched or not:
+  `{"matched":true,"intent":"time","text":"São 18:45.","spoken":"São
+  18:45.","lang":"pt_BR"}`, or `{"matched":false,"intent":"","text":"",
+  "spoken":"","lang":""}` when the request is not one of the questions.
+  `intent` is one of `time`, `date`, `weekday`, `timezone`, `battery`,
+  `uptime`, `disk_free`, `network`, `os_version`, `hardware`; `text` is
+  for the screen, `spoken` is a sentence for the voice without symbols
+  (percent and gigabytes written out). Exit 2 means a usage error.
+- Without `--json`: the answer, exit 0; no match, a line saying what is
+  answered here, exit 1.
+- It takes a few milliseconds (no daemon, no privilege); the network
+  answer waits at most 3 seconds for `nmcli`.
 
 ## Proposals are typed actions
 

@@ -273,3 +273,31 @@ func ParseMO(b []byte) (*Catalog, error) {
 	}
 	return c, nil
 }
+
+// ForLang loads the catalog of one language tag ("pt_BR", "pt-BR",
+// "pt_BR.UTF-8", "en"), for an answer in a language other than the
+// process's (the desktop passes the person's answer language).
+func ForLang(tag string) Tr {
+	l := strings.SplitN(strings.SplitN(strings.TrimSpace(tag), ".", 2)[0], "@", 2)[0]
+	l = strings.ReplaceAll(l, "-", "_")
+	if l == "" || l == "C" || l == "POSIX" {
+		return Tr{}
+	}
+	langs := []string{l}
+	if i := strings.IndexByte(l, '_'); i > 0 {
+		langs = append(langs, l[:i])
+	}
+	c := Load(LocaleDir, langs)
+	if c.Lang == "" {
+		return Tr{}
+	}
+	return Tr{c: c}
+}
+
+// Lang is the language of the catalog ("" for English).
+func (t Tr) Lang() string {
+	if t.c == nil {
+		return ""
+	}
+	return t.c.Lang
+}

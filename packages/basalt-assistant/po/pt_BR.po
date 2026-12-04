@@ -2623,3 +2623,279 @@ msgstr "sem snapshot extra: tirar um é a própria mudança"
 
 msgid "Warning: %s: %s"
 msgstr "Aviso: %s: %s"
+
+msgid "AM"
+msgstr "AM"
+
+msgid "PM"
+msgstr "PM"
+
+msgid "{h12}:{mm} {ampm}"
+msgstr "{hh24}:{mm}"
+
+#, c-format
+msgid "It is %s."
+msgid_plural "It is %s."
+msgstr[0] "É %s."
+msgstr[1] "São %s."
+
+#, c-format
+msgid "Today is %s."
+msgstr "Hoje é %s."
+
+msgid "{weekday}, {month} {day}, {year}"
+msgstr "{weekday}, {day} de {month} de {year}"
+
+msgid "Sunday"
+msgstr "domingo"
+
+msgid "Monday"
+msgstr "segunda-feira"
+
+msgid "Tuesday"
+msgstr "terça-feira"
+
+msgid "Wednesday"
+msgstr "quarta-feira"
+
+msgid "Thursday"
+msgstr "quinta-feira"
+
+msgid "Friday"
+msgstr "sexta-feira"
+
+msgid "Saturday"
+msgstr "sábado"
+
+msgid "January"
+msgstr "janeiro"
+
+msgid "February"
+msgstr "fevereiro"
+
+msgid "March"
+msgstr "março"
+
+msgid "April"
+msgstr "abril"
+
+msgid "May"
+msgstr "maio"
+
+msgid "June"
+msgstr "junho"
+
+msgid "July"
+msgstr "julho"
+
+msgid "August"
+msgstr "agosto"
+
+msgid "September"
+msgstr "setembro"
+
+msgid "October"
+msgstr "outubro"
+
+msgid "November"
+msgstr "novembro"
+
+msgid "December"
+msgstr "dezembro"
+
+msgid "plus"
+msgstr "mais"
+
+msgid "minus"
+msgstr "menos"
+
+msgid "UTC"
+msgstr "UTC"
+
+#, c-format
+msgid "UTC %s %d hour"
+msgid_plural "UTC %s %d hours"
+msgstr[0] "UTC %s %d hora"
+msgstr[1] "UTC %s %d horas"
+
+#, c-format
+msgid "Your time zone is %s."
+msgstr "Seu fuso horário é %s."
+
+#, c-format
+msgid "Your time zone is %s (%s)."
+msgstr "Seu fuso horário é %s (%s)."
+
+#, c-format
+msgid "Your time zone is %s, %s."
+msgstr "Seu fuso horário é %s, %s."
+
+#, c-format
+msgid "%d%%"
+msgstr "%d%%"
+
+#, c-format
+msgid "%d percent"
+msgstr "%d por cento"
+
+msgid "This computer has no battery: it runs on mains power."
+msgstr "Este computador não tem bateria: funciona ligado na tomada."
+
+msgid "This computer has no battery."
+msgstr "Este computador não tem bateria."
+
+#, c-format
+msgid "The battery is at %s and charging."
+msgstr "A bateria está em %s e carregando."
+
+#, c-format
+msgid "The battery is full (%s)."
+msgstr "A bateria está cheia (%s)."
+
+msgid "The battery is full."
+msgstr "A bateria está cheia."
+
+#, c-format
+msgid "The battery is at %s, plugged in but not charging."
+msgstr "A bateria está em %s, na tomada mas sem carregar."
+
+#, c-format
+msgid "The battery is at %s, running on battery."
+msgstr "A bateria está em %s, funcionando na bateria."
+
+#, c-format
+msgid "The battery is at %s."
+msgstr "A bateria está em %s."
+
+#, c-format
+msgid "%d day"
+msgid_plural "%d days"
+msgstr[0] "%d dia"
+msgstr[1] "%d dias"
+
+msgid "less than a minute"
+msgstr "menos de um minuto"
+
+msgid "I could not read how long the computer has been on."
+msgstr "Não consegui ler há quanto tempo o computador está ligado."
+
+#, c-format
+msgid "The computer was started %s ago."
+msgstr "O computador foi ligado há %s."
+
+msgid "{whole}.{fraction}"
+msgstr "{whole},{fraction}"
+
+#, c-format
+msgid "%s GB"
+msgstr "%s GB"
+
+#, c-format
+msgid "%s gigabytes"
+msgstr "%s gigabytes"
+
+#, c-format
+msgid "%s MB"
+msgstr "%s MB"
+
+#, c-format
+msgid "%s megabytes"
+msgstr "%s megabytes"
+
+msgid "I could not read the free space of the system disk."
+msgstr "Não consegui ler o espaço livre do disco do sistema."
+
+#, c-format
+msgid "%s free of %s on the system disk."
+msgstr "%s livres de %s no disco do sistema."
+
+#, c-format
+msgid "%s free of %s."
+msgstr "%s livres de %s."
+
+#, c-format
+msgid "Personal files (/home): %s free of %s."
+msgstr "Arquivos pessoais (/home): %s livres de %s."
+
+msgid "I could not ask NetworkManager about the network."
+msgstr "Não consegui perguntar ao NetworkManager sobre a rede."
+
+#, c-format
+msgid "You are on the Wi-Fi network %s, but it asks you to sign in on a web page before the internet works."
+msgstr "Você está na rede Wi-Fi %s, mas ela pede para entrar em uma página da web antes de a internet funcionar."
+
+msgid "The network asks you to sign in on a web page before the internet works."
+msgstr "A rede pede para entrar em uma página da web antes de a internet funcionar."
+
+#, c-format
+msgid "You are online, on the Wi-Fi network %s."
+msgstr "Você está online, na rede Wi-Fi %s."
+
+msgid "You are online, on a wired or mobile connection."
+msgstr "Você está online, por cabo ou rede móvel."
+
+#, c-format
+msgid "You are on the Wi-Fi network %s, but the internet cannot be reached."
+msgstr "Você está na rede Wi-Fi %s, mas a internet não responde."
+
+msgid "You are on a network, but the internet cannot be reached."
+msgstr "Você está em uma rede, mas a internet não responde."
+
+msgid "Networking is off."
+msgstr "A rede está desligada."
+
+msgid "You are offline: no network is connected."
+msgstr "Você está offline: nenhuma rede conectada."
+
+msgid "The computer is connecting to a network."
+msgstr "O computador está se conectando a uma rede."
+
+msgid "I could not tell whether you are online."
+msgstr "Não consegui saber se você está online."
+
+msgid "I could not read the system's version."
+msgstr "Não consegui ler a versão do sistema."
+
+msgid "desktop edition"
+msgstr "edição desktop"
+
+msgid "server edition"
+msgstr "edição servidor"
+
+#, c-format
+msgid "%s, %s"
+msgstr "%s, %s"
+
+#, c-format
+msgid "This is %s, Linux kernel %s."
+msgstr "Este é o %s, kernel Linux %s."
+
+#, c-format
+msgid "This is %s."
+msgstr "Este é o %s."
+
+#, c-format
+msgid "Processor: %s, %d thread."
+msgid_plural "Processor: %s, %d threads."
+msgstr[0] "Processador: %s, %d thread."
+msgstr[1] "Processador: %s, %d threads."
+
+#, c-format
+msgid "The processor is %s, with %d thread."
+msgid_plural "The processor is %s, with %d threads."
+msgstr[0] "O processador é %s, com %d thread."
+msgstr[1] "O processador é %s, com %d threads."
+
+#, c-format
+msgid "Memory: %s in use of %s."
+msgstr "Memória: %s em uso de %s."
+
+#, c-format
+msgid "%s of memory in use, of %s."
+msgstr "%s de memória em uso, de %s."
+
+msgid "I could not read the processor and memory."
+msgstr "Não consegui ler o processador e a memória."
+
+msgid "That is not one of the questions answered here: the time, the date, the day of the week, the time zone, the battery, how long the computer has been on, free disk space, the network, the system's version, the processor and memory."
+msgstr "Essa não é uma das perguntas respondidas aqui: as horas, a data, o dia da semana, o fuso horário, a bateria, há quanto tempo o computador está ligado, o espaço livre em disco, a rede, a versão do sistema, o processador e a memória."

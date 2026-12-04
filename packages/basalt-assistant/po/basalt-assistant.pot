@@ -128,7 +128,7 @@ msgstr ""
 msgid "yes"
 msgstr ""
 
-#: internal/apply/apply.go:89 internal/cli/cli.go:1213
+#: internal/apply/apply.go:89 internal/cli/cli.go:1229
 msgid "ok"
 msgstr ""
 
@@ -186,212 +186,216 @@ msgstr ""
 msgid "%s is still staged: it installs when the computer restarts into it."
 msgstr ""
 
-#: internal/cli/cli.go:1037
+#: internal/cli/answer.go:45
+msgid "That is not one of the questions answered here: the time, the date, the day of the week, the time zone, the battery, how long the computer has been on, free disk space, the network, the system's version, the processor and memory."
+msgstr ""
+
+#: internal/cli/cli.go:1053
 msgid "it worked and every check passed"
 msgstr ""
 
-#: internal/cli/cli.go:1039
+#: internal/cli/cli.go:1055
 msgid "it did NOT verify"
 msgstr ""
 
-#: internal/cli/cli.go:1041
+#: internal/cli/cli.go:1057
 #, c-format
 msgid "Applied on %s UTC: %s (snapshots %d before, %d after; audit record #%d)"
 msgstr ""
 
-#: internal/cli/cli.go:1126
+#: internal/cli/cli.go:1142
 #, c-format
 msgid "%s is closed without changing anything (recorded in the audit log)."
 msgstr ""
 
-#: internal/cli/cli.go:1215
+#: internal/cli/cli.go:1231
 msgid "FAILED"
 msgstr ""
 
-#: internal/cli/cli.go:1225
+#: internal/cli/cli.go:1241 internal/quick/answer.go:310
 #, c-format
 msgid "%d hour"
 msgid_plural "%d hours"
 msgstr[0] ""
 msgstr[1] ""
 
-#: internal/cli/cli.go:1228
+#: internal/cli/cli.go:1244 internal/quick/answer.go:218 internal/quick/answer.go:313
 #, c-format
 msgid "%d minute"
 msgid_plural "%d minutes"
 msgstr[0] ""
 msgstr[1] ""
 
-#: internal/cli/cli.go:427
+#: internal/cli/cli.go:443
 msgid "This is a preview. Run the same command with sudo to store the proposal and apply it."
 msgstr ""
 
-#: internal/cli/cli.go:470
+#: internal/cli/cli.go:486
 msgid "Everything looks fine."
 msgstr ""
 
-#: internal/cli/cli.go:472
+#: internal/cli/cli.go:488
 #, c-format
 msgid "%d thing needs your attention:"
 msgid_plural "%d things need your attention:"
 msgstr[0] ""
 msgstr[1] ""
 
-#: internal/cli/cli.go:493
+#: internal/cli/cli.go:509
 msgid "System"
 msgstr ""
 
-#: internal/cli/cli.go:496
+#: internal/cli/cli.go:512
 #, c-format
 msgid "%s (protecting the system)"
 msgstr ""
 
-#: internal/cli/cli.go:500
+#: internal/cli/cli.go:516
 msgid "could not be read here (sudo basalt status)"
 msgstr ""
 
-#: internal/cli/cli.go:502 internal/cli/cli.go:504 internal/cli/cli.go:506
+#: internal/cli/cli.go:518 internal/cli/cli.go:520 internal/cli/cli.go:522
 msgid "Services"
 msgstr ""
 
-#: internal/cli/cli.go:504
+#: internal/cli/cli.go:520
 msgid "none failed"
-msgstr ""
-
-#: internal/cli/cli.go:506
-#, c-format
-msgid "failed: %s"
-msgstr ""
-
-#: internal/cli/cli.go:509 internal/cli/cli.go:511 internal/cli/cli.go:513
-msgid "Denials"
-msgstr ""
-
-#: internal/cli/cli.go:511
-msgid "none in the last 24 hours"
-msgstr ""
-
-#: internal/cli/cli.go:513
-#, c-format
-msgid "%d in the last 24 hours"
-msgstr ""
-
-#: internal/cli/cli.go:515
-#, c-format
-msgid "%.1f %% used, %s free"
-msgstr ""
-
-#: internal/cli/cli.go:515
-msgid "Disk /"
-msgstr ""
-
-#: internal/cli/cli.go:518 internal/cli/cli.go:520 internal/cli/cli.go:522
-msgid "Snapshots"
-msgstr ""
-
-#: internal/cli/cli.go:518
-msgid "only root can list them (sudo basalt status)"
-msgstr ""
-
-#: internal/cli/cli.go:520 internal/cli/cli.go:587
-msgid "none"
 msgstr ""
 
 #: internal/cli/cli.go:522
 #, c-format
-msgid "%d, newest %s"
+msgid "failed: %s"
+msgstr ""
+
+#: internal/cli/cli.go:525 internal/cli/cli.go:527 internal/cli/cli.go:529
+msgid "Denials"
 msgstr ""
 
 #: internal/cli/cli.go:527
-msgid "none waiting"
+msgid "none in the last 24 hours"
 msgstr ""
 
 #: internal/cli/cli.go:529
-msgid "only root can check (sudo basalt status)"
+#, c-format
+msgid "%d in the last 24 hours"
 msgstr ""
 
 #: internal/cli/cli.go:531
+#, c-format
+msgid "%.1f %% used, %s free"
+msgstr ""
+
+#: internal/cli/cli.go:531
+msgid "Disk /"
+msgstr ""
+
+#: internal/cli/cli.go:534 internal/cli/cli.go:536 internal/cli/cli.go:538
+msgid "Snapshots"
+msgstr ""
+
+#: internal/cli/cli.go:534
+msgid "only root can list them (sudo basalt status)"
+msgstr ""
+
+#: internal/cli/cli.go:536 internal/cli/cli.go:603
+msgid "none"
+msgstr ""
+
+#: internal/cli/cli.go:538
+#, c-format
+msgid "%d, newest %s"
+msgstr ""
+
+#: internal/cli/cli.go:543
+msgid "none waiting"
+msgstr ""
+
+#: internal/cli/cli.go:545
+msgid "only root can check (sudo basalt status)"
+msgstr ""
+
+#: internal/cli/cli.go:547
 msgid "pending: reboot to use the rolled-back root"
 msgstr ""
 
-#: internal/cli/cli.go:533
+#: internal/cli/cli.go:549
 msgid "Rollback"
 msgstr ""
 
-#: internal/cli/cli.go:537
+#: internal/cli/cli.go:553
 msgid "active"
 msgstr ""
 
-#: internal/cli/cli.go:539
+#: internal/cli/cli.go:555
 msgid "inactive"
 msgstr ""
 
-#: internal/cli/cli.go:541 internal/report/render.go:148
+#: internal/cli/cli.go:557 internal/report/render.go:148
 msgid "failed"
 msgstr ""
 
-#: internal/cli/cli.go:546 internal/cli/cli.go:548
+#: internal/cli/cli.go:562 internal/cli/cli.go:564
 msgid "Assistant"
 msgstr ""
 
-#: internal/cli/cli.go:546
+#: internal/cli/cli.go:562
 #, c-format
 msgid "background service %s, proposals readable by root only (sudo basalt pending)"
 msgstr ""
 
-#: internal/cli/cli.go:548
+#: internal/cli/cli.go:564
 #, c-format
 msgid "background service %s, %d proposal waiting"
 msgid_plural "background service %s, %d proposals waiting"
 msgstr[0] ""
 msgstr[1] ""
 
-#: internal/cli/cli.go:552 internal/cli/cli.go:554
+#: internal/cli/cli.go:568 internal/cli/cli.go:570
 msgid "Audit log"
 msgstr ""
 
-#: internal/cli/cli.go:552
+#: internal/cli/cli.go:568
 #, c-format
 msgid "CHAIN BROKEN: %v (basalt audit verify)"
 msgstr ""
 
-#: internal/cli/cli.go:554
+#: internal/cli/cli.go:570
 #, c-format
 msgid "%d record, chain intact"
 msgid_plural "%d records, chain intact"
 msgstr[0] ""
 msgstr[1] ""
 
-#: internal/cli/cli.go:652
+#: internal/cli/cli.go:668
 #, c-format
 msgid "SELinux blocked nothing in the last %s. Nothing to do."
 msgstr ""
 
-#: internal/cli/cli.go:655
+#: internal/cli/cli.go:671
 #, c-format
 msgid "SELinux blocked %d kind of access in the last %s. Each one is explained below."
 msgid_plural "SELinux blocked %d kinds of access in the last %s. Each one is explained below."
 msgstr[0] ""
 msgstr[1] ""
 
-#: internal/cli/cli.go:735
+#: internal/cli/cli.go:751
 #, c-format
 msgid "Checked as root. The hint %s is closed and stored as proposal %s, which you can apply."
 msgstr ""
 
-#: internal/cli/cli.go:938
+#: internal/cli/cli.go:954
 msgid "There are no proposals."
 msgstr ""
 
-#: internal/cli/cli.go:940
+#: internal/cli/cli.go:956
 msgid "Nothing is waiting for your decision."
 msgstr ""
 
-#: internal/cli/cli.go:948
+#: internal/cli/cli.go:964
 msgid "[review]: the assistant is not sure, read it first. [hint]: confirm it as root first. [report]: nothing to apply."
 msgstr ""
 
-#: internal/cli/cli.go:949
+#: internal/cli/cli.go:965
 msgid "Details: basalt show ID.   Then: sudo basalt apply ID, or sudo basalt ignore ID."
 msgstr ""
 
@@ -1478,7 +1482,7 @@ msgstr ""
 msgid "If you apply it, the assistant will %s."
 msgstr ""
 
-#: internal/explain/prose.go:664
+#: internal/explain/prose.go:664 internal/quick/answer.go:321
 #, c-format
 msgid "%s and %s"
 msgstr ""
@@ -1690,6 +1694,356 @@ msgstr ""
 
 #: internal/explain/risk.go:99
 msgid "the Basalt login screen starts again from the next start; GNOME stays installed"
+msgstr ""
+
+#: internal/quick/answer.go:126
+msgid "AM"
+msgstr ""
+
+#: internal/quick/answer.go:128
+msgid "PM"
+msgstr ""
+
+#: internal/quick/answer.go:132
+msgid "{h12}:{mm} {ampm}"
+msgstr ""
+
+#: internal/quick/answer.go:139
+msgid "{weekday}, {month} {day}, {year}"
+msgstr ""
+
+#: internal/quick/answer.go:146
+msgid "Sunday"
+msgstr ""
+
+#: internal/quick/answer.go:148
+msgid "Monday"
+msgstr ""
+
+#: internal/quick/answer.go:150
+msgid "Tuesday"
+msgstr ""
+
+#: internal/quick/answer.go:152
+msgid "Wednesday"
+msgstr ""
+
+#: internal/quick/answer.go:154
+msgid "Thursday"
+msgstr ""
+
+#: internal/quick/answer.go:156
+msgid "Friday"
+msgstr ""
+
+#: internal/quick/answer.go:158
+msgid "Saturday"
+msgstr ""
+
+#: internal/quick/answer.go:164
+msgid "January"
+msgstr ""
+
+#: internal/quick/answer.go:166
+msgid "February"
+msgstr ""
+
+#: internal/quick/answer.go:168
+msgid "March"
+msgstr ""
+
+#: internal/quick/answer.go:170
+msgid "April"
+msgstr ""
+
+#: internal/quick/answer.go:172
+msgid "May"
+msgstr ""
+
+#: internal/quick/answer.go:174
+msgid "June"
+msgstr ""
+
+#: internal/quick/answer.go:176
+msgid "July"
+msgstr ""
+
+#: internal/quick/answer.go:178
+msgid "August"
+msgstr ""
+
+#: internal/quick/answer.go:180
+msgid "September"
+msgstr ""
+
+#: internal/quick/answer.go:182
+msgid "October"
+msgstr ""
+
+#: internal/quick/answer.go:184
+msgid "November"
+msgstr ""
+
+#: internal/quick/answer.go:186
+msgid "December"
+msgstr ""
+
+#: internal/quick/answer.go:208
+msgid "plus"
+msgstr ""
+
+#: internal/quick/answer.go:210
+msgid "minus"
+msgstr ""
+
+#: internal/quick/answer.go:214
+msgid "UTC"
+msgstr ""
+
+#: internal/quick/answer.go:216
+#, c-format
+msgid "UTC %s %d hour"
+msgid_plural "UTC %s %d hours"
+msgstr[0] ""
+msgstr[1] ""
+
+#: internal/quick/answer.go:223 internal/quick/answer.go:223
+#, c-format
+msgid "Your time zone is %s."
+msgstr ""
+
+#: internal/quick/answer.go:226
+#, c-format
+msgid "Your time zone is %s (%s)."
+msgstr ""
+
+#: internal/quick/answer.go:227
+#, c-format
+msgid "Your time zone is %s, %s."
+msgstr ""
+
+#: internal/quick/answer.go:232
+#, c-format
+msgid "%d percent"
+msgstr ""
+
+#: internal/quick/answer.go:232
+#, c-format
+msgid "%d%%"
+msgstr ""
+
+#: internal/quick/answer.go:274
+msgid "This computer has no battery: it runs on mains power."
+msgstr ""
+
+#: internal/quick/answer.go:277
+msgid "This computer has no battery."
+msgstr ""
+
+#: internal/quick/answer.go:288 internal/quick/answer.go:288
+#, c-format
+msgid "The battery is at %s and charging."
+msgstr ""
+
+#: internal/quick/answer.go:290
+#, c-format
+msgid "The battery is full (%s)."
+msgstr ""
+
+#: internal/quick/answer.go:290
+msgid "The battery is full."
+msgstr ""
+
+#: internal/quick/answer.go:292 internal/quick/answer.go:293
+#, c-format
+msgid "The battery is at %s, plugged in but not charging."
+msgstr ""
+
+#: internal/quick/answer.go:295
+#, c-format
+msgid "The battery is at %s, running on battery."
+msgstr ""
+
+#: internal/quick/answer.go:295 internal/quick/answer.go:297 internal/quick/answer.go:297
+#, c-format
+msgid "The battery is at %s."
+msgstr ""
+
+#: internal/quick/answer.go:307
+#, c-format
+msgid "%d day"
+msgid_plural "%d days"
+msgstr[0] ""
+msgstr[1] ""
+
+#: internal/quick/answer.go:317
+msgid "less than a minute"
+msgstr ""
+
+#: internal/quick/answer.go:327 internal/quick/answer.go:332
+msgid "I could not read how long the computer has been on."
+msgstr ""
+
+#: internal/quick/answer.go:336
+#, c-format
+msgid "The computer was started %s ago."
+msgstr ""
+
+#: internal/quick/answer.go:354
+msgid "{whole}.{fraction}"
+msgstr ""
+
+#: internal/quick/answer.go:358
+#, c-format
+msgid "%s GB"
+msgstr ""
+
+#: internal/quick/answer.go:358
+#, c-format
+msgid "%s gigabytes"
+msgstr ""
+
+#: internal/quick/answer.go:361
+#, c-format
+msgid "%s MB"
+msgstr ""
+
+#: internal/quick/answer.go:361
+#, c-format
+msgid "%s megabytes"
+msgstr ""
+
+#: internal/quick/answer.go:367
+msgid "I could not read the free space of the system disk."
+msgstr ""
+
+#: internal/quick/answer.go:372
+#, c-format
+msgid "%s free of %s on the system disk."
+msgstr ""
+
+#: internal/quick/answer.go:373
+#, c-format
+msgid "%s free of %s."
+msgstr ""
+
+#: internal/quick/answer.go:379
+#, c-format
+msgid "Personal files (/home): %s free of %s."
+msgstr ""
+
+#: internal/quick/answer.go:413
+msgid "I could not ask NetworkManager about the network."
+msgstr ""
+
+#: internal/quick/answer.go:440
+#, c-format
+msgid "You are on the Wi-Fi network %s, but it asks you to sign in on a web page before the internet works."
+msgstr ""
+
+#: internal/quick/answer.go:441
+msgid "The network asks you to sign in on a web page before the internet works."
+msgstr ""
+
+#: internal/quick/answer.go:443
+msgid "You are online, on a wired or mobile connection."
+msgstr ""
+
+#: internal/quick/answer.go:443
+#, c-format
+msgid "You are online, on the Wi-Fi network %s."
+msgstr ""
+
+#: internal/quick/answer.go:445
+#, c-format
+msgid "You are on the Wi-Fi network %s, but the internet cannot be reached."
+msgstr ""
+
+#: internal/quick/answer.go:446
+msgid "You are on a network, but the internet cannot be reached."
+msgstr ""
+
+#: internal/quick/answer.go:448
+msgid "Networking is off."
+msgstr ""
+
+#: internal/quick/answer.go:450
+msgid "You are offline: no network is connected."
+msgstr ""
+
+#: internal/quick/answer.go:452
+msgid "The computer is connecting to a network."
+msgstr ""
+
+#: internal/quick/answer.go:454
+msgid "I could not tell whether you are online."
+msgstr ""
+
+#: internal/quick/answer.go:487
+msgid "I could not read the system's version."
+msgstr ""
+
+#: internal/quick/answer.go:493
+msgid "desktop edition"
+msgstr ""
+
+#: internal/quick/answer.go:495
+msgid "server edition"
+msgstr ""
+
+#: internal/quick/answer.go:501
+#, c-format
+msgid "%s, %s"
+msgstr ""
+
+#: internal/quick/answer.go:505
+#, c-format
+msgid "This is %s, Linux kernel %s."
+msgstr ""
+
+#: internal/quick/answer.go:507 internal/quick/answer.go:509
+#, c-format
+msgid "This is %s."
+msgstr ""
+
+#: internal/quick/answer.go:548
+#, c-format
+msgid "Processor: %s, %d thread."
+msgid_plural "Processor: %s, %d threads."
+msgstr[0] ""
+msgstr[1] ""
+
+#: internal/quick/answer.go:549
+#, c-format
+msgid "The processor is %s, with %d thread."
+msgid_plural "The processor is %s, with %d threads."
+msgstr[0] ""
+msgstr[1] ""
+
+#: internal/quick/answer.go:555
+#, c-format
+msgid "Memory: %s in use of %s."
+msgstr ""
+
+#: internal/quick/answer.go:556
+#, c-format
+msgid "%s of memory in use, of %s."
+msgstr ""
+
+#: internal/quick/answer.go:559
+msgid "I could not read the processor and memory."
+msgstr ""
+
+#: internal/quick/answer.go:89
+#, c-format
+msgid "It is %s."
+msgid_plural "It is %s."
+msgstr[0] ""
+msgstr[1] ""
+
+#: internal/quick/answer.go:92 internal/quick/answer.go:95
+#, c-format
+msgid "Today is %s."
 msgstr ""
 
 #: internal/report/render.go:103
