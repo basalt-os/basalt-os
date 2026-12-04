@@ -84,7 +84,7 @@ want="$(printf 'scenefx\t%s\ta.rpm\nbasalt-gate\t%s\tc.rpm' "$t2" "$t1")"
 
 printf '== which packages carry the mark in the Release\n'
 tree="$work/tree"
-# pkg NAME VERSION-LINE RELEASE [BUILD.SH LINES...]: a package directory.
+# pkg NAME VERSION-LINE RELEASE [LINE]: a package directory; each LINE goes into its build.sh.
 pkg() {
   local n="$1" v="$2" r="$3" d="$tree/packages/$1"
   shift 3
@@ -129,7 +129,7 @@ scheme basalt-logos version
 refused() {
   local why
   why="$(inrepo_refusal "$tree" "$1")"
-  if [[ -n "$why" && "$why" == *"$2"* ]]; then ok "$1 refused: ...$2..."; else nok "$1 refused with '$2', got: ${why:-nothing}"; fi
+  if [[ -n "$why" && "$why" == *"$2"* ]]; then ok "$1 refused: $2"; else nok "$1 refused with '$2', got: ${why:-nothing}"; fi
 }
 refused basalt-knowledge 'build time data'
 refused basalt-audit-suite 'build time data'

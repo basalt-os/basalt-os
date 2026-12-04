@@ -84,8 +84,8 @@ usage() { sed -n '2,62p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 # The marks of a dev build. In the Version: <base>^dev<UTC>.g<commit>; in
 # the Release (a package that keeps its upstream Version):
 # <release>.0.dev<UTC>.g<commit>, then %{?dist}. The numeric 0 segment
-# matters: rpm sorts a number above letters, so 2.0.dev... sorts above
-# 2.fc44 (the same Release), where 2.dev... would sort below it ("dev" <
+# matters: rpm sorts a number above letters, so 2.0.dev<time> sorts above
+# 2.fc44 (the same Release), where 2.dev<time> would sort below it ("dev" <
 # "fc").
 DEV_MARK_RE='(\^dev[0-9]+|\.0\.dev[0-9]{14}\.g[0-9a-f]{12})'
 dev_version() { printf '%s^dev%s.g%s' "$1" "$2" "${3:0:12}"; }
@@ -460,7 +460,7 @@ build_pins_version() {
 # inrepo_scheme TREE NAME: where a dev build of packages/NAME (a dev
 # component) carries its mark: "release" when its build.sh pins the
 # upstream Version (the Version stays, the Release is marked), else
-# "version" (<published version>^dev...).
+# "version" (<published version>^dev<time>.g<commit>).
 inrepo_scheme() {
   local d="$1/packages/$2" v
   v="$(spec_version "$d/$2.spec")"

@@ -106,7 +106,7 @@ mapfile -t rpms < <(cd "$in" && find . -maxdepth 1 -name '*.rpm' -printf '%P\n' 
 [[ ${#rpms[@]} -gt 0 ]] || die "no RPMs in $in"
 [[ "$(awk '{print $2}' "$in/SHA256SUMS" | sort)" == "$(printf '%s\n' "${rpms[@]}")" ]] ||
   die "the RPMs in $in and SHA256SUMS differ"
-# A development build (version <released>^dev..., or release
+# A development build (version <released>^dev<time>.g<commit>, or release
 # <release>.0.dev<time>.g<commit> for a package that keeps its upstream
 # version; scripts/dev/dev-repo.sh) never goes into a release, whatever
 # directory it was copied into: by its file name, and by the version and

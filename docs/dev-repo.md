@@ -124,12 +124,12 @@ for example `scenefx-0.5-2.0.dev20261204120000.g3b0d9b7c1e2f.fc44` or
 those packages keep the caret scheme. `--base` does not apply to them.
 
 The `0` segment is there because rpm sorts a number above letters but
-compares letters with letters: `2.dev...` would sort below `2.fc44`
-("dev" before "fc"), `2.0.dev...` sorts above it.
+compares letters with letters: `2.dev<time>` would sort below `2.fc44`
+("dev" before "fc"), `2.0.dev<time>` sorts above it.
 
 | Comparison | Result |
 |---|---|
-| Fedora's `scenefx-0.5-1.fc44` and the dev build `0.5-2.0.dev...` | the dev build is newer: `dnf upgrade` replaces Fedora's package |
+| Fedora's `scenefx-0.5-1.fc44` and the dev build `0.5-2.0.dev<time>.g<commit>` | the dev build is newer: `dnf upgrade` replaces Fedora's package |
 | the same Version-Release, `0.5-2.fc44` (ours once released, or a Fedora update) | the dev build is newer: it stays installed |
 | a `Requires: scenefx >= 0.5-2` (swayfx 0.6-2) | satisfied by the dev build |
 | two dev builds | the later build time is newer |
