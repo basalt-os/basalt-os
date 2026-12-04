@@ -2596,3 +2596,9 @@ msgstr "pedir ao shim que registre a CA de módulos do kernel do Basalt na próx
 
 msgid "Check code: %s (the approval shows the same code)"
 msgstr "Código de conferência: %s (a aprovação mostra o mesmo código)"
+
+msgid "could not be read here (sudo basalt status)"
+msgstr "não foi possível ler daqui (sudo basalt status)"
+
+msgid "background service %s, proposals readable by root only (sudo basalt pending)"
+msgstr "serviço em segundo plano %s, propostas legíveis só pelo root (sudo basalt pending)"

@@ -515,6 +515,34 @@ func BootID(s Sys) string { return s.read(BootIDFile) }
 // without root's report.
 const NotCheckedHere = "the installed driver, the basalt-nonfree repository and Secure Boot are checked by root: open Settings, Additional drivers, or run `sudo basalt drivers refresh`, then ask again"
 
+// SharedCache is the copy of root's report that administrators read
+// without root (diag.DefaultReportsDir, mode 2750 root:wheel): the MCP
+// server an MCP client starts runs as its user, who cannot read the
+// assistant's state directory. The license text is left out.
+const SharedCache = "/var/lib/basalt-assistant-reports/drivers.json"
+
+// WriteShared writes the administrators' copy of root's report. A
+// missing directory (an older install) is not an error.
+func WriteShared(path string, r Report) error {
+	r.License.Text = ""
+	b, err := json.MarshalIndent(r, "", " ")
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(filepath.Dir(path)); os.IsNotExist(err) {
+		return nil
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, append(b, '\n'), 0o640); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
 // LoadCache reads the report root wrote (basalt drivers refresh,
 // basalt-drivers-refresh.service) and says how old it is.
 func LoadCache(path string, now time.Time) (Report, error) {
@@ -545,6 +573,9 @@ func Build(ctx context.Context, s Sys, withLicense bool) Report {
 		r.Recommendation = Recommend(r.GPUs, r.State, SecureBoot{}, s.Kernel(), s.Graphical())
 		if r.Recommendation.Action != "none" {
 			r.Recommendation = Recommendation{Action: "unknown", Kernel: s.Kernel(), Blockers: []string{NotCheckedHere}}
+			// The driver's state was not read here: "none" would claim
+			// that no driver is installed.
+			r.State = State{Mode: "unknown", Reason: "not read here: " + NotCheckedHere}
 		}
 		r.Notices = append(notices(r), "Not checked here: "+NotCheckedHere+".")
 		r.Page = PageOf(r, BootID(s))

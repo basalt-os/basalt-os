@@ -412,8 +412,11 @@ func (a *app) present(ctx context.Context, p *proposal.Proposal) error {
 }
 
 func (a *app) status(ctx context.Context) error {
-	ps, _ := a.store.List(proposal.Pending)
+	ps, perr := a.store.List(proposal.Pending)
 	s := a.env.GetStatus(ctx, len(ps))
+	if perr != nil {
+		s.SetPendingUnread(perr)
+	}
 	if a.o.json {
 		return a.printJSON(statusLocalized(s))
 	}
@@ -461,12 +464,18 @@ func writeStatus(w io.Writer, s diag.Status, auditN int64, auditErr error) {
 		selinux = fmt.Sprintf(i18n.T("%s (protecting the system)"), s.SELinux)
 	}
 	row("SELinux", orNoneT(selinux))
-	if len(s.FailedUnits) == 0 {
+	// A part that could not be read here is said so, never shown as "none".
+	notRead := i18n.T("could not be read here (sudo basalt status)")
+	if s.Unknown(diag.PartFailedUnits) {
+		row(i18n.T("Services"), notRead)
+	} else if len(s.FailedUnits) == 0 {
 		row(i18n.T("Services"), i18n.T("none failed"))
 	} else {
 		row(i18n.T("Services"), fmt.Sprintf(i18n.T("failed: %s"), strings.Join(s.FailedUnits, " ")))
 	}
-	if s.Denials24h == 0 {
+	if s.Unknown(diag.PartDenials) {
+		row(i18n.T("Denials"), notRead)
+	} else if s.Denials24h == 0 {
 		row(i18n.T("Denials"), i18n.T("none in the last 24 hours"))
 	} else {
 		row(i18n.T("Denials"), fmt.Sprintf(i18n.T("%d in the last 24 hours"), s.Denials24h))
@@ -498,8 +507,14 @@ func writeStatus(w io.Writer, s diag.Status, auditN int64, auditErr error) {
 		daemon = i18n.T("inactive")
 	case "failed":
 		daemon = i18n.T("failed")
+	case "unknown":
+		daemon = notRead
 	}
-	row(i18n.T("Assistant"), fmt.Sprintf(i18n.N("background service %s, %d proposal waiting", "background service %s, %d proposals waiting", s.Pending), daemon, s.Pending))
+	if s.Unknown(diag.PartPending) {
+		row(i18n.T("Assistant"), fmt.Sprintf(i18n.T("background service %s, proposals readable by root only (sudo basalt pending)"), daemon))
+	} else {
+		row(i18n.T("Assistant"), fmt.Sprintf(i18n.N("background service %s, %d proposal waiting", "background service %s, %d proposals waiting", s.Pending), daemon, s.Pending))
+	}
 	switch {
 	case auditErr != nil:
 		row(i18n.T("Audit log"), fmt.Sprintf(i18n.T("CHAIN BROKEN: %v (basalt audit verify)"), auditErr))
@@ -732,9 +747,17 @@ func (a *app) snapshots(ctx context.Context) error {
 	}
 	switch sub {
 	case "list":
-		snaps := a.env.Snapshots(ctx)
+		view := a.env.SnapshotsView(ctx)
+		if view.Unread != "" {
+			// Not "no snapshots": the list was not read.
+			return errors.New("could not read the snapshots: " + view.Unread + " (sudo basalt snapshots)")
+		}
+		snaps := view.Snapshots
 		if a.o.json {
 			return a.printJSON(snaps)
+		}
+		if view.Source != "" {
+			fmt.Fprintf(a.out, "From %s.\n", view.Source)
 		}
 		writeSnapshots(a.out, snaps, diag.OrphanPre(snaps, time.Now(), 10*time.Minute))
 		return nil

@@ -5,3 +5,7 @@ d /var/lib/basalt-assistant/proposals 0700 root root -
 d /var/log/basalt-assistant 0700 root root -
 f /var/log/basalt-assistant/audit.jsonl 0600 root root -
 h /var/log/basalt-assistant/audit.jsonl - - - - +a
+# Reports root writes for administrators (the snapshot list, the drivers
+# report): readable by the group wheel without root. The setgid bit gives
+# new files the group wheel, so the daemon needs no CAP_CHOWN.
+d /var/lib/basalt-assistant-reports 2750 root wheel -

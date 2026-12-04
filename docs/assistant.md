@@ -669,6 +669,29 @@ for `basalt confirm`. Example client configuration:
 { "mcpServers": { "basalt": { "command": "sudo", "args": ["basalt-mcp"] } } }
 ```
 
+An administrator's MCP client may also start `basalt-mcp` without `sudo`
+(as its user). The read tools then answer from what an administrator may
+read without root:
+
+- unit state from systemd over the system bus (read-only questions; the
+  domain may not start, stop or change a unit);
+- the snapshot list from `/var/lib/basalt-assistant-reports/snapshots.json`,
+  which `basalt-assistantd` writes at start and whenever the list changes
+  (`/.snapshots` itself stays root's: opening it would expose every old
+  root file system);
+- the Additional drivers report from
+  `/var/lib/basalt-assistant-reports/drivers.json`, the copy `basalt
+  drivers refresh` writes next to root's own (without the license text).
+
+That directory is mode 2750 root:wheel: administrators read it, other
+accounts do not. What still needs root is said so, never answered as a
+negative: `basalt_pending`, `basalt_proposal` and `basalt_audit_tail`
+return "could not read" (the proposals and the audit log are root's),
+`basalt_status` lists the parts it could not read in `not_read`, and an
+account that cannot read the system journal gets "could not read the
+denials" instead of "no denials". The server looks commands up in
+`/usr/sbin:/usr/bin` only, never in the client's `PATH`.
+
 ## Confinement
 
 SELinux module `basalt_assistant` (package `basalt-assistant-selinux`):
@@ -679,8 +702,15 @@ SELinux module `basalt_assistant` (package `basalt-assistant-selinux`):
 - It may read what diagnosis needs: the journal (running `journalctl` in
   its own domain), unit state through systemd, SELinux policy and file
   contexts (`sesearch`, `seinfo`, `matchpathcon`, `getsebool`), snapshot
-  metadata under `/.snapshots`, file attributes, statfs, socket lists.
+  metadata under `/.snapshots`, file attributes (device nodes included,
+  attributes only), statfs, socket lists, user and group names (also
+  through systemd-userdbd and systemd-homed).
+- Run without root, it asks systemd over the system bus; it may reach the
+  bus and systemd only, and systemd's own checks allow it unit and manager
+  status, nothing else.
 - It may write only `/var/lib/basalt-assistant` (`basalt_assistant_var_lib_t`),
+  the administrators' reports in `/var/lib/basalt-assistant-reports`
+  (`basalt_assistant_report_t`),
   append to (not write) `/var/log/basalt-assistant` (`basalt_assistant_log_t`),
   and send to journald. It has no transitions out of its domain.
 - Probes that need more are skipped in the daemon and the MCP server and
@@ -802,6 +832,13 @@ scenarios on a lab VM: broken nginx config (the daemon's hint, confirmed
 as root), a config checker that must leave no file behind, a log
 directory moved from `/root` (hidden denial), nginx on an unlabeled port,
 a package whose `%post` fails, a disk filled by a file only a snapshot
-holds, the confinement probe and the MCP server. `make assistant-test` runs the unit tests (fixtures of
+holds, the confinement probe and the MCP server.
+`scripts/lab/assistant-reads-test.sh` runs every read tool of `basalt-mcp`
+(and `basalt status` and `basalt snapshots`) as root, as an administrator
+without root whose home holds symlinks and whose `PATH` starts there, and
+as an account outside wheel; it fails on any denial of
+`basalt_assistant_t` during the calls and on any answer that differs from
+what root sees or reads as a negative when the part was not read.
+`make assistant-test` runs the unit tests (fixtures of
 real journal, AVC, sesearch, seinfo, btrfs and snapper output) in a Fedora
 container. Results: [milestone-2a-report.md](milestone-2a-report.md).

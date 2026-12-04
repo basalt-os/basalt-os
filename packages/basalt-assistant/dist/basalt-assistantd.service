@@ -15,6 +15,9 @@ StateDirectory=basalt-assistant
 StateDirectoryMode=0700
 LogsDirectory=basalt-assistant
 LogsDirectoryMode=0700
+# The snapshot list for administrators (mode 2750 root:wheel, created by
+# tmpfiles: StateDirectory= would make it root:root).
+ReadWritePaths=-/var/lib/basalt-assistant-reports
 ProtectSystem=strict
 ProtectHome=read-only
 PrivateTmp=yes

@@ -1,4 +1,4 @@
-policy_module(basalt_assistant, 0.3.1)
+policy_module(basalt_assistant, 0.3.2)
 
 # Basalt OS system assistant.
 #
@@ -15,6 +15,8 @@ policy_module(basalt_assistant, 0.3.1)
 #   - its audit log in /var/log/basalt-assistant, by appending only (no
 #     write permission, so it cannot truncate or rewrite records; the file
 #     is also chattr +a);
+#   - the reports it publishes for administrators in
+#     /var/lib/basalt-assistant-reports (the snapshot list);
 #   - messages to journald.
 # It has no domain transitions at all: every change runs from "basalt
 # apply", in the session of the administrator, after confirmation.
@@ -41,6 +43,14 @@ init_daemon_domain(basalt_apply_t, basalt_apply_exec_t)
 
 type basalt_assistant_var_lib_t;
 files_type(basalt_assistant_var_lib_t)
+
+# Reports root writes for the administrators' unprivileged tools (an MCP
+# client's basalt-mcp runs as its user): the snapshot list
+# (basalt-assistantd) and the Additional drivers report (basalt drivers
+# refresh, from basalt_apply_t or an administrator's sudo). Mode 2750
+# root:wheel.
+type basalt_assistant_report_t;
+files_type(basalt_assistant_report_t)
 
 type basalt_assistant_log_t;
 logging_log_file(basalt_assistant_log_t)
@@ -74,6 +84,10 @@ allow basalt_assistant_t self:netlink_tcpdiag_socket create_netlink_socket_perms
 manage_dirs_pattern(basalt_assistant_t, basalt_assistant_var_lib_t, basalt_assistant_var_lib_t)
 manage_files_pattern(basalt_assistant_t, basalt_assistant_var_lib_t, basalt_assistant_var_lib_t)
 files_var_lib_filetrans(basalt_assistant_t, basalt_assistant_var_lib_t, dir)
+
+# Published reports: the daemon replaces the snapshot list (a new file
+# renamed over the old one); the MCP server reads both reports.
+manage_files_pattern(basalt_assistant_t, basalt_assistant_report_t, basalt_assistant_report_t)
 
 # Audit log: create once, then read (chain tail), append and lock. No
 # write, setattr, unlink or rename.
@@ -113,6 +127,16 @@ fs_getattr_all_fs(basalt_assistant_t)
 fs_search_all(basalt_assistant_t)
 
 auth_read_passwd(basalt_assistant_t)
+optional_policy(`
+	# User and group names through systemd-userdbd (nss-systemd), as
+	# /etc/passwd above: journalctl run without root looks up the groups
+	# that may read the system journal.
+	systemd_userdbd_stream_connect(basalt_assistant_t)
+	# systemd-homed answers the same lookups for its users on its own
+	# userdb socket (read-only queries; managing homes is on D-Bus, which
+	# the domain may not reach).
+	systemd_homed_stream_connect(basalt_assistant_t)
+')
 miscfiles_read_localization(basalt_assistant_t)
 # The PCI id database (/usr/share/hwdata/pci.ids, hwdata_t): GPU names in
 # the Additional drivers report of the MCP server (basalt_drivers). Public
@@ -135,11 +159,36 @@ allow basalt_assistant_t var_log_t:dir watch;
 logging_send_syslog_msg(basalt_assistant_t)
 
 # Unit state through systemd (systemctl show, list-units, is-active).
+# As root systemctl talks to systemd's private socket; run by an
+# administrator without root (an MCP client starts basalt-mcp as its
+# user), it asks over the system bus. The bus part is written out instead
+# of dbus_system_bus_client, which would also let the domain message every
+# unconfined service on the bus: here it may reach the bus itself and
+# systemd only. What it may ask systemd is still limited by systemd's own
+# SELinux checks: status of the manager and of units (init_status,
+# systemd_status_all_unit_files), never start, stop, reload, enable or
+# disable.
 systemd_exec_systemctl(basalt_assistant_t)
 init_status(basalt_assistant_t)
 init_read_state(basalt_assistant_t)
 init_stream_connect(basalt_assistant_t)
 systemd_status_all_unit_files(basalt_assistant_t)
+init_dbus_chat(basalt_assistant_t)
+gen_require(`
+	type system_dbusd_t, system_dbusd_var_run_t;
+	class dbus send_msg;
+')
+allow basalt_assistant_t system_dbusd_t:dbus send_msg;
+allow system_dbusd_t basalt_assistant_t:dbus send_msg;
+files_search_pids(basalt_assistant_t)
+stream_connect_pattern(basalt_assistant_t, system_dbusd_var_run_t, system_dbusd_var_run_t, system_dbusd_t)
+# The default target (default.target, a symlink in /etc/systemd/system or
+# /usr/lib/systemd/system): whether the system boots to a desktop, for the
+# Additional drivers report. Reading the link, not the unit files.
+gen_require(`
+	type systemd_unit_file_t;
+')
+allow basalt_assistant_t systemd_unit_file_t:lnk_file read_lnk_file_perms;
 
 # SELinux introspection: mode, booleans, policy (sesearch, seinfo), file
 # contexts (matchpathcon).
@@ -148,6 +197,11 @@ selinux_get_fs_mount(basalt_assistant_t)
 selinux_read_policy(basalt_assistant_t)
 selinux_validate_context(basalt_assistant_t)
 selinux_compute_access_vector(basalt_assistant_t)
+# matchpathcon stats the path it is asked about; a denial on a device node
+# (/dev/dri/card0) is analyzed like any other. Attributes only: no open,
+# read or write of any device.
+dev_getattr_all_chr_files(basalt_assistant_t)
+dev_getattr_all_blk_files(basalt_assistant_t)
 seutil_read_config(basalt_assistant_t)
 seutil_read_bin_policy(basalt_assistant_t)
 seutil_read_file_contexts(basalt_assistant_t)
