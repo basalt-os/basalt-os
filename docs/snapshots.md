@@ -14,11 +14,13 @@ which rules it applies. The page itself is described in basalt-shell's
 |---|---|---|
 | `basalt snapshots page [--json] [--cached]` | anyone who can read the list | the page report (below); with `--cached`, from the report root's unit wrote, brought up to date with the list as it is now |
 | `basalt snapshots refresh` | root | measure the snapshots and write the page report |
-| `basalt snapshots changes N [--files] [--json] [--cached]` | root, or `--cached` | what differs between snapshot N and the system now: the packages, or with `--files` the changed files (`snapper status N..0`, the first 500 lines) |
+| `basalt snapshots changes N [--files] [--json] [--cached]` | root, or `--cached` | what differs between snapshot N and the system now: the packages, or with `--files` the changed system files (`snapper status N..0`; of the first 500 changes, only paths under /usr, /etc, /opt and /boot are named, the rest are counted) |
 | `basalt snapshots propose rollback N` | root stores | `snapshot.rollback` to N (a post snapshot is refused: roll back to its pre) |
 | `basalt snapshots propose delete N,M,...` | root stores | one `snapshot.delete` per snapshot |
 | `basalt snapshots propose cleanup --expect N,M,...` | root stores | the cleanup plan as `snapshot.delete` actions, refused when the plan is not exactly the list the preview showed |
-| `basalt snapshots propose create --description-hex HEX` | root stores | `snapshot.create`: a snapshot now, with the description given as hexadecimal UTF-8 |
+| `basalt snapshots propose create --description-hex HEX` | root stores | `snapshot.create`: a snapshot now, with the description given as hexadecimal UTF-8 (at most 10 snapshots taken by hand exist at a time) |
+| `basalt snapshots guard [--idle] [--until T] [--id N@DATE@UUID]` | root | the first step of every rollback and delete the page stores (below) |
+| `basalt snapshots keep-booted` | root | started read-only from the boot menu's snapshot: make it the system (run by `basalt-snapshot-keep.service`) |
 
 Storing a proposal changes nothing. It is applied like every other
 proposal: `basalt apply ID` at a terminal, or from the desktop through
@@ -28,16 +30,99 @@ approval gate.
 The root unit `basalt-snapshots-report@INSTANCE.service` runs `refresh`
 (instance `list`) or `changes` (instances `packages-N`, `files-N`) through
 `basalt-apply-exec` in `basalt_apply_t`, at idle I/O priority. Polkit lets
-an administrator at the computer start it without a password. The desktop
-reads the results with `--cached`, so its read helper never runs rpm,
-snapper or a btrfs change; a test of the command line checks the forms
-the helper allows (`TestSnapshotsReadHelperForms`).
+an administrator at the computer start it without a password. It takes a
+start limit (6 a minute per instance), the reports run one at a time (a
+lock), and a report younger than 10 minutes is reused, so a program that
+starts every `files-N` at once cannot walk every root in parallel. The
+desktop reads the results with `--cached`, so its read helper never runs
+rpm, snapper or a btrfs change; a test of the command line checks the
+forms the helper allows (`TestSnapshotsReadHelperForms`).
 
 Reports: root keeps them in `/var/lib/basalt-assistant`
 (`snapshots-page.json`, `snapshots-summaries.json`,
 `snapshots-packages-N.json`, `snapshots-files-N.json`, the last 7 of each
-kind) and publishes copies for administrators in
-`/var/lib/basalt-assistant-reports` (mode 2750 root:wheel).
+kind). The page report and the package reports are published for
+administrators in `/var/lib/basalt-assistant-reports` (mode 2750
+root:wheel); the file report is not: it stays root's and is read through
+the desktop's read helper.
+
+## Safety of a rollback
+
+Kernels live on /boot, outside the snapshots. A rolled-back root must have
+the modules of a kernel still on /boot, else it cannot load the drivers for
+/boot/efi (vfat), an encrypted /home (dm_crypt) and other disks, and starts
+in emergency mode. With three kernels kept, any long-lived snapshot (taken
+by hand, the first one) reaches that point after three kernel updates.
+
+- When the proposal is stored, the newest kernel on /boot whose modules are
+  in the snapshot and whose initramfs exists is chosen and named in the
+  proposal (`kernel` parameter; the sheet shows it). When there is none, the
+  rollback is refused with the kernels on /boot, the kernels the snapshot
+  has, and what would be needed (one of those installed on /boot again).
+- When it is applied, `basalt-rollback --kernel K N` checks the same again
+  and refuses, changing nothing, when the kernel, its initramfs or its
+  modules in the snapshot are gone; it makes that kernel the default boot
+  entry. Without `--kernel` it picks the newest usable one, or refuses.
+- When the system uses the NVIDIA driver and the snapshot has no NVIDIA
+  module for that kernel, the proposal says the computer may start without
+  graphics acceleration and the driver may need to be installed again.
+- `/etc` goes back with the root: passwords, users and groups, Wi-Fi and VPN
+  connections, fstab and crypttab, the kernel command line. Data volumes do
+  not; the proposal names those present (databases, containers, virtual
+  machines) and says data written by newer software may not suit the older
+  one.
+- When the snapshot's SELinux policy differs from the running one, the
+  rollback writes a one-shot unit into the rolled-back root
+  (`basalt-rollback-relabel.service`, labelled for its path there) that
+  relabels /var and /srv at the next start and removes its marker. /home is
+  not relabeled.
+- The package difference on the sheet is one measured in the last 10
+  minutes (the desktop measures it just before storing), else "not
+  measured".
+
+## Stored proposals
+
+- Every rollback and delete the page stores names each snapshot by number,
+  creation date and subvolume UUID (`id`, `N@YYYYMMDDhhmmss@UUID`): snapper
+  reuses a number once the highest snapshot is deleted. It expires after 30
+  minutes (`until`).
+- Its first step is `basalt snapshots guard`, which stops the apply, with
+  nothing changed, when the proposal expired, when the number now names
+  another snapshot, or when a package change runs.
+- "A package change runs" means: the rpm database's transaction lock is
+  held, or dnf, dracut, akmods or kernel-install runs. An rpm query does not
+  count. The same check runs when a rollback, delete or cleanup is stored.
+  A pre snapshot without its post is a running transaction for its first 10
+  minutes and an unfinished change after that: never in a cleanup, and only
+  deleted on its own, with the sheet saying what it is.
+- A proposal the person declines on the shell's sheet is closed
+  (`basalt ignore`, through the read helper), never applied later.
+- A proposal that cannot be saved (a read-only root, a full disk) is an
+  error, never reported as stored.
+
+## Started from the boot menu
+
+The boot menu's "Basalt OS snapshots" starts a snapshot read only
+(`basalt.snapshot=N` on the kernel command line). Nothing can be stored
+then, and the cached reports are that snapshot's old ones: the page report
+ignores them, says `read_only` and offers only keeping that state.
+Keeping it is not a proposal: `basalt-snapshot-keep.service` runs
+`basalt-rollback` (which keeps the started snapshot), asks for an
+administrator's password through polkit after the person confirmed on the
+shell's sheet, refuses on a normal start, and records it in the audit log on
+/var/log. From a terminal: `sudo basalt-rollback`, then restart. Restarting
+without keeping returns to the system as it was.
+
+## Layouts
+
+Rollbacks are refused, and the page says why, when the system runs from the
+btrfs top-level subvolume, when the kernel command line names the root
+subvolume (`rootflags=subvol=`, except on a start from the boot menu), or
+when /boot is part of the root's btrfs file system (a directory of the root
+or a subvolume of it): kernels would roll back with the root and the boot
+loader could stop finding its files. Basalt OS keeps /boot on its own
+partition. No snapper configuration for the root: the page explains and
+offers nothing.
 
 ## The page report
 
@@ -84,11 +169,40 @@ used here.
 | `manual` | taken by hand: deleted one by one, never by a cleanup |
 | `undo` | the pre snapshot "Undo the last update" returns to |
 | `driver` | the pre snapshot the NVIDIA driver's rollback returns to |
+| `unfinished` | a pre snapshot whose transaction never finished |
 | `newest` | the newest 5 entries |
 
 A delete (not a cleanup) refuses only the running, default and boot menu
-snapshots and a running transaction; an important snapshot may be deleted
-by name, and the proposal says it is marked important.
+snapshots and a running transaction. The undo's and the driver's snapshots
+and an unfinished change are deleted only on their own, never with others.
+Every line of the sheet says what the snapshot is for, in words ("needed by
+Undo the last update", "the NVIDIA driver's rollback snapshot", "taken by
+hand: DESCRIPTION", "the first snapshot of this system") and when it was
+taken, in local time. Deleting the driver's snapshot also makes
+basalt-nvidia forget it (`basalt-nvidia forget-snapshot N`); "Undo the last
+update" offers only a snapshot that still exists.
+
+### snapper's own cleanup
+
+These rules are the page's. snapper-cleanup.timer applies snapper's number
+cleanup by itself (Basalt's template: NUMBER_LIMIT 20, NUMBER_LIMIT_IMPORTANT
+5) to every snapshot created with the `number` algorithm, which dnf's and
+the assistant's snapshots are. So what the page keeps must also be out of
+that cleanup:
+
+- after an update or the NVIDIA driver's install is applied, its pre
+  snapshot gets no cleanup algorithm and `basalt-keep=undo` or
+  `basalt-keep=driver`; the snapshot that held that role before goes back to
+  the number cleanup;
+- the first snapshot is created without a cleanup algorithm, and systems set
+  up before get it fixed when basalt-snapshots is updated
+  (`basalt-snapshots-setup --keep-initial`);
+- snapshots taken by hand have none.
+
+Other entries (the newest ones, the rollback's) are kept by the page's
+cleanup but snapper's number cleanup may still remove them; the page says so
+on each of them. `scripts/lab/snapshots-keep-test.sh` runs the number
+cleanup past the limit on a lab VM and checks this.
 
 ## snapshot.create
 
@@ -97,12 +211,26 @@ without a cleanup algorithm, so snapper never deletes it on its own. The
 description is checked by the action itself: letters, digits, spaces and
 `.,:;()'!?-_/+#&@`, 1 to 80 characters, not starting with a dash, no
 surrounding spaces. It reaches snapper as one argument, never through a
-shell. No snapshot is taken around it. The gate's registry has it as
-`snapshot.create` (class C2).
+shell. No snapshot is taken around it (it is one), and it is undone by
+deleting it. Its check after the apply looks for a snapshot taken by hand
+with that description at or after the apply started, so an older one with
+the same description does not count. The gate's registry has it as
+`snapshot.create`, class C2 (System change): the registry's classes keep
+root-level actions at C2 or above, so a person's own rules cannot cover
+them.
 
-## Agents
+## Who reads what
 
-The system assistant's MCP server keeps its snapshot tools (the list, the
-proposals of its closed set) as they were. The desktop's MCP server adds
-none: agents read the number of snapshots, their dates and the total size
-through the shell, and nothing else.
+- Agents through the desktop shell: the number of snapshots, the oldest and
+  newest dates and the total size; nothing else, and no change.
+- The system assistant's own MCP server (`basalt-mcp`, started by an
+  administrator's MCP client): its snapshot tools return the list with each
+  snapshot's description, and its proposal tools the proposals' evidence,
+  to that client. This is unchanged here; a description written by hand is
+  visible to such a client.
+- Any process of an administrator: the page report and the package reports
+  in /var/lib/basalt-assistant-reports (descriptions, package names). The
+  file report (paths of changed system files) is root's only, read through
+  the desktop's read helper, which polkit allows an administrator in an
+  active local session; it names paths under /usr, /etc, /opt and /boot
+  only.
