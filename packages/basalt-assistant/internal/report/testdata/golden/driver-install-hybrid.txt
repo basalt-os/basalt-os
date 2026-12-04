@@ -5,14 +5,15 @@ Waiting for your decision, found by basalt on 2026-10-04 10:15 UTC
   instead of nouveau. Intel Corporation Raptor Lake-P [Iris Xe Graphics] stays
   the display GPU; programs run on NVIDIA GeForce RTX 4060 Laptop GPU when
   they ask for it (PRIME offload, basalt-nvidia-run), and CUDA works on it. If
-  you apply it, the assistant will turn on the basalt-nonfree repository,
-  install the NVIDIA driver with the signed kernel module for kernel
-  7.2.8-200.fc44.x86_64 and turn nouveau off from the next start.
+  you apply it, the assistant will turn on the basalt-nonfree-testing
+  repository, install the NVIDIA driver with the signed kernel module for
+  kernel 7.2.8-200.fc44.x86_64 and turn nouveau off from the next start.
 
 What will run (exactly these commands, as root, in this order)
+  $ basalt __drivers check basalt-nonfree-testing 7.2.8-200.fc44.x86_64 display
   $ dnf -y install basalt-nonfree-release
-  $ dnf config-manager setopt basalt-nonfree.enabled=1
-  $ dnf -y install --skip-unavailable nvidia-driver kmod-nvidia-open-7.2.8-200.fc44.x86_64
+  $ dnf config-manager setopt basalt-nonfree-testing.enabled=1
+  $ dnf -y install nvidia-driver kmod-nvidia-open-7.2.8-200.fc44.x86_64
   $ basalt-nvidia arm
 
 Risk: high (the graphics driver changes at the next start; if it does not work
@@ -28,7 +29,7 @@ Next step
   you accept the NVIDIA Driver License Agreement (basalt drivers license
   nvidia).
   Apply it:   sudo basalt apply p-1a2b3c
-              (without a prompt: sudo basalt apply p-1a2b3c --yes --confirm a21028da)
+              (without a prompt: sudo basalt apply p-1a2b3c --yes --confirm a1c76bed)
   Ignore it:  sudo basalt ignore p-1a2b3c
 
 Evidence

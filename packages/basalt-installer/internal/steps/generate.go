@@ -78,7 +78,9 @@ func TUIToolsIncludePkgs() string {
 }
 
 // Services enabled on the installed system (the same list as the kickstart).
-var baseServices = []string{"sshd", "firewalld", "auditd", "basalt-snapshot-boot", "basalt-initial-snapshot",
+// chronyd: Anaconda adds chrony to every kickstart install by itself; this
+// installer names it (basalt-release's presets enable it too).
+var baseServices = []string{"sshd", "firewalld", "auditd", "chronyd", "basalt-snapshot-boot", "basalt-initial-snapshot",
 	"basalt-grub-theme", "basalt-module-keys", "basalt-resolver", "basalt-ledger"}
 var assistantServices = []string{"basalt-assistantd", "basalt-notify", "basalt-audit-rotate.timer"}
 
@@ -145,6 +147,11 @@ func Packages(r Resolved) (install, exclude []string) {
 		"basalt-resolver", "basalt-resolver-selinux", "basalt-ledger", "basalt-ledger-selinux",
 		// The shell prompt (interactive bash; server and desktop editions).
 		"basalt-prompt",
+		// Time synchronisation (NTP): what Anaconda adds to a kickstart
+		// install by itself. Without it the clock drifts, and a clock
+		// behind the real time makes dnf refuse repository signatures
+		// that are "not live yet".
+		"chrony",
 		"btrfs-progs", "cryptsetup", "tpm2-tss", "tpm2-tools", "mokutil", "keyutils", "efibootmgr", "audit",
 		"policycoreutils-python-utils", "setools-console", "compsize", "glibc-langpack-en", "snapper",
 		// dnf5-plugins: `dnf config-manager` and the other dnf commands
@@ -246,6 +253,33 @@ func (g *gen) write(title, path string, mode uint32, content string) *Step {
 }
 
 func (g *gen) t(path string) string { return filepath.Join(g.T, path) }
+
+// hardwareClock writes /etc/adjtime, the file `timedatectl set-local-rtc`
+// writes, with the plan's choice. With a hardware clock in local time
+// (Windows on the machine), the installer's own clock is also set from it
+// read as local time in the plan's time zone: the live system reads the
+// hardware clock as UTC and would be off by the zone's offset, and a clock
+// behind the real time makes dnf refuse repository signatures made in the
+// last hours ("not live yet"). basalt-installer clock-from-rtc reads the
+// hardware clock through sysfs and never writes it.
+func (g *gen) hardwareClock() {
+	r, p := g.r, g.r.Plan
+	mode := "UTC"
+	if r.RTCLocal {
+		mode = "LOCAL"
+	}
+	s := g.write("Read the hardware clock as "+map[bool]string{true: "local time", false: "UTC"}[r.RTCLocal],
+		g.t("/etc/adjtime"), 0o644, "0.0 0 0.0\n0\n"+mode+"\n")
+	s.Note = r.RTCReason + "; the same file timedatectl set-local-rtc " + map[bool]string{true: "1", false: "0"}[r.RTCLocal] +
+		" writes. chronyd sets the right time from the network at boot"
+	if !r.RTCLocal {
+		return
+	}
+	s = g.run("Set the installer's clock from the hardware clock, read as local time in "+p.Timezone,
+		"basalt-installer", "clock-from-rtc", "--zone", p.Timezone)
+	s.Optional = true
+	s.Note = "the live system read it as UTC; the hardware clock is only read"
+}
 
 func (g *gen) all() error {
 	r, p := g.r, g.r.Plan
@@ -410,7 +444,8 @@ func (g *gen) all() error {
 	}
 	g.write("Write the kernel command line for new kernels", g.t("/etc/kernel/cmdline"), 0o644, g.kernelCmdline(true)+"\n").Note =
 		"kernel-install reads it when the kernel package is installed; without it, it would copy the live system's command line"
-	g.write("Write the GRUB settings", g.t("/etc/default/grub"), 0o644, g.defaultGrub())
+	g.write("Write the GRUB settings", g.t("/etc/default/grub"), 0o644, g.defaultGrub()).Note =
+		"serial console " + map[bool]string{true: "on", false: "off"}[r.SerialConsole] + ": " + r.SerialConsoleReason
 	g.write("Write the machine ID", g.t("/etc/machine-id"), 0o444, r.MachineID+"\n").Note =
 		"boot loader entries are named after it"
 	g.write("Set the host name", g.t("/etc/hostname"), 0o644, p.Hostname+"\n")
@@ -422,6 +457,7 @@ func (g *gen) all() error {
 		g.write("Set the keyboard of the graphical login and the desktop (as localectl does)", g.t("/etc/X11/xorg.conf.d/00-keyboard.conf"), 0o644, xkb).Write.Parents = true
 	}
 	g.add(Step{Title: "Set the time zone", Write: &FileWrite{Path: g.t("/etc/localtime"), Symlink: "../usr/share/zoneinfo/" + p.Timezone}})
+	g.hardwareClock()
 	if u := g.installedRepoURL(); u != "" {
 		g.write("Point the Basalt repository at its URL", g.t("/etc/dnf/vars/basalt_repo_url"), 0o644, u+"\n")
 		g.write("Point the basalt-tools repository at its URL", g.t("/etc/dnf/vars/basalt_tools_url"), 0o644, g.installedToolsURL(u)+"\n")
@@ -481,6 +517,14 @@ func (g *gen) all() error {
 		"systemd's own default is graphical.target; Anaconda sets multi-user.target for a server (skipx), and so does this"
 	g.chroot("Enable the Basalt services", append([]string{"systemctl", "enable"}, svcs...)...).Note =
 		"the assistant's daemon only diagnoses and proposes; applying a change always needs a confirmation"
+	if p.Edition == "desktop" {
+		// Basalt's preset (basalt-release) leaves Bluetooth off, which suits
+		// a server; the desktop's Bluetooth page needs the service.
+		s := g.chroot("Enable Bluetooth (the desktop edition)", "systemctl", "enable", "bluetooth.service")
+		s.Optional = true
+		s.Note = "bluez's unit starts only where there is an adapter (ConditionPathIsDirectory=/sys/class/bluetooth); " +
+			"airplane mode and switched-off radios stay as systemd-rfkill saved them"
+	}
 
 	// --- boot loader -------------------------------------------------------------------------
 	g.phase = "bootloader"
@@ -505,9 +549,10 @@ func (g *gen) all() error {
 			"other file systems are not mounted (os-prober is not used: it mounts btrfs read-write)"
 	}
 	g.chroot("Generate the GRUB configuration", "grub2-mkconfig", "-o", "/boot/grub2/grub.cfg")
-	g.run("Add a firmware boot entry", "efibootmgr", "--create", "--disk", disk, "--part", fmt.Sprint(r.ESPNumber),
+	g.run("Add a firmware boot entry", "basalt-installer", "boot-entry", "--disk", disk, "--part", fmt.Sprint(r.ESPNumber),
 		"--label", "Basalt OS", "--loader", `\EFI\fedora\shimx64.efi`).Optional = true
-	g.out[len(g.out)-1].Note = "the firmware's fallback path (\\EFI\\BOOT\\BOOTX64.EFI, also Fedora's shim) boots the disk without it"
+	g.out[len(g.out)-1].Note = "efibootmgr --create, unless the same entry is already there (a reinstall over the same ESP); " +
+		"the firmware's fallback path (\\EFI\\BOOT\\BOOTX64.EFI, also Fedora's shim) boots the disk without it"
 
 	// --- disk unlock -------------------------------------------------------------------------
 	if p.Encrypted() {
@@ -944,19 +989,28 @@ func (g *gen) kernelCmdline(withRoot bool) string {
 	if p.EncryptsSystem() {
 		args = append(args, "rd.luks.uuid="+r.CryptName())
 	}
+	const serial = "console=ttyS0,115200n8"
 	if p.Edition == "desktop" {
 		// The last console= is /dev/console: on a desktop it is the
 		// screen, so an emergency shell and the boot's prompts land where
 		// the person is (most laptops have no serial port). The serial
-		// console still gets the kernel messages.
-		args = append(args, "console=ttyS0,115200n8", "console=tty0")
+		// console, when the machine has one, still gets the kernel
+		// messages. Without a UART it is left out: systemd would start a
+		// serial login on ttyS0 that fails and restarts every 10 seconds.
+		if r.SerialConsole {
+			args = append(args, serial)
+		}
+		args = append(args, "console=tty0")
 		// The graphical boot splash and its passphrase card, also with the
 		// serial console on (plymouth otherwise falls back to text there).
 		// Servers keep the plain text boot.
 		args = append(args, "rhgb", "quiet", "plymouth.ignore-serial-consoles")
 	} else {
 		// Servers: the serial console last, for consoles over a BMC.
-		args = append(args, "console=tty0", "console=ttyS0,115200n8")
+		args = append(args, "console=tty0")
+		if r.SerialConsole {
+			args = append(args, serial)
+		}
 	}
 	if p.Lockdown == nil || *p.Lockdown {
 		args = append(args, "lockdown=integrity", "module.sig_enforce=1")
@@ -996,15 +1050,23 @@ func (g *gen) keyboard() (vconsole, xorg string) {
 // in), and it mounts other systems' btrfs volumes read-write; the other
 // systems come from /etc/grub.d/35_basalt_other_systems instead.
 func (g *gen) defaultGrub() string {
+	// GRUB's menu also goes to the serial port only when the system uses
+	// one (a machine without a UART has nothing there).
+	term := `GRUB_TERMINAL_INPUT="serial console"
+GRUB_TERMINAL_OUTPUT="serial console"
+GRUB_SERIAL_COMMAND="serial --speed=115200 --unit=0 --word=8 --parity=no --stop=1"
+`
+	if !g.r.SerialConsole {
+		term = `GRUB_TERMINAL_INPUT="console"
+GRUB_TERMINAL_OUTPUT="console"
+`
+	}
 	return `GRUB_TIMEOUT=5
 GRUB_DISTRIBUTOR="$(sed 's, release .*$,,g' /etc/system-release)"
 GRUB_DEFAULT=saved
 GRUB_DISABLE_SUBMENU=true
 GRUB_TIMEOUT_STYLE=menu
-GRUB_TERMINAL_INPUT="serial console"
-GRUB_TERMINAL_OUTPUT="serial console"
-GRUB_SERIAL_COMMAND="serial --speed=115200 --unit=0 --word=8 --parity=no --stop=1"
-GRUB_CMDLINE_LINUX="` + g.kernelCmdline(false) + `"
+` + term + `GRUB_CMDLINE_LINUX="` + g.kernelCmdline(false) + `"
 GRUB_DISABLE_RECOVERY="true"
 GRUB_ENABLE_BLSCFG=true
 GRUB_DISABLE_OS_PROBER=true

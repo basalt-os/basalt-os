@@ -94,6 +94,11 @@ type Config struct {
 	DnfSettle    time.Duration // wait after an rpm failure record before diagnosing
 	AVCSettle    time.Duration // wait for a burst of denials before analyzing
 	UnitSettle   time.Duration
+	// Pending proposals checked again (internal/stale): how often, how
+	// long an SELinux group must stay quiet, and the age limit.
+	RecheckInterval time.Duration
+	SELinuxQuiet    time.Duration
+	StaleAfter      time.Duration
 }
 
 // Defaults returns the built-in configuration.
@@ -111,6 +116,7 @@ func Defaults() Config {
 		FeedbackEndpoint: feedback.DefaultEndpoint, FeedbackTimeout: 20 * time.Second,
 		DedupWindow: time.Hour, MaxPerHour: 20, DiskInterval: 5 * time.Minute,
 		DnfMinAge: 2 * time.Minute, DnfSettle: 15 * time.Second, AVCSettle: 5 * time.Second, UnitSettle: 3 * time.Second,
+		RecheckInterval: 10 * time.Minute, SELinuxQuiet: 6 * time.Hour, StaleAfter: 7 * 24 * time.Hour,
 	}
 }
 
@@ -280,6 +286,18 @@ func (c *Config) set(sec, k, v string) error {
 		c.AVCSettle, err = du()
 	case "events.unit_settle":
 		c.UnitSettle, err = du()
+	case "events.recheck_interval":
+		c.RecheckInterval, err = du()
+		if err == nil && c.RecheckInterval < time.Minute {
+			err = fmt.Errorf("recheck_interval %s (at least 1m)", v)
+		}
+	case "events.selinux_quiet":
+		c.SELinuxQuiet, err = du()
+	case "events.stale_after":
+		c.StaleAfter, err = du()
+		if err == nil && c.StaleAfter < time.Hour {
+			err = fmt.Errorf("stale_after %s (at least 1h)", v)
+		}
 	default:
 		if sec == "calibration" {
 			var t float64

@@ -2,7 +2,7 @@
 
 <!-- Generated from controls.yaml by scripts/ci/security-controls-check.sh --render. Do not edit by hand. -->
 
-Version 5, updated 2026-10-06. Each control has a
+Version 5, updated 2026-12-04. Each control has a
 stable ID, a requirement, the reason for it, where it is enforced, how it
 is verified and its status. Implemented means enforced in the shipped
 packages and checked; partial means enforced for part of the scope or
@@ -18,7 +18,7 @@ built, so nothing should rely on it yet. How controls change:
 | BOOT: Secure Boot, kernel lockdown and module signatures | 3 | 1 | 0 | 4 |
 | PKG: Packages, repositories and the build and release pipeline | 6 | 3 | 2 | 11 |
 | DISK: Disk encryption and unlock | 5 | 0 | 0 | 5 |
-| MAC: Mandatory access control (SELinux) and service hardening | 6 | 0 | 3 | 9 |
+| MAC: Mandatory access control (SELinux) and service hardening | 7 | 0 | 3 | 10 |
 | GATE: Approvals, confirmations and the approval gate | 6 | 2 | 4 | 12 |
 | LEDGER: The audit ledger and audit logs | 8 | 0 | 2 | 10 |
 | NET: Network egress and inbound access | 9 | 0 | 1 | 10 |
@@ -28,7 +28,7 @@ built, so nothing should rely on it yet. How controls change:
 | UPD: Updates, snapshots and rollback | 4 | 1 | 0 | 5 |
 | KEY: Signing keys and their custody | 1 | 4 | 0 | 5 |
 | GOV: Process, disclosure and the security program itself | 2 | 2 | 0 | 4 |
-| All | 68 | 17 | 16 | 101 |
+| All | 69 | 17 | 16 | 102 |
 
 ## BOOT: Secure Boot, kernel lockdown and module signatures
 
@@ -554,6 +554,22 @@ Requirement: Basalt OS MUST give people a plain-language view of their protectio
 Rationale: A protection people cannot understand gets switched off.
 
 Gap: Name decided; the tool is scheduled after phase 2 of the approval gate.
+
+### BSC-MAC-010
+
+Processes attach only to their own children (Yama ptrace scope 1).
+
+Status: implemented. Decided in: ADR 0009.
+
+Requirement: Installed systems MUST set kernel.yama.ptrace_scope to 1 or higher, so that a process can attach to another (ptrace, /proc/PID/mem, process_vm_readv) only when it is that process's ancestor or holds CAP_SYS_PTRACE.
+
+Rationale: With scope 0 any process of a user can read and change the memory of every other process of that user: a compromised program can lift secrets out of a password manager, a browser, an SSH agent or a terminal shared with an AI agent. Debugging a program the debugger starts keeps working; attaching to a running one needs root.
+
+Implemented in: `packages/basalt-release/60-basalt-hardening.conf`.
+
+Verified by:
+
+- Lab: `scripts/ci/vm-test.sh`, `kernel.yama.ptrace_scope`
 
 ## GATE: Approvals, confirmations and the approval gate
 

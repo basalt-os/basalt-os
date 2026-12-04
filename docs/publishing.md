@@ -52,7 +52,9 @@ and noarch RPMs) is signed the same way. `sign.sh` records the repository in
 container, as on an installed system.
 Where rootless podman cannot reach the network while building (pasta
 sandbox errors), build the signer image once by hand with
-`podman build --network=host -t localhost/basalt-signer:<releasever>`;
+`podman build --network=host -t localhost/basalt-signer:<releasever>-<digest>`
+and the packages `sign.sh` names when it cannot build it (the tag carries a
+digest of that package list, so a new tool in the list means a new image);
 `sign.sh` reuses an existing image.
 
 ### basalt-testing
@@ -78,6 +80,20 @@ scripts/release/upload.sh /tmp/testing-out
 
 `CLIENT_TEST_DEPS_URL` adds the published basalt repository to the test
 container, because `basalt-shell-selinux` needs `basalt-agent-selinux`.
+Leave it out when the packages under test also exist in basalt, such as
+`basalt-installer` (basalt carries an older version): the client test's
+tampered metadata check would then be answered by the basalt repository
+and fail with "dnf accepted a tampered repomd.xml". For the installer:
+
+```sh
+packages/basalt-installer/build.sh
+mkdir -p /tmp/inst-in && cp build/rpms/44/basalt-installer*-<version>-*.rpm /tmp/inst-in/ && (cd /tmp/inst-in && sha256sum *.rpm > SHA256SUMS)
+OB_REPO=basalt-testing scripts/release/merge-published.sh /tmp/inst-in
+OB_REPO=basalt-testing scripts/release/sign.sh --op /tmp/inst-in /tmp/inst-out
+OB_REPO=basalt-testing scripts/release/client-test.sh /tmp/inst-out packages/basalt-release/RPM-GPG-KEY-basalt basalt-installer basalt-installer-gui
+scripts/release/upload.sh /tmp/inst-out
+make release-live-desktop-iso
+```
 
 ### basalt-nonfree
 
@@ -138,14 +154,32 @@ scripts/release/upload.sh /tmp/nonfree-testing-out
 ```
 
 Testers turn it on in Settings, Updates and channels (docs/updates.md),
-which asks for their consent to preview builds.
+which asks for their consent to preview builds. A system that follows
+basalt-testing gets the driver from this channel (`basalt drivers`,
+docs/nvidia.md, Installing).
+
+New Fedora kernels need their modules quickly: a new install takes the
+newest kernel of Fedora's updates, and `basalt drivers` offers the driver
+only when the channel has the module for the running kernel.
+`scripts/release/nonfree-kernels.sh` (no secrets; meant to run on a
+schedule, like metadata-expiry.sh) fails when, in a
+published channel, the newest kernel of Fedora's fedora and updates
+repositories has no module or `kmod-nvidia-open` does not follow it, and
+warns about an updates-testing kernel without a module. Build with
+`NONFREE_TESTING_KERNELS=1`, so the module is ready before the kernel
+reaches updates. A build lists the kernels it builds in `KERNELS`; a module
+already published for one of them is kept byte-identical by
+merge-published.sh (the newly built one is dropped), so building again for
+an older kernel costs only a signature.
 
 ## Build
 
 `build.sh` builds every package from a clean checkout of a commit:
 `scripts/build-rpms.sh` (with `basalt-nonfree-release`, whose
 repository must point at https://obpkg.org/basalt-nonfree and be off,
-and `basalt-models`, the desktop's consented model downloads), `basalt-llm`, `swayfx` (the desktop session's
+and `basalt-models`, the desktop's consented model downloads), `basalt-llm`, `scenefx` (Fedora's scenefx
+plus upstream fixes not in a release yet, built before swayfx, which
+requires it), `swayfx` (the desktop session's
 compositor: SwayFX from its pinned release archive, Provides and
 Conflicts with Fedora's sway, no Obsoletes, so switching stays explicit
 with `dnf swap`), and the data packages
@@ -175,6 +209,9 @@ exists):
    export that contains the secret primary key, and signs with exactly
    the packages subkey (`302461D26520E077D07FFCA9AA27C62C36CCFC4B!`):
    `rpmsign --addsign` on every binary and source RPM, `createrepo_c`,
+   the AppStream catalog of the binary tree, so software centers list
+   the components its packages describe (`appstream-catalog.sh`,
+   docs/appstream.md),
    and a detached armored signature of each `repomd.xml` that expires
    after `OB_METADATA_VALID_DAYS` days (default 30, see Metadata
    validity);

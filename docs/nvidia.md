@@ -61,17 +61,42 @@ kept as `nvidia-gpus.json` in basalt-assistant, with its license):
 
 | The GPU is | What happens |
 |---|---|
-| supported by this driver with the open kernel modules (Turing and newer) | the NVIDIA driver is recommended, once the basalt-nonfree repository is published (until then: "not available yet", see below) |
+| supported by this driver with the open kernel modules (Turing and newer) | the NVIDIA driver is recommended when its channel has it and a module for the running kernel (otherwise `unavailable` with the reason, see below) |
 | one of the 580 legacy branch (Maxwell, Pascal, Volta, for example a GeForce GTX 1070) | nothing is installed: the open modules do not support these GPUs and Basalt OS does not package NVIDIA's closed kernel module; nouveau drives them |
 | older (470 branch and before) | nouveau drives it |
 | not in the list | nothing is recommended (the GPU may be newer than the driver) |
 
-The driver is offered only when `basalt-nonfree-release` can be installed:
-it is installed already, or an enabled repository offers it (dnf's cached
-metadata, read without network). Until the basalt-nonfree repository is
-published, `basalt drivers` reports the action `unavailable` ("Driver
-installation is coming soon"), proposes nothing, and the desktop page says
-that driver installation is coming soon, without an Install button.
+The driver is offered only when an install can work, and `basalt drivers`
+checks that before it proposes anything:
+
+1. `basalt-nonfree-release` can be installed: it is installed already, or
+   an enabled repository offers it (dnf's cached metadata, read without
+   network).
+2. The channel answers and has the driver. The channel follows the
+   system: `basalt-nonfree-testing` on a system that follows
+   `basalt-testing` (turned on by the person, or by the installer of a
+   testing image) or where `basalt-nonfree-testing` is already on,
+   `basalt-nonfree` otherwise. dnf reads that repository alone, with its
+   signature checks and without skipping it when it does not answer
+   (`dnf repoquery --repo=<channel>`; root's report and `basalt drivers`
+   need the network for it).
+3. The channel has the module for the running kernel, and no installed
+   kernel is newer than the kernel `kmod-nvidia-open` follows (the driver
+   would hold it, so dnf would refuse the install).
+
+Otherwise `basalt drivers` reports the action `unavailable` with a reason
+and says what to do; nothing is proposed and nothing changes:
+
+| Reason | What it says |
+|---|---|
+| `no-definition` | no enabled repository offers `basalt-nonfree-release`: driver installation is coming soon |
+| `repo-not-published` | the channel's repository is not published (404); on a stable system, when `basalt-nonfree-testing` has the driver, how to turn that channel on |
+| `repo-unreachable` | the repository did not answer (dnf's error): check the network and ask again |
+| `packages-missing` | the channel lacks the driver package, `basalt-nvidia` or `kmod-nvidia-open` |
+| `no-module` | no NVIDIA module for your kernel yet: wait for it (ask again later; nouveau keeps working), or, when an older installed kernel has a module, start that kernel and remove the newer one first |
+| `kernel-newer` | an installed kernel is newer than the one the driver follows: wait for its module, or remove that kernel first |
+
+The desktop page shows the same notes, without an Install button.
 
 On a machine with a 580 branch GPU, RPM Fusion's `akmod-nvidia-580xx`
 builds the closed module on the machine; with Secure Boot on it needs your
@@ -80,11 +105,26 @@ with basalt-nonfree.
 
 ## Installing
 
-From the desktop: Settings, Additional drivers. The page lists the GPUs,
-says what installing changes, shows the NVIDIA Driver License Agreement,
-which must be accepted before the Install button works, and then shows the
-system assistant's proposal with the exact commands to confirm. From a
-terminal:
+From the desktop: Settings, Additional drivers, with no terminal. The page
+lists the GPUs and follows the assistant's report (its `page` block):
+when an install cannot work it says why in plain words, with what the
+person can do and no Install button; when the driver is only in
+basalt-nonfree-testing it offers to turn that channel on, with the
+consent to preview builds; when the install would come from
+basalt-nonfree-testing (the page block's `install_consent`) it asks the
+person to agree to preview builds of the driver for this install, every
+time, and sends that consent with it (`--consent preview-builds-1`); with Secure Boot on and the Basalt module CA
+not enrolled it guides the enrollment (`basalt drivers mok`, see
+secure-boot.md); it shows the NVIDIA Driver License Agreement in full,
+which must be accepted before the Install button works (the page sends
+the SHA-256 of the text it showed, `--license`; the assistant checks it is
+this Agreement and records who sent it, not that the person accepted it:
+the acceptance is the person's approval of the install, which shows the
+Agreement's hash); it follows the install step by step (`basalt drivers
+progress`), asks for the restart, and after it shows the trial's result,
+with Remove (`driver.remove`) and Roll back. Every change is the
+assistant's proposal, confirmed with an administrator's password in the
+desktop's own dialog or decided by the approval gate. From a terminal:
 
 ```sh
 basalt drivers                          # the GPUs, the driver that fits, what changes
@@ -97,15 +137,23 @@ The install is the assistant's `driver.install` action (assistant.md). It
 takes a snapshot, then runs exactly:
 
 ```
+basalt __drivers check <channel> <running kernel> display
 dnf -y install basalt-nonfree-release
-dnf config-manager setopt basalt-nonfree.enabled=1
-dnf -y install --skip-unavailable nvidia-driver kmod-nvidia-open-<running kernel>
+dnf config-manager setopt <channel>.enabled=1
+dnf -y install nvidia-driver kmod-nvidia-open-<running kernel>
 basalt-nvidia arm
 ```
 
-(`nvidia-driver-compute` on a system without a graphical target.) The
-proposal carries the SHA-256 of the Agreement that was shown; the assistant
-refuses any other value. The packages also take their own snapshots before
+(`nvidia-driver-compute` and `compute` on a system without a graphical
+target.) The first step reads the channel again, as `basalt drivers` did,
+and stops the apply with the reason before anything changes; the dnf
+install fails on a missing package instead of skipping it. The proposal
+carries the channel, the SHA-256 of the Agreement that was shown (the
+assistant refuses any other value) and, for `basalt-nonfree-testing`, the
+consent to preview builds the person gave for this install. Following a
+testing channel is not taken as that consent (the installer of a testing
+image may have turned it on): without it the assistant refuses an install
+from `basalt-nonfree-testing` and says how to give it. The packages also take their own snapshots before
 and after the transaction, like every dnf transaction.
 
 Requirement: with Secure Boot on, the Basalt kernel module CA must be
@@ -169,6 +217,31 @@ boot sends them.
 State: `/var/lib/basalt-nvidia/state` (part of the root, so a rollback
 takes it back too) and `/run/basalt-nvidia/boot` (this boot's choice).
 
+### A boot splash denial you may see
+
+The journal of a boot that loads the NVIDIA driver can show one denial
+like this:
+
+```
+avc:  denied  { map } for  comm="plymouthd" path="/dev/dri/card0"
+  scontext=system_u:system_r:kernel_t:s0
+  tcontext=system_u:object_r:xserver_misc_device_t:s0 tclass=chr_file
+```
+
+It is harmless and it is not a sign of a broken policy. The boot splash
+(plymouthd) starts in the initramfs, before the SELinux policy is loaded,
+so it runs as `kernel_t`, and it keeps running across the switch to the
+real root; Fedora works the same way. Fedora's policy lets `kernel_t` map
+the GPU device nodes once they carry their label (`dri_device_t`). The
+NVIDIA module, though, is loaded only after that switch (see above), so
+its device node is created by the kernel after the policy is loaded and,
+until udev labels it, it has the type a name based rule of the policy gives
+a new `card0` (`xserver_misc_device_t`). If the splash opens the new device
+in that moment, the map is refused: the splash may not show on the
+screens of that GPU for the rest of the boot, and nothing else is
+affected. Basalt OS does not widen
+`kernel_t` for this.
+
 ## Kernel updates
 
 Kernels come from Fedora's repositories; the NVIDIA modules from
@@ -193,6 +266,17 @@ default boot entry without its signed module. Two layers make sure of it:
 
 `basalt drivers` and the desktop show a held kernel. The cost of the hold:
 a kernel update, security fixes included, waits for its module.
+
+Both layers come with the driver: before it is installed nothing holds a
+kernel. A new install takes the newest kernel of Fedora's `updates`
+repository, and so does every update of a system without the driver. When
+that kernel has no module yet, `basalt drivers` says so (`no-module`) and
+offers no install, which could not succeed. So the modules must be
+published as soon as Fedora publishes a kernel, best while it is still in
+`updates-testing`: `scripts/release/nonfree-kernels.sh`, meant to run on
+a schedule, reads Fedora's kernels and the published channels and fails
+when the newest stable kernel has no module, or `kmod-nvidia-open` does
+not follow it (publishing.md).
 
 ## Laptops with two GPUs
 
@@ -301,11 +385,26 @@ The rest of the publish is the usual one (publishing.md) with
 
 ## Removing the driver
 
+From the desktop: Settings, Additional drivers, Remove the driver (the
+assistant's `driver.remove`, a snapshot first). From a terminal:
+
+```sh
+sudo basalt drivers remove nvidia --apply
+sudo reboot
+```
+
+or by hand:
+
 ```sh
 sudo dnf remove nvidia-driver basalt-nvidia 'kmod-nvidia-open*'
 sudo dnf config-manager setopt basalt-nonfree.enabled=0
 sudo reboot
 ```
+
+dnf also removes the installed packages that need the driver (CUDA tools,
+monitors that link NVML): the proposal lists them, from rpm's own
+dependency check in the report root keeps, and the snapshot taken before
+the removal brings them back.
 
 Removing `basalt-nvidia` removes the fallback file it wrote and rebuilds
 the initramfs; nouveau is used again at the next start. Or roll back to the

@@ -122,7 +122,9 @@ generate() {
     [[ "$(btrfs inspect-internal rootid "$SNAPDIR/$n/snapshot" 2>/dev/null)" != "$default_id" ]] || continue
     kver=""
     for k in "${kernels[@]}"; do
-      if [[ -d "$SNAPDIR/$n/snapshot/usr/lib/modules/$k" ]]; then kver="$k"; break; fi
+      # A complete modules tree, not only its directory (a kernel removed
+      # from the snapshot can leave an empty one behind).
+      if [[ -s "$SNAPDIR/$n/snapshot/usr/lib/modules/$k/modules.dep" && -d "$SNAPDIR/$n/snapshot/usr/lib/modules/$k/kernel" ]]; then kver="$k"; break; fi
     done
     if [[ -z "$kver" ]]; then
       echo "  # snapshot $n: no kernel on /boot matches its modules, skipped"

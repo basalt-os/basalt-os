@@ -84,6 +84,8 @@ func write(f *Facts, changes []action.Action, p phraser) Text {
 		t = snapshotText(f, p)
 	case "driver":
 		t = driverText(f, p)
+	case "secureboot":
+		t = secureBootText(f, p)
 	default:
 		t.Headline = f.V("report")
 	}
@@ -531,9 +533,21 @@ func driverText(f *Facts, p phraser) Text {
 			t.Why = p.tr.T("The NVIDIA driver then drives the display.")
 		}
 		t.Next = p.tr.T("Restart the computer after applying it. The first start checks the driver and goes back to nouveau if it fails, and the snapshot taken before the change brings the system back. The driver is proprietary: applying it means you accept the NVIDIA Driver License Agreement (basalt drivers license nvidia).")
+	case "remove":
+		t.Headline = fmt.Sprintf(p.tr.T("The NVIDIA driver %s is removed, and nouveau drives the GPU again."), ver)
+		t.Next = p.tr.T("Restart the computer after applying it. A snapshot is taken first, so the change can be undone.")
 	default:
 		t.Headline = f.V("report")
 	}
+	return t
+}
+
+// secureBootText: the Basalt kernel module CA, enrolled as a MOK.
+func secureBootText(f *Facts, p phraser) Text {
+	var t Text
+	t.Headline = p.tr.T("Secure Boot is on and the Basalt kernel module CA is not enrolled, so the kernel refuses the kernel modules Basalt OS signs, such as NVIDIA's.")
+	t.Why = p.tr.T("Enrolling it takes one confirmation at the computer: at the next start a blue screen (MokManager) asks for the one-time password shown when you asked for this.")
+	t.Next = p.tr.T("Restart after applying it. On the blue screen press a key within 10 seconds, then choose Enroll MOK, Continue, Yes, type the one-time password and choose Reboot.")
 	return t
 }
 
@@ -568,12 +582,18 @@ func EffectIn(tr i18n.Tr, a action.Action) string {
 		return fmt.Sprintf(tr.T("make snapshot %s the root from the next boot"), p["snapshot"])
 	case action.SnapshotDelete:
 		return fmt.Sprintf(tr.T("delete snapshot %s, which frees the space only it holds"), p["snapshot"])
+	case action.SnapshotCreate:
+		return fmt.Sprintf(tr.T("take a snapshot of the system now: %s"), p["description"])
 	case action.JournalVacuum:
 		return fmt.Sprintf(tr.T("shrink the archived journal files to %s"), p["size"])
 	case action.DnfClean:
 		return tr.T("remove the cached package files")
 	case action.DriverInstall:
-		return fmt.Sprintf(tr.T("turn on the basalt-nonfree repository, install the NVIDIA driver with the signed kernel module for kernel %s and turn nouveau off from the next start"), p["kernel"])
+		return fmt.Sprintf(tr.T("turn on the %s repository, install the NVIDIA driver with the signed kernel module for kernel %s and turn nouveau off from the next start"), action.DriverChannel(p), p["kernel"])
+	case action.DriverRemove:
+		return tr.T("remove the NVIDIA driver and its kernel modules, turn the basalt-nonfree channels off and use nouveau again from the next start")
+	case action.MOKEnroll:
+		return tr.T("ask the firmware to enroll the Basalt kernel module CA, confirmed with a one-time password on the MokManager screen at the next start")
 	case action.UpdateCheck:
 		return tr.T("download the newest list of packages")
 	case action.UpdateInstall:

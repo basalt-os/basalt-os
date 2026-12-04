@@ -26,6 +26,7 @@ Item {
     property real fraction: 0
     property string stepTitle: ""
     property double stepStarted: 0
+    property double installStarted: 0
     property double nowMs: 0
     property string stepCommand: ""
     property var tail: []
@@ -225,9 +226,14 @@ Item {
             root.page = 5;
         });
     }
+    // "3 min 25 s" from milliseconds.
+    function duration(ms) {
+        const s = Math.max(0, Math.floor(ms / 1000));
+        return (s >= 60 ? Math.floor(s / 60) + " min " : "") + (s % 60) + " s";
+    }
     function onEngineEvent(e) {
         switch (e.type) {
-        case "started": root.logPath = e.log_path; break;
+        case "started": root.logPath = e.log_path; root.installStarted = Date.now(); break;
         case "step_start":
             root.stepTitle = "Step " + e.index + " of " + e.total + ": " + e.title;
             root.stepCommand = e.command;
@@ -709,12 +715,18 @@ Item {
                     width: parent.width; height: 12; radius: 6; color: Theme.surfaceAlt
                     Rectangle { width: parent.width * root.fraction; height: parent.height; radius: 6; color: root.finished && !root.succeeded ? Theme.danger : Theme.accent }
                 }
-                Txt { width: parent.width; text: Math.round(root.fraction * 100) + " %   " + root.stepTitle; visible: !root.finished }
-                // A step that takes long shows its own clock, so a quiet one does not look frozen.
+                // The running step's clock is in its line, so a long, quiet step
+                // (packages, the relabel) never looks frozen; a step running
+                // for 10 seconds or more also gets a line of its own in the
+                // body text, with the installation's total time.
                 Timer { interval: 1000; repeat: true; running: root.running; triggeredOnStart: true; onTriggered: root.nowMs = Date.now() }
-                Txt { width: parent.width; role: "small"; color: Theme.textMuted
+                Txt { width: parent.width; visible: !root.finished
+                    text: Math.round(root.fraction * 100) + " %   " + root.stepTitle +
+                        (root.running && root.stepStarted > 0 ? "   (" + root.duration(root.nowMs - root.stepStarted) + ")" : "") }
+                Txt { width: parent.width; color: Theme.text
                     visible: root.running && root.stepStarted > 0 && root.nowMs - root.stepStarted >= 10000
-                    text: { const s = Math.max(0, Math.floor((root.nowMs - root.stepStarted) / 1000)); return "Still working on this step: " + (s >= 60 ? Math.floor(s / 60) + " min " : "") + (s % 60) + " s"; } }
+                    text: qsTr("Still working on this step: %1 so far. The installation has been running for %2.")
+                        .arg(root.duration(root.nowMs - root.stepStarted)).arg(root.duration(root.nowMs - (root.installStarted || root.stepStarted))) }
                 Txt { width: parent.width; role: "mono"; color: Theme.success; text: root.stepCommand ? "$ " + root.stepCommand : ""; visible: !root.finished; wrapMode: Text.WrapAnywhere }
                 Txt { width: parent.width; color: Theme.danger; text: root.failure; visible: root.failure !== "" }
                 Txt { width: parent.width; visible: root.finished && root.succeeded

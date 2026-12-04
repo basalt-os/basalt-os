@@ -21,6 +21,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/keymap"
 	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/risks"
@@ -38,9 +40,10 @@ const (
 	FileRestore       = "file.restore"       // copy one file back from a snapshot
 	SnapshotRollback  = "snapshot.rollback"  // basalt-rollback N
 	SnapshotDelete    = "snapshot.delete"    // snapper delete N
+	SnapshotCreate    = "snapshot.create"    // snapper create: a snapshot taken by hand, with its description
 	JournalVacuum     = "journal.vacuum"     // journalctl --vacuum-size
 	DnfClean          = "dnf.clean"          // dnf clean packages
-	DriverInstall     = "driver.install"     // basalt-nonfree on, NVIDIA driver installed, trial boot armed
+	DriverInstall     = "driver.install"     // a basalt-nonfree channel on, NVIDIA driver installed, trial boot armed
 	UpdateCheck       = "update.check"       // dnf -y makecache --refresh (look: run without a proposal)
 	UpdateInstall     = "update.install"     // download, then install exactly the previewed updates
 	UpdateRollback    = "update.rollback"    // basalt-rollback to the snapshot taken before an update
@@ -53,7 +56,40 @@ const (
 	RiskAccept        = "risk.accept"        // record that an administrator accepts a security risk (Security and Activity)
 	RiskReview        = "risk.review"        // forget an accepted risk: it is shown as a warning again
 	DesktopFallback   = "desktop.fallback"   // the display manager: GDM while GNOME is the fallback, greetd (Basalt) again
+	DriverRemove      = "driver.remove"      // the NVIDIA driver and its modules removed, the basalt-nonfree channels off
+	MOKEnroll         = "mok.enroll"         // queue the Basalt kernel module CA for shim's MOK list (confirmed at the console)
 )
+
+// ModuleCAFile is that certificate on the system.
+var ModuleCAFile = "/usr/share/basalt/secureboot/basalt-module-ca.der"
+
+// CertCN is the common name in openssl x509 -subject output ("" when none).
+func CertCN(subject string) string {
+	_, cn, ok := strings.Cut(subject, "CN")
+	if !ok {
+		return ""
+	}
+	cn = strings.TrimLeft(cn, " =")
+	return strings.TrimSpace(strings.SplitN(cn, ",", 2)[0])
+}
+
+// MOKCheck is the check code of a mok.enroll hash: the first ten hex
+// digits of its SHA-256. The desktop shows it next to the one-time
+// password, the approval shows it as the check argument, and the desktop
+// refuses to apply a proposal whose hash has another code, so a hash
+// changed after the person wrote the password down cannot pass silently.
+func MOKCheck(hash string) string {
+	s := sha256.Sum256([]byte(hash))
+	return hex.EncodeToString(s[:])[:10]
+}
+
+// ModuleCAName is the one certificate mok.enroll queues: the Basalt kernel
+// module CA that basalt-security ships (docs/secure-boot.md).
+const ModuleCAName = "basalt-module-ca"
+
+// reSHA512Crypt is a SHA-512 crypt hash with the default rounds, the form
+// mokutil --hash-file reads: the one-time password itself is never stored.
+var reSHA512Crypt = regexp.MustCompile(`^\$6\$[./0-9A-Za-z]{8,16}\$[./0-9A-Za-z]{86}$`)
 
 // FallbackPaths are the files desktop.fallback checks (tests move them):
 // GNOME's session and GDM's unit (both come with
@@ -127,6 +163,14 @@ const MaxUpdatePackages = 1500
 // shown exactly this text.
 const NvidiaLicenseSHA256 = "c692fb14ad4f499c6aee1b9e144e6905148c420e6225b17cb2937366c1e507ad"
 
+// DriverChannel is the channel a driver.install takes the driver from.
+func DriverChannel(p map[string]string) string {
+	if p["channel"] == "" {
+		return sources.ChanNonfree
+	}
+	return p["channel"]
+}
+
 // Driver variants of driver.install: the display stack and compute, or
 // compute only (servers).
 var driverPackages = map[string]string{"display": "nvidia-driver", "compute": "nvidia-driver-compute"}
@@ -143,7 +187,7 @@ type Action struct {
 // are hints until the root command line confirms the snapshot
 // (`basalt confirm ID`).
 func NeedsRootView(kind string) bool {
-	return kind == FileRestore || kind == SnapshotRollback || kind == UpdateRollback
+	return kind == FileRestore || kind == SnapshotRollback || kind == UpdateRollback || kind == SnapshotDelete
 }
 
 // AnyNeedsRootView reports a list with such an action.
@@ -358,6 +402,16 @@ func (a Action) Validate() error {
 		if _, err := snapNum(p["snapshot"]); err != nil {
 			return err
 		}
+		if err := snapGuardParams(a.Kind, p); err != nil {
+			return err
+		}
+	case SnapshotCreate:
+		if err := CheckSnapshotDescription(p["description"]); err != nil {
+			return err
+		}
+		if u := p["until"]; u != "" && !reUnix.MatchString(u) {
+			return fmt.Errorf("until %q", u)
+		}
 	case JournalVacuum:
 		if !reSize.MatchString(p["size"]) {
 			return fmt.Errorf("size %q (use e.g. 200M)", p["size"])
@@ -375,6 +429,39 @@ func (a Action) Validate() error {
 		}
 		if p["license"] != NvidiaLicenseSHA256 {
 			return fmt.Errorf("license %q is not the NVIDIA Driver License Agreement the assistant shows", p["license"])
+		}
+		// The channel the driver comes from: basalt-nonfree, or its
+		// testing channel on a system that follows basalt-testing (the
+		// person consented to preview builds there). A proposal stored
+		// before channels existed has none and means basalt-nonfree.
+		switch p["channel"] {
+		case "", sources.ChanNonfree:
+			if p["consent"] != "" {
+				return fmt.Errorf("driver.install from basalt-nonfree takes no consent")
+			}
+		case sources.ChanNonfreeTesting:
+			if p["consent"] != sources.TestingConsentToken {
+				return fmt.Errorf("the NVIDIA driver from %s needs the person's consent to preview builds (consent %q)", p["channel"], sources.TestingConsentToken)
+			}
+		default:
+			return fmt.Errorf("channel %q (basalt-nonfree or basalt-nonfree-testing)", p["channel"])
+		}
+	case DriverRemove:
+		if p["driver"] != "nvidia" {
+			return fmt.Errorf("driver %q (only nvidia)", p["driver"])
+		}
+		if _, ok := driverPackages[p["variant"]]; !ok {
+			return fmt.Errorf("variant %q (display or compute)", p["variant"])
+		}
+	case MOKEnroll:
+		if p["cert"] != ModuleCAName {
+			return fmt.Errorf("certificate %q (only %s)", p["cert"], ModuleCAName)
+		}
+		if !reSHA512Crypt.MatchString(p["hash"]) {
+			return errors.New("hash is not a SHA-512 crypt hash of a one-time password")
+		}
+		if c, ok := p["check"]; ok && c != MOKCheck(p["hash"]) {
+			return errors.New("check is not the code of this hash")
 		}
 	case UpdateCheck:
 	case UpdateInstall:
@@ -415,6 +502,9 @@ func (a Action) Validate() error {
 		}
 	case UpdateRollback:
 		if _, err := snapNum(p["snapshot"]); err != nil {
+			return err
+		}
+		if err := snapGuardParams(SnapshotRollback, p); err != nil {
 			return err
 		}
 		if !reProp.MatchString(p["proposal"]) {
@@ -509,11 +599,31 @@ func (a Action) Commands() ([]runner.Command, error) {
 			{Argv: []string{"restorecon", "-v", p["path"]}, Description: "label the restored file"},
 		}, nil
 	case SnapshotRollback:
-		return []runner.Command{{Argv: []string{"basalt-rollback", "--yes", p["snapshot"]},
-			Description: "make snapshot " + p["snapshot"] + " the root at the next boot (data subvolumes untouched)"}}, nil
+		argv := []string{"basalt-rollback", "--yes"}
+		desc := "make snapshot " + p["snapshot"] + " the root at the next boot (data subvolumes untouched)"
+		if p["kernel"] != "" {
+			argv = append(argv, "--kernel", p["kernel"])
+			desc += ", starting kernel " + p["kernel"]
+		}
+		if p["relabel"] != "" {
+			argv = append(argv, "--relabel", p["relabel"])
+		}
+		return append(snapGuard(a.Kind, p), runner.Command{Argv: append(argv, p["snapshot"]), Description: desc, Step: "rollback"}), nil
 	case SnapshotDelete:
-		return []runner.Command{{Argv: []string{"snapper", "-c", "root", "delete", p["snapshot"]},
-			Description: "delete snapshot " + p["snapshot"] + " and free the space only it holds"}}, nil
+		cmds := append(snapGuard(a.Kind, p), runner.Command{Argv: []string{"snapper", "-c", "root", "delete", p["snapshot"]},
+			Description: "delete snapshot " + p["snapshot"] + " and free the space only it holds", Step: "delete"})
+		if p["role"] == "driver" {
+			// basalt-nvidia remembers this snapshot as the way back from the
+			// driver: it forgets it, so nothing points at a missing snapshot.
+			cmds = append(cmds, runner.Command{Argv: []string{"basalt-nvidia", "forget-snapshot", p["snapshot"]},
+				Description: "the NVIDIA driver no longer offers a rollback to snapshot " + p["snapshot"], Step: "forget"})
+		}
+		return cmds, nil
+	case SnapshotCreate:
+		// No cleanup algorithm: snapper never deletes it on its own; the
+		// person deletes it on the Snapshots page or with snapper.
+		return append(snapGuard(a.Kind, p), runner.Command{Argv: []string{"snapper", "-c", "root", "create", "-t", "single", "--userdata", "basalt=manual",
+			"-d", p["description"]}, Description: "take a snapshot of the system now: " + p["description"], Step: "create"}), nil
 	case JournalVacuum:
 		return []runner.Command{{Argv: []string{"journalctl", "--vacuum-size=" + p["size"]},
 			Description: "shrink archived journal files to " + p["size"]}}, nil
@@ -521,15 +631,38 @@ func (a Action) Commands() ([]runner.Command, error) {
 		return []runner.Command{{Argv: []string{"dnf", "clean", "packages"}, Description: "remove cached package files"}}, nil
 	case DriverInstall:
 		pkg := driverPackages[p["variant"]]
+		ch := DriverChannel(p)
 		return []runner.Command{
+			// Read only: the channel answers and has every package the
+			// install needs, for this kernel. It stops the apply with a
+			// plain message before anything changes.
+			{Argv: []string{"basalt", "__drivers", "check", ch, p["kernel"], p["variant"]},
+				Description: "check that the " + ch + " repository answers and has " + pkg + " and the module for kernel " + p["kernel"] + " (nothing changes)", Step: "check"},
 			{Argv: []string{"dnf", "-y", "install", "basalt-nonfree-release"},
-				Description: "install the definition of the basalt-nonfree repository (it comes off)"},
-			{Argv: []string{"dnf", "config-manager", "setopt", "basalt-nonfree.enabled=1"},
-				Description: "turn the basalt-nonfree repository on"},
-			{Argv: []string{"dnf", "-y", "install", "--skip-unavailable", pkg, "kmod-nvidia-open-" + p["kernel"]},
-				Description: "install " + pkg + " (NVIDIA's userspace, unmodified, and the signed open kernel modules; nouveau goes off) and the module for the running kernel " + p["kernel"]},
+				Description: "install the definition of the basalt-nonfree channels (they come off)", Step: "definition"},
+			{Argv: []string{"dnf", "config-manager", "setopt", ch + ".enabled=1"},
+				Description: "turn the " + ch + " repository on", Step: "channel"},
+			// No --skip-unavailable: a package that is missing stops here,
+			// with dnf's own message, instead of an install that did nothing.
+			{Argv: []string{"dnf", "-y", "install", pkg, "kmod-nvidia-open-" + p["kernel"]},
+				Description: "install " + pkg + " (NVIDIA's userspace, unmodified, and the signed open kernel modules; nouveau goes off) and the module for the running kernel " + p["kernel"], Step: "packages"},
 			{Argv: []string{"basalt-nvidia", "arm"},
-				Description: "make the next start a trial: it checks the driver and goes back to nouveau if it fails"},
+				Description: "make the next start a trial: it checks the driver and goes back to nouveau if it fails", Step: "arm"},
+		}, nil
+	case DriverRemove:
+		pkg := driverPackages[p["variant"]]
+		return []runner.Command{
+			{Argv: []string{"dnf", "-y", "remove", pkg, "basalt-nvidia", "kmod-nvidia-open*"},
+				Description: "remove " + pkg + ", basalt-nvidia and the NVIDIA kernel modules (nouveau is used again from the next start)", Step: "packages"},
+			{Argv: []string{"dnf", "config-manager", "setopt", sources.ChanNonfree + ".enabled=0", sources.ChanNonfreeTesting + ".enabled=0"},
+				Description: "turn the basalt-nonfree channels off", Step: "channels-off"},
+		}, nil
+	case MOKEnroll:
+		// The hash, never the password: basalt-secureboot hands it to
+		// mokutil --hash-file through a file under /run it removes again.
+		return []runner.Command{
+			{Argv: []string{"basalt-secureboot", "enroll-mok", "--yes", "--password-hash=" + p["hash"]},
+				Description: "ask shim to enroll the Basalt kernel module CA at the next start: the MokManager screen asks to confirm it with the one-time password", Step: "queue"},
 		}, nil
 	case UpdateCheck:
 		// -y: dnf keeps the keys that check repository metadata in a
@@ -561,23 +694,31 @@ func (a Action) Commands() ([]runner.Command, error) {
 				Description: "install " + what + ", exactly the versions shown"},
 		}, nil
 	case UpdateRollback:
-		return []runner.Command{{Argv: []string{"basalt-rollback", "--yes", p["snapshot"]},
-			Description: "undo the update " + p["proposal"] + ": make snapshot " + p["snapshot"] + ", taken just before it, the root at the next boot (your files untouched)"}}, nil
+		argv := []string{"basalt-rollback", "--yes"}
+		if p["kernel"] != "" {
+			argv = append(argv, "--kernel", p["kernel"])
+		}
+		if p["relabel"] != "" {
+			argv = append(argv, "--relabel", p["relabel"])
+		}
+		return append(snapGuard(a.Kind, p), runner.Command{Argv: append(argv, p["snapshot"]),
+			Description: "undo the update " + p["proposal"] + ": make snapshot " + p["snapshot"] + ", taken just before it, the root at the next boot (your files untouched)",
+			Step:        "rollback"}), nil
 	case RepoEnable, RepoDisable:
 		var out []runner.Command
 		if p["definition"] == "install" {
 			out = append(out,
 				runner.Command{Argv: []string{"dnf", "-y", "install", sources.NonfreeReleasePkg},
-					Description: "install the definition of the basalt-nonfree channels (they come off)"},
+					Description: "install the definition of the basalt-nonfree channels (they come off)", Step: "definition"},
 				runner.Command{Argv: []string{"dnf", "-y", "upgrade", sources.NonfreeReleasePkg},
-					Description: "bring that definition up to date (it gains the testing channel)"})
+					Description: "bring that definition up to date (it gains the testing channel)", Step: "definition"})
 		}
 		val, verb := "1", "turn the "+p["repo"]+" channel on"
 		if a.Kind == RepoDisable {
 			val, verb = "0", "turn the "+p["repo"]+" channel off"
 		}
 		return append(out, runner.Command{Argv: []string{"dnf", "config-manager", "setopt", p["repo"] + ".enabled=" + val},
-			Description: verb}), nil
+			Description: verb, Step: "channel"}), nil
 	case SourceAdd:
 		sp := sources.FromMap(p)
 		return []runner.Command{{Argv: sp.Argv(),
@@ -724,6 +865,15 @@ func (a Action) Verify(since time.Time) []Check {
 				}
 				return false, "default subvolume is still the running root"
 			}}}
+	case SnapshotCreate:
+		return []Check{{Description: "a snapshot taken by hand is listed: " + p["description"],
+			Func: func(ctx context.Context, r runner.Reader) (bool, string) {
+				res := r.Read(ctx, "snapper", "--no-dbus", "--iso", "-c", "root", "--csvout", "list", "--columns", "number,date,userdata,description")
+				if n, ok := NewManualSnapshot(res.Out, p["description"], since); ok {
+					return true, "snapshot " + strconv.Itoa(n)
+				}
+				return false, "no snapshot with this description was taken by this request"
+			}}}
 	case SnapshotDelete:
 		return []Check{{Description: "deleted subvolumes cleaned up (space released)", Argv: []string{"btrfs", "subvolume", "sync", "/"}},
 			{Description: "snapshot " + p["snapshot"] + " is gone",
@@ -738,12 +888,31 @@ func (a Action) Verify(since time.Time) []Check {
 	case DriverInstall:
 		pkg := driverPackages[p["variant"]]
 		return []Check{
-			{Description: "the basalt-nonfree repository is on", Argv: []string{"dnf", "repo", "list", "--enabled"}, Want: []string{"basalt-nonfree"}},
+			{Description: "the " + DriverChannel(p) + " repository is on", Argv: []string{"dnf", "repo", "list", "--enabled"}, Want: []string{DriverChannel(p)}},
 			{Description: pkg + " is installed", Argv: []string{"rpm", "-q", pkg}},
 			{Description: "nouveau is off from the next start", Argv: []string{"modprobe", "-c"}, Want: []string{"blacklist nouveau"}},
 			{Description: "an installed kernel has the signed NVIDIA module", Argv: []string{"basalt-nvidia", "status", "--json"}, Absent: []string{`"kernels_with_module":""`}},
 			{Description: "the next start is a trial of the NVIDIA driver", Argv: []string{"basalt-nvidia", "status", "--json"}, Want: []string{`"mode":"trial"`}},
 		}
+	case DriverRemove:
+		pkg := driverPackages[p["variant"]]
+		return []Check{
+			{Description: pkg + " is not installed", Func: func(ctx context.Context, r runner.Reader) (bool, string) {
+				res := r.Read(ctx, "rpm", "-q", pkg, "basalt-nvidia")
+				return res.Code != 0 && !strings.Contains(res.Out, pkg+"-") && !strings.Contains(res.Out, "basalt-nvidia-"), firstLine(res.Out)
+			}},
+			{Description: "nouveau is used again from the next start", Argv: []string{"modprobe", "-c"}, Absent: []string{"blacklist nouveau"}},
+		}
+	case MOKEnroll:
+		return []Check{{Description: "the Basalt kernel module CA waits for its confirmation at the next start",
+			Func: func(ctx context.Context, r runner.Reader) (bool, string) {
+				cn := CertCN(r.Read(ctx, "openssl", "x509", "-inform", "DER", "-in", ModuleCAFile, "-noout", "-subject").Out)
+				res := r.Read(ctx, "mokutil", "--list-new")
+				if cn != "" && strings.Contains(res.Out, cn) {
+					return true, cn
+				}
+				return false, firstLine(res.Out)
+			}}}
 	case UpdateCheck:
 		return nil
 	case UpdateInstall:
@@ -943,9 +1112,182 @@ func (a Action) Describe() string {
 	if err != nil {
 		return a.Kind + " (invalid: " + err.Error() + ")"
 	}
-	parts := make([]string, len(cmds))
-	for i, c := range cmds {
-		parts[i] = c.Description
+	// The guard step checks, it changes nothing: titles say the change.
+	parts := make([]string, 0, len(cmds))
+	for _, c := range cmds {
+		if c.Step != "guard" {
+			parts = append(parts, c.Description)
+		}
 	}
 	return strings.Join(parts, "; ")
+}
+
+// CheckSnapshotDescription validates the description of a snapshot taken
+// by hand (snapshot.create): letters, digits, spaces and common
+// punctuation, 1 to 80 characters, not starting with a dash. It reaches
+// snapper as one argument, never through a shell.
+func CheckSnapshotDescription(d string) error {
+	if !utf8.ValidString(d) || d == "" || strings.TrimSpace(d) != d {
+		return errors.New("description: empty, not valid text, or starts or ends with a space")
+	}
+	if utf8.RuneCountInString(d) > 80 {
+		return errors.New("description: longer than 80 characters")
+	}
+	if strings.HasPrefix(d, "-") {
+		return errors.New("description: may not start with a dash")
+	}
+	for _, r := range d {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == ' ' || strings.ContainsRune(".,:;()'!?-_/+#&@", r) {
+			continue
+		}
+		return fmt.Errorf("description: %q is not allowed", r)
+	}
+	return nil
+}
+
+// Parameters of snapshot.rollback and snapshot.delete as the Snapshots
+// page stores them: id (the snapshot's identity, N@YYYYMMDDhhmmss@UUID:
+// snapper reuses numbers), until (the proposal's expiry, Unix seconds),
+// kernel (the kernel a rollback starts), relabel (a rollback across SELinux
+// policies relabels the data volumes at the next start), role (the
+// snapshot the update's undo or the NVIDIA driver's rollback needs).
+var (
+	reSnapID    = regexp.MustCompile(`^([1-9][0-9]{0,6})@[0-9]{14}@[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	reUnix      = regexp.MustCompile(`^[1-9][0-9]{9,11}$`)
+	reKernelRel = regexp.MustCompile(`^[0-9][0-9A-Za-z._+-]{0,100}$`)
+)
+
+var reRelabel = regexp.MustCompile(`^/(var|srv)(/[A-Za-z0-9._+@-]+)*(:/(var|srv)(/[A-Za-z0-9._+@-]+)*)*$`)
+
+func snapGuardParams(kind string, p map[string]string) error {
+	if id := p["id"]; id != "" {
+		m := reSnapID.FindStringSubmatch(id)
+		if m == nil || m[1] != p["snapshot"] {
+			return fmt.Errorf("snapshot identity %q does not name snapshot %s", id, p["snapshot"])
+		}
+	}
+	if u := p["until"]; u != "" && !reUnix.MatchString(u) {
+		return fmt.Errorf("until %q", u)
+	}
+	if kind == SnapshotRollback {
+		if k := p["kernel"]; k != "" && !reKernelRel.MatchString(k) {
+			return fmt.Errorf("kernel %q is not a kernel release", k)
+		}
+		if r := p["relabel"]; r != "" && (!reRelabel.MatchString(r) || strings.Contains(r, "..")) {
+			return fmt.Errorf("relabel %q: data volumes under /var or /srv, separated by colons", r)
+		}
+	}
+	if kind == SnapshotDelete {
+		if r := p["role"]; r != "" && r != "undo" && r != "driver" && r != "unfinished" {
+			return fmt.Errorf("role %q", r)
+		}
+	}
+	return nil
+}
+
+// ManualLimit is how many snapshots taken by hand may exist at a time.
+const ManualLimit = 10
+
+// IdentityRequired are the kinds a stored proposal must name by identity
+// and expiry: whatever made the proposal (Settings, the command line, a
+// diagnosis, an MCP client through basalt confirm), they pass the guard.
+func IdentityRequired(kind string) bool {
+	return kind == SnapshotRollback || kind == SnapshotDelete || kind == UpdateRollback
+}
+
+// ErrNoIdentity: a rollback or delete stored without the snapshot's
+// identity (an older version stored it): it is never applied.
+var ErrNoIdentity = errors.New("stored without the snapshot's identity and expiry (by an older version): nothing was changed; ask again")
+
+// snapGuard is the first step of every snapshot rollback, delete and
+// update undo, and of a snapshot taken by hand: basalt snapshots guard
+// checks, when the proposal is applied, that nothing changes the installed
+// system (a package transaction, an update prepared for the next start),
+// that the proposal has not expired, that the snapshot is still the one it
+// names and still has the role it had (a delete), and that fewer than
+// ManualLimit snapshots taken by hand exist (a create).
+func snapGuard(kind string, p map[string]string) []runner.Command {
+	argv := []string{"basalt", "snapshots", "guard", "--idle"}
+	if p["until"] != "" {
+		argv = append(argv, "--until", p["until"])
+	}
+	desc := ""
+	switch kind {
+	case SnapshotCreate:
+		argv = append(argv, "--manual-below", strconv.Itoa(ManualLimit))
+		desc = fmt.Sprintf("check that the request has not expired, fewer than %d snapshots taken by hand exist, and no package change is running", ManualLimit)
+	case SnapshotDelete:
+		role := p["role"]
+		if role == "" {
+			role = "none"
+		}
+		// A preview (not stored yet) has no identity: proposal.Validate
+		// never stores or applies one without it.
+		if p["id"] != "" {
+			argv = append(argv, "--id", p["id"], "--role", role)
+		}
+		desc = "check that snapshot " + p["snapshot"] + " is still the one shown, with the same role, the request has not expired, and no package change is running"
+	default:
+		if p["id"] != "" {
+			argv = append(argv, "--id", p["id"])
+		}
+		desc = "check that snapshot " + p["snapshot"] + " is still the one shown, the request has not expired, and no package change is running"
+	}
+	return []runner.Command{{Argv: argv, Description: desc, Step: "guard"}}
+}
+
+// NewManualSnapshot finds, in `snapper --csvout list --columns
+// number,date,userdata,description`, the snapshot taken by hand with this
+// description at or after since (snapper's dates are local time, to the
+// second): an older one with the same description is not this request's.
+func NewManualSnapshot(csv, desc string, since time.Time) (int, bool) {
+	for _, l := range strings.Split(csv, "\n") {
+		f := strings.SplitN(l, ",", 4)
+		if len(f) < 4 || !strings.Contains(f[2], "basalt=manual") || strings.Trim(f[3], `"`) != desc {
+			continue
+		}
+		n, err := strconv.Atoi(f[0])
+		if err != nil {
+			continue
+		}
+		t, err := parseSnapperDate(f[1])
+		if err != nil || t.Before(since.Truncate(time.Second)) {
+			continue
+		}
+		return n, true
+	}
+	return 0, false
+}
+
+func parseSnapperDate(s string) (time.Time, error) {
+	s = strings.Trim(s, `"`)
+	for _, layout := range []string{"2006-01-02 15:04:05", "Mon 02 Jan 2006 03:04:05 PM MST", "Mon Jan  2 15:04:05 2006", time.RFC3339} {
+		if t, err := time.ParseInLocation(layout, s, time.Local); err == nil {
+			return t, nil
+		}
+	}
+	return time.Time{}, fmt.Errorf("date %q", s)
+}
+
+// StepKey names the step of a running apply whose description is what:
+// "snapshot" and "checks" (the applier's own steps), or the Step of the
+// action's command with that description: what the command is for, named
+// where Commands builds it, never taken from its position (a guard step
+// before a rollback does not shift the others). "" when unknown. The
+// desktop words each key in the person's language and shows the English
+// description otherwise.
+func StepKey(a Action, what string) string {
+	if what == "snapshot" || what == "checks" {
+		return what
+	}
+	cmds, err := a.Commands()
+	if err != nil {
+		return ""
+	}
+	for _, c := range cmds {
+		if c.Description == what {
+			return c.Step
+		}
+	}
+	return ""
 }

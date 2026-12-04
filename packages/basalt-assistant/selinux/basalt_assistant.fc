@@ -4,6 +4,7 @@
 /usr/libexec/basalt-assistant/basalt-apply-exec	--	gen_context(system_u:object_r:basalt_apply_exec_t,s0)
 
 /var/lib/basalt-assistant(/.*)?			gen_context(system_u:object_r:basalt_assistant_var_lib_t,s0)
+/var/lib/basalt-assistant-reports(/.*)?		gen_context(system_u:object_r:basalt_assistant_report_t,s0)
 /var/log/basalt-assistant(/.*)?			gen_context(system_u:object_r:basalt_assistant_log_t,s0)
 /etc/basalt/assistant\.conf		--	gen_context(system_u:object_r:basalt_assistant_conf_t,s0)
 

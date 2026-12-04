@@ -9,6 +9,7 @@ Waiting for confirmation as root, found by the background service on 2026-10-04 
 Suggested change (a hint, not yet a proposal you can apply)
   Why: snapshot 41 was taken just before the failed transaction "dnf install
   basalt-lab-postfail".
+  $ basalt snapshots guard --idle
   $ basalt-rollback --yes 41
 
 Next step

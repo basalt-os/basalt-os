@@ -1,0 +1,48 @@
+#!/bin/sh
+# Rebuild the initramfs images that carry the Basalt boot splash.
+#
+# The splash (its script, images and the dracut drop-in of
+# plymouth-theme-basalt) is copied into each initramfs when dracut builds
+# it, and the passphrase prompt of an encrypted disk is drawn from that
+# copy. A package update alone changes only /usr, so plymouth-theme-basalt
+# runs this after an update (%posttrans) and the new splash shows at the
+# next boot instead of after the next kernel update.
+#
+#   basalt-plymouth-initrd           rebuild when the theme in use is basalt or basalt-<lang>
+#   basalt-plymouth-initrd --force   rebuild whatever the theme in use
+#
+# It rebuilds /boot/initramfs-<version>.img of every installed kernel
+# (Fedora's layout), not the rescue image. Run as root.
+set -u
+me=basalt-plymouth-initrd
+
+if [ "${1:-}" != --force ]; then
+    theme=$(plymouth-set-default-theme 2>/dev/null || true)
+    case "$theme" in
+        basalt | basalt-*) ;;
+        *)
+            echo "$me: the boot splash theme is '$theme', not basalt; nothing to rebuild"
+            exit 0
+            ;;
+    esac
+fi
+if ! command -v dracut >/dev/null 2>&1; then
+    echo "$me: dracut is not installed; nothing to rebuild"
+    exit 0
+fi
+
+status=0
+for img in /boot/initramfs-*.img; do
+    [ -e "$img" ] || continue
+    kver=${img#/boot/initramfs-}
+    kver=${kver%.img}
+    case "$kver" in 0-rescue-*) continue ;; esac
+    # Only kernels still installed (kdump images and leftovers have no modules).
+    [ -d "/usr/lib/modules/$kver/kernel" ] || continue
+    echo "$me: rebuilding the initramfs of $kver for the boot splash"
+    if ! dracut -f --kver "$kver" "$img"; then
+        echo "$me: dracut failed for $kver; run as root: dracut -f --kver $kver" >&2
+        status=1
+    fi
+done
+exit $status

@@ -102,3 +102,33 @@ func TestOSReleaseFedoraRelease(t *testing.T) {
 		}
 	}
 }
+
+// ttyS0 exists on every PC (the 8250 driver registers four ports); only a
+// UART type other than 0 means there is a serial port behind it.
+func TestSerialUART(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, s string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	for _, c := range []struct {
+		name, content string
+		want          bool
+	}{
+		{"laptop", "0\n", false},       // PORT_UNKNOWN: no hardware
+		{"qemu", "4\n", true},          // 16550A
+		{"pc-com1", "4", true},         // a real COM port
+		{"garbage", "serial\n", false}, // not a number
+		{"empty", "", false},
+	} {
+		if got := SerialUART(write(c.name, c.content)); got != c.want {
+			t.Errorf("%s (%q): %v, want %v", c.name, c.content, got, c.want)
+		}
+	}
+	if SerialUART(filepath.Join(dir, "missing")) {
+		t.Error("a missing type file reads as a UART")
+	}
+}

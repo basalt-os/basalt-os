@@ -36,6 +36,7 @@ import (
 	"github.com/basalt-os/basalt-os/packages/basalt-installer/internal/engine"
 	"github.com/basalt-os/basalt-os/packages/basalt-installer/internal/i18n"
 	"github.com/basalt-os/basalt-os/packages/basalt-installer/internal/othersys"
+	"github.com/basalt-os/basalt-os/packages/basalt-installer/internal/rtc"
 	"github.com/basalt-os/basalt-os/packages/basalt-installer/internal/plan"
 	"github.com/basalt-os/basalt-os/packages/basalt-installer/internal/probe"
 	"github.com/basalt-os/basalt-os/packages/basalt-installer/internal/session"
@@ -63,6 +64,11 @@ Usage:
   basalt-installer other-systems --out FILE [--work DIR] DEV=FSUUID[:skip,...]...
                                                      search EFI system partitions (read-only) for other
                                                      systems' boot loaders; write GRUB menu entries
+  basalt-installer boot-entry --disk D --part N --label L --loader P
+                                                     add a firmware boot entry unless the same one is
+                                                     there (a reinstall over the same ESP)
+  basalt-installer clock-from-rtc --zone ZONE         set this system's clock from a hardware clock that
+                                                     holds local time in ZONE (next to Windows)
   basalt-installer log verify FILE                   check an install log's hash chain
   basalt-installer version
 `
@@ -94,6 +100,10 @@ func main() {
 		err = cmdFacts()
 	case "other-systems":
 		err = cmdOtherSystems(os.Args[2:])
+	case "boot-entry":
+		err = cmdBootEntry(os.Args[2:])
+	case "clock-from-rtc":
+		err = cmdClockFromRTC(os.Args[2:])
 	case "client":
 		err = cmdClient(os.Args[2:])
 	case "log":
@@ -385,6 +395,7 @@ func cmdPlan(args []string) error {
 				return err
 			}
 			f = &facts
+			session.PickReplacedESP(context.Background(), &p, f)
 		}
 		is := plan.Validate(p, f, "/usr/share/zoneinfo")
 		for _, i := range is {
@@ -418,6 +429,8 @@ func cmdPlan(args []string) error {
 			}
 		} else if f, err = (probe.Prober{}).Probe(context.Background()); err != nil {
 			return err
+		} else {
+			session.PickReplacedESP(context.Background(), &p, &f)
 		}
 		is := plan.Validate(p, &f, "")
 		for _, i := range is {
@@ -450,6 +463,77 @@ func cmdFacts() error {
 	}
 	b, _ := json.MarshalIndent(f, "", "  ")
 	fmt.Println(string(b))
+	return nil
+}
+
+// cmdBootEntry is the install step that adds the firmware boot entry. When
+// an entry with the same label already starts the same loader from the
+// same partition (an installation over a half-finished one that reuses its
+// ESP), it is kept and no duplicate is added. Entries are only ever added:
+// none is deleted or reordered.
+func cmdBootEntry(args []string) error {
+	fs := flag.NewFlagSet("boot-entry", flag.ContinueOnError)
+	disk := fs.String("disk", "", "disk of the EFI system partition")
+	part := fs.Int("part", 0, "partition number of the EFI system partition")
+	label := fs.String("label", "", "entry label")
+	loader := fs.String("loader", "", `loader path on the ESP (\EFI\fedora\shimx64.efi)`)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *disk == "" || *part <= 0 || *label == "" || *loader == "" {
+		return errors.New("boot-entry: --disk, --part, --label and --loader are required")
+	}
+	dev := steps.PartitionPath(*disk, *part)
+	uuid, err := exec.Command("blkid", "-s", "PARTUUID", "-o", "value", dev).Output()
+	if err != nil {
+		return fmt.Errorf("boot-entry: PARTUUID of %s: %v", dev, err)
+	}
+	cur, err := exec.Command("efibootmgr", "-v").Output()
+	if err != nil {
+		return fmt.Errorf("boot-entry: efibootmgr -v: %v", err)
+	}
+	if n := othersys.FindBootEntry(string(cur), *label, strings.TrimSpace(string(uuid)), *loader); n != "" {
+		fmt.Printf("Boot%s %q already starts %s from %s: kept, no duplicate added\n", n, *label, *loader, dev)
+		return nil
+	}
+	cmd := exec.Command("efibootmgr", "--create", "--disk", *disk, "--part", fmt.Sprint(*part), "--label", *label, "--loader", *loader)
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	return cmd.Run()
+}
+
+// cmdClockFromRTC is the install step that sets the live system's clock from
+// a hardware clock that holds local time (Windows on the machine): the live
+// system took it for UTC and is off by the zone's offset, which makes dnf
+// refuse repository signatures from the last hours when the zone is west
+// of UTC. Only the system clock is set; the hardware clock is not written.
+func cmdClockFromRTC(args []string) error {
+	fs := flag.NewFlagSet("clock-from-rtc", flag.ContinueOnError)
+	zone := fs.String("zone", "", "the time zone the hardware clock keeps (America/Sao_Paulo)")
+	dir := fs.String("rtc", rtc.DefaultDir, "the hardware clock's sysfs directory")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	loc, err := time.LoadLocation(*zone)
+	if *zone == "" || err != nil {
+		return fmt.Errorf("clock-from-rtc: time zone %q: %v", *zone, err)
+	}
+	hw, err := rtc.ReadLocal(*dir, loc)
+	if err != nil {
+		return fmt.Errorf("clock-from-rtc: %v", err)
+	}
+	now := time.Now()
+	diff := hw.Sub(now).Round(time.Second)
+	fmt.Printf("the hardware clock reads %s (%s), %s UTC; this system's clock reads %s UTC\n",
+		hw.Format("2006-01-02 15:04:05"), *zone, hw.UTC().Format("2006-01-02 15:04:05"), now.UTC().Format("2006-01-02 15:04:05"))
+	if diff > -2*time.Second && diff < 2*time.Second {
+		fmt.Println("the clock is right; nothing to change")
+		return nil
+	}
+	tv := syscall.NsecToTimeval(hw.UnixNano())
+	if err := syscall.Settimeofday(&tv); err != nil {
+		return fmt.Errorf("clock-from-rtc: set the clock: %v", err)
+	}
+	fmt.Printf("this system's clock moved by %s\n", diff)
 	return nil
 }
 
@@ -550,6 +634,7 @@ repos:
   third_party:
     tui_tools: false      # tui-tools: third-party repository signed by a separate key (opt-in)
 assistant: true
+# serial_console: true   # unset: servers yes, a desktop only with a serial port (ttyS0 a UART)
 finish: reboot            # reboot | poweroff | none
 `
 }

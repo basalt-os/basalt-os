@@ -1,0 +1,74 @@
+#!/usr/bin/python3 -I
+# Snapshot of the public Piper voice catalog (rhasspy/piper-voices on
+# Hugging Face) at one pinned revision, for Settings, Voice, "Add a voice":
+# the index (voices.json, as published, checked against its SHA-256) and
+# the model card of every voice (MODEL_CARD, as published, each checked
+# against the size and MD5 the index gives for it). The desktop lists the
+# catalog and shows each voice's license and dataset from these files,
+# with no network; only the voice a person chooses and confirms is
+# downloaded, for them only (basalt-shell, basalt-voice-get). No voice is
+# part of the snapshot.
+#
+#   piper-catalog REVISION SHA256 OUT_DIR
+#
+# Writes OUT_DIR/voices.json, OUT_DIR/model-cards.json ({"key": "text"})
+# and OUT_DIR/REVISION ("rhasspy/piper-voices REVISION SHA256").
+import hashlib
+import json
+import os
+import sys
+import time
+import urllib.parse
+import urllib.request
+
+REPO = "rhasspy/piper-voices"
+BASE = "https://huggingface.co/" + REPO + "/resolve/"
+
+
+def get(url, tries=4):
+    """Download url (https only) and return its bytes."""
+    if not url.startswith("https://huggingface.co/"):
+        raise SystemExit("piper-catalog: refusing " + url)
+    for i in range(tries):
+        try:
+            with urllib.request.urlopen(url, timeout=30) as r:
+                return r.read()
+        except OSError as e:
+            if i == tries - 1:
+                raise SystemExit("piper-catalog: %s: %s" % (url, e))
+            time.sleep(2 * (i + 1))
+    return b""
+
+
+def main():
+    if len(sys.argv) != 4:
+        raise SystemExit("usage: piper-catalog REVISION SHA256 OUT_DIR")
+    rev, want, out = sys.argv[1:]
+    if len(rev) != 40 or len(want) != 64:
+        raise SystemExit("piper-catalog: REVISION is a 40-hex commit, SHA256 64 hex")
+    index = get(BASE + rev + "/voices.json")
+    if hashlib.sha256(index).hexdigest() != want:
+        raise SystemExit("piper-catalog: voices.json checksum mismatch")
+    voices = json.loads(index)
+    cards = {}
+    for key in sorted(voices):
+        for path, f in voices[key].get("files", {}).items():
+            if not path.endswith("/MODEL_CARD"):
+                continue
+            body = get(BASE + rev + "/" + urllib.parse.quote(path))
+            if len(body) != f["size_bytes"] or hashlib.md5(body).hexdigest() != f["md5_digest"]:
+                raise SystemExit("piper-catalog: %s: model card does not match the index" % key)
+            cards[key] = body.decode("utf-8")
+    os.makedirs(out, exist_ok=True)
+    with open(os.path.join(out, "voices.json"), "wb") as w:
+        w.write(index)
+    with open(os.path.join(out, "model-cards.json"), "w", encoding="utf-8") as w:
+        json.dump(cards, w, ensure_ascii=False, sort_keys=True, indent=0)
+        w.write("\n")
+    with open(os.path.join(out, "REVISION"), "w") as w:
+        w.write("%s %s %s\n" % (REPO, rev, want))
+    print("piper-catalog: %d voices, %d model cards, revision %s" % (len(voices), len(cards), rev[:12]))
+
+
+if __name__ == "__main__":
+    main()

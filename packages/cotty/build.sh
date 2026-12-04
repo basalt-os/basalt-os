@@ -8,7 +8,8 @@
 #
 # COTTY_SRC=DIR|BUNDLE builds offline from a local clone or a git bundle
 # instead of fetching (the pinned commit must be there; COTTY_COMMIT_OVERRIDE
-# changes the pin). Neither is allowed in a release build. The Go modules
+# changes the pin; COTTY_VERSION_OVERRIDE replaces the snapshot version, for
+# development builds). None of them is allowed in a release build. The Go modules
 # are vendored in the container (go mod vendor, checked against go.sum) into
 # a second source archive, so rpmbuild runs without network.
 #
@@ -29,12 +30,12 @@ trap 'sudo rm -rf "$work"' EXIT
 mkdir -p "$work/SPECS"
 cotty_fetch "$work"
 cp -p "$pkg/cotty.spec" "$work/SPECS/"
-cp -p "$pkg/third-party-licenses.sh" "$work/SOURCES/"
+cp -p "$pkg/third-party-licenses.sh" "$pkg/org.openbasalt.cotty.metainfo.xml.in" "$work/SOURCES/"
 
 tarball="$(go_toolchain)"
 log "cotty $COTTY_VERSION (commit ${COTTY_COMMIT:0:12}) in $FEDORA_IMAGE (Go $GO_VERSION)"
 in_fedora -v "$work:/rpmbuild" -v "$tarball:/go.tar.gz:ro" -e VER="$COTTY_VERSION" -e EPOCH="$COTTY_EPOCH" -e COMMIT="$COTTY_COMMIT" "$FEDORA_IMAGE" bash -euc '
-  dnf -q -y install rpm-build systemd-rpm-macros tar gzip >/dev/null 2>&1 ||
+  dnf -q -y install rpm-build systemd-rpm-macros tar gzip appstream >/dev/null 2>&1 ||
     { echo "dnf install failed"; exit 1; }
   tar -C /opt -xzf /go.tar.gz
   export PATH=/opt/go/bin:$PATH GOTOOLCHAIN=local

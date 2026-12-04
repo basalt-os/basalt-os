@@ -1,0 +1,125 @@
+#!/usr/bin/bash
+# One-time repair of the desktop's kernel command line on a machine
+# without a serial port (basalt-release %posttrans).
+#
+# basalt-installer up to 0.2.6 put console=ttyS0,115200n8 on the command
+# line of every desktop install. On a machine without a UART (most
+# laptops) systemd then starts a serial login on ttyS0 that fails at once
+# and restarts every 10 seconds, all day, each time with journal lines.
+# The installer now adds it only when the machine has a serial port; this
+# script takes it off systems installed before.
+#
+# It changes something only when all of this holds:
+#   - the system is the desktop edition (os-release VARIANT_ID=desktop);
+#     servers keep their serial console (consoles over a BMC);
+#   - ttyS0 is not a UART (/sys/class/tty/ttyS0/type is 0 or missing);
+#   - the argument is exactly the installer's, console=ttyS0,115200n8.
+# It removes that one argument and nothing else from /etc/kernel/cmdline
+# (new kernels), GRUB_CMDLINE_LINUX in /etc/default/grub (grub2-mkconfig),
+# the options lines of the boot entries in /boot/loader/entries and
+# kernelopts in the GRUB environment block when it is there. Running it
+# again changes nothing; it records that it ran and never runs twice, so
+# an administrator who puts the argument back keeps it. It always exits
+# 0: a package transaction never fails because of it.
+#
+# Test hooks: BASALT_ROOT (a fixture tree instead of /), BASALT_SYSTEMCTL,
+# BASALT_GRUB_EDITENV, BASALT_NO_LOGGER=1.
+set -u
+
+root=${BASALT_ROOT:-}
+arg=console=ttyS0,115200n8
+state=$root/var/lib/basalt-release
+marker=$state/serial-console-repair.done
+systemctl_cmd=${BASALT_SYSTEMCTL:-systemctl}
+editenv=${BASALT_GRUB_EDITENV:-grub2-editenv}
+
+log() {
+  echo "basalt-release: $*"
+  if [ -z "${BASALT_NO_LOGGER:-}" ] && command -v logger >/dev/null 2>&1; then
+    logger -t basalt-release -- "$*" 2>/dev/null || :
+  fi
+}
+
+done_mark() {
+  mkdir -p "$state" 2>/dev/null && printf '%s\n' "$1" >"$marker" 2>/dev/null
+  :
+}
+
+# The substitutions that remove every exact occurrence of the argument,
+# with the blank before it (or after it when it comes first: the start of
+# the line, of an options line, of GRUB_CMDLINE_LINUX="..." or of
+# kernelopts=), leaving every other character of the line as it was. A
+# longer word that only starts or ends like it is not touched.
+strip_exprs=(-e ':a'
+  -e "s/([[:space:]])$arg([[:space:]]|\"|\$)/\\2/"
+  -e "s/^((options|GRUB_CMDLINE_LINUX=\"|kernelopts=)[[:space:]]*)?$arg([[:space:]]+|(\")|\$)/\\1\\4/"
+  -e 'ta')
+
+strip() { sed -E "${strip_exprs[@]}"; }
+
+# edit FILE SELECT: strip the argument from the lines of FILE that match
+# the extended regular expression SELECT; the file is rewritten only when
+# a line changes, keeping its mode, owner and SELinux label (sed -i).
+edit() {
+  local f=$1 sel=$2 before
+  [ -f "$f" ] || return 0
+  before=$(grep -E "$sel" "$f" 2>/dev/null) || return 0
+  [ "$(printf '%s\n' "$before" | strip)" != "$before" ] || return 0
+  if sed -i -E -e "/$sel/{" "${strip_exprs[@]}" -e '}' "$f" 2>/dev/null; then
+    log "removed $arg from ${f#"$root"} (this machine has no serial port)"
+    changed=1
+  else
+    log "could not edit ${f#"$root"}; left as it was"
+  fi
+}
+
+[ -f "$marker" ] && exit 0
+
+variant=$(sed -n 's/^VARIANT_ID=//p' "$root/usr/lib/os-release" 2>/dev/null | tr -d '"')
+if [ "$variant" != desktop ]; then
+  # Not a desktop (yet): nothing to do now, look again on the next update.
+  exit 0
+fi
+
+type=$(cat "$root/sys/class/tty/ttyS0/type" 2>/dev/null || echo 0)
+type=${type//[[:space:]]/}
+if [ "${type:-0}" != 0 ]; then
+  done_mark "kept: ttyS0 is a serial port (type $type)"
+  exit 0
+fi
+
+changed=0
+edit "$root/etc/kernel/cmdline" '.'
+edit "$root/etc/default/grub" '^GRUB_CMDLINE_LINUX="'
+for e in "$root"/boot/loader/entries/*.conf; do
+  [ -f "$e" ] || continue
+  edit "$e" '^options[[:space:]]'
+done
+
+# Older boot entries read $kernelopts from the GRUB environment block,
+# a fixed-size file only grub2-editenv may write.
+env=$root/boot/grub2/grubenv
+if [ -f "$env" ] && command -v "$editenv" >/dev/null 2>&1; then
+  opts=$("$editenv" "$env" list 2>/dev/null | sed -n 's/^kernelopts=//p')
+  new=$(printf '%s\n' "$opts" | strip)
+  if [ -n "$opts" ] && [ "$new" != "$opts" ]; then
+    if "$editenv" "$env" set "kernelopts=$new" 2>/dev/null; then
+      log "removed $arg from kernelopts in /boot/grub2/grubenv (this machine has no serial port)"
+      changed=1
+    else
+      log "could not edit kernelopts in /boot/grub2/grubenv; left as it was"
+    fi
+  fi
+fi
+
+if [ "$changed" = 1 ]; then
+  # The serial login of the running boot stops now; from the next start
+  # the kernel has no serial console and systemd starts none.
+  if [ -z "$root" ] && [ -d /run/systemd/system ]; then
+    "$systemctl_cmd" stop serial-getty@ttyS0.service >/dev/null 2>&1 || :
+  fi
+  done_mark "removed $arg: ttyS0 is not a serial port"
+else
+  done_mark "nothing to remove"
+fi
+exit 0

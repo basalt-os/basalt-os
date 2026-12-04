@@ -8,7 +8,7 @@ SHELL := /bin/bash
 S := scripts
 L := scripts/lab
 
-.PHONY: help rpms rpms-lab repo repo-verify iso-fetch iso all lint prompt-test upload-test clean \
+.PHONY: help rpms rpms-lab repo repo-verify iso-fetch iso all lint prompt-test upload-test appstream-test clean \
         lab-tools lab-keys lab-net lab-repo lab-repo-down lab-install lab-start lab-stop \
         lab-ssh lab-console lab-measure lab-sb-test lab-snapshot-test lab-rollback-test \
         lab-destroy lab-sb-keys lab-tang lab-mok-test lab-sb-custom-test lab-tang-test lab-kernels-test \
@@ -44,9 +44,9 @@ lint: ## Shell and Python syntax checks (shellcheck when installed)
 	          packages/basalt-snapshots/basalt-snapshots-setup packages/basalt-snapshots/basalt-rollback \
 	          packages/basalt-security/basalt-tpm packages/basalt-security/basalt-secureboot \
 	          packages/basalt-snapshots/42_basalt_snapshots packages/basalt-logos/06_basalt_theme \
-	          packages/basalt-logos/tree/usr/libexec/basalt/basalt-grub-theme-sync packages/basalt-audit-suite/basalt-audit-suite packages/basalt-audit-suite/build.sh; do bash -n "$$f" || exit 1; done
+	          packages/basalt-logos/tree/usr/libexec/basalt/basalt-grub-theme-sync packages/basalt-logos/tree/usr/libexec/basalt/basalt-plymouth-initrd packages/basalt-audit-suite/basalt-audit-suite packages/basalt-audit-suite/build.sh; do bash -n "$$f" || exit 1; done
 	@python3 -m py_compile $(L)/console-unlock.py $(L)/grub-console.py $(L)/mok-console.py $(L)/serial-watch.py && rm -rf $(L)/__pycache__
-	@if command -v shellcheck >/dev/null; then shellcheck -x -S warning $(S)/*.sh $(L)/*.sh packages/basalt-snapshots/basalt-snapshot-dnf packages/basalt-snapshots/basalt-snapshot-boot packages/basalt-snapshots/basalt-snapshots-setup packages/basalt-snapshots/basalt-rollback packages/basalt-security/basalt-tpm packages/basalt-security/basalt-secureboot packages/basalt-logos/06_basalt_theme packages/basalt-logos/tree/usr/libexec/basalt/basalt-grub-theme-sync packages/basalt-audit-suite/basalt-audit-suite packages/basalt-audit-suite/build.sh; else echo "shellcheck not installed, syntax only"; fi
+	@if command -v shellcheck >/dev/null; then shellcheck -x -S warning $(S)/*.sh $(L)/*.sh packages/basalt-snapshots/basalt-snapshot-dnf packages/basalt-snapshots/basalt-snapshot-boot packages/basalt-snapshots/basalt-snapshots-setup packages/basalt-snapshots/basalt-rollback packages/basalt-security/basalt-tpm packages/basalt-security/basalt-secureboot packages/basalt-logos/06_basalt_theme packages/basalt-logos/tree/usr/libexec/basalt/basalt-grub-theme-sync packages/basalt-logos/tree/usr/libexec/basalt/basalt-plymouth-initrd packages/basalt-audit-suite/basalt-audit-suite packages/basalt-audit-suite/build.sh; else echo "shellcheck not installed, syntax only"; fi
 	@if command -v ksvalidator >/dev/null; then ksvalidator -v F44 kickstart/basalt-server.ks; fi
 	@echo lint ok
 
@@ -55,6 +55,9 @@ prompt-test: ## Tests of basalt-prompt (colors, NO_COLOR, root, SSH, non-interac
 
 upload-test: ## Tests of scripts/release/upload.sh against a local fake S3 endpoint (needs the AWS CLI)
 	scripts/release/tests/upload-test.sh
+
+appstream-test: ## Tests of the AppStream metadata and scripts/release/appstream-catalog.sh (needs appstream-compose, createrepo_c, rpm-build)
+	scripts/release/tests/appstream-test.sh
 
 clean: ## Remove build outputs in this tree
 	rm -rf build
@@ -145,7 +148,7 @@ ci-boot-test: ## Install a test ISO in QEMU/KVM (Secure Boot, swtpm) with throwa
 
 # --- system assistant (packages/basalt-assistant) -----------------------------------
 
-.PHONY: rpm-assistant assistant-test lab-assistant-test rpm-agent agent-test lab-agent-test rpm-llm rpm-swayfx rpm-voice llm-test models-test eval-rules eval-check lab-eval-capture
+.PHONY: rpm-assistant assistant-test lab-assistant-test rpm-agent agent-test lab-agent-test rpm-llm rpm-scenefx rpm-swayfx rpm-voice rpm-voice-piper llm-test models-test eval-rules eval-check lab-eval-capture
 
 rpm-assistant: ## Build only basalt-assistant (+ -selinux, source) into the RPM directory
 	packages/basalt-assistant/build.sh
@@ -202,11 +205,17 @@ lab-gate-test: ## Approval gate on a lab VM: requests, rules, locked actions, cl
 rpm-llm: ## Build basalt-llm (+ -selinux): llama.cpp server for the CPU, unit without network, SELinux domain (not in CI)
 	packages/basalt-llm/build.sh
 
+rpm-scenefx: ## Build scenefx: Fedora's scenefx plus upstream fixes not released yet, for swayfx (not in CI)
+	packages/scenefx/build.sh
+
 rpm-swayfx: ## Build swayfx: SwayFX (sway with corners, shadows, blur) for the desktop session (not in CI)
 	packages/swayfx/build.sh
 
 rpm-voice: ## Build basalt-voice: whisper.cpp speech to text for the CPU and the speech model download tool (not in CI)
 	packages/basalt-voice/build.sh
+
+rpm-voice-piper: ## Build basalt-voice-piper: the Piper text-to-speech program for the CPU (not in CI)
+	packages/basalt-voice-piper/build.sh
 
 llm-test: ## Unit tests of basalt-llm's model selection (MODEL=auto, aliases, unpublished models fail closed)
 	packages/basalt-llm/tests/select-test.sh

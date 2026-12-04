@@ -7,7 +7,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/i18n"
 	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/llm"
+	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/quick"
 	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/translate"
 )
 
@@ -21,6 +23,15 @@ func (a *app) ask(ctx context.Context) error {
 	text := strings.TrimSpace(strings.Join(a.o.args[1:], " "))
 	if text == "" {
 		return errors.New(`usage: basalt ask "REQUEST"`)
+	}
+	// The everyday questions (the time, the battery...) have fixed
+	// answers: no model is needed, and none is asked.
+	if ans, ok := quick.Ask(ctx, text, i18n.Local(), quickSources); ok {
+		if a.root {
+			_, _ = a.audit.Append("ask", "ask -> answer "+ans.Intent, map[string]any{"request": truncate(text, 300), "intent": ans.Intent})
+		}
+		fmt.Fprintln(a.out, ans.Text)
+		return nil
 	}
 	if !a.cfg.Translator {
 		return errors.New("asking in your own words is off. To turn it on: install basalt-llm, fetch a model (basalt-llm-fetch), start basalt-llm.service and set [translator] enabled = yes in /etc/basalt/assistant.conf")

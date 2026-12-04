@@ -4,7 +4,7 @@
 
 Name:           basalt-snapshots
 Version:        0.3.0
-Release:        1%{?dist}
+Release:        2%{?dist}
 Summary:        Snapshots of the root file system around every dnf transaction
 License:        Apache-2.0
 URL:            https://github.com/basalt-os/basalt-os
@@ -24,6 +24,9 @@ Source10:       snapshots.conf
 Source11:       basalt-initial-snapshot.service
 Source12:       basalt-snapshots-auto.service
 Source13:       80-basalt-snapshots.preset
+Source14:       basalt-boot-entry-check.service
+Source15:       basalt-rollback-pending.actions
+Source16:       basalt-rollback-pending
 
 BuildRequires:  systemd-rpm-macros
 Requires:       snapper
@@ -55,6 +58,8 @@ cp -p %{sources} .
 install -Dpm 0644 basalt-root %{buildroot}%{_datadir}/snapper/config-templates/basalt-root
 install -Dpm 0644 basalt-snapper.actions %{buildroot}%{_sysconfdir}/dnf/libdnf5-plugins/actions.d/basalt-snapper.actions
 install -Dpm 0755 basalt-snapshot-dnf %{buildroot}%{_libexecdir}/basalt/basalt-snapshot-dnf
+install -Dpm 0644 basalt-rollback-pending.actions %{buildroot}%{_sysconfdir}/dnf/libdnf5-plugins/actions.d/basalt-rollback-pending.actions
+install -Dpm 0755 basalt-rollback-pending %{buildroot}%{_libexecdir}/basalt/basalt-rollback-pending
 install -Dpm 0755 basalt-snapshot-boot %{buildroot}%{_bindir}/basalt-snapshot-boot
 install -Dpm 0755 basalt-snapshots-setup %{buildroot}%{_bindir}/basalt-snapshots-setup
 install -Dpm 0755 basalt-rollback %{buildroot}%{_bindir}/basalt-rollback
@@ -62,6 +67,7 @@ install -Dpm 0755 42_basalt_snapshots %{buildroot}%{_sysconfdir}/grub.d/42_basal
 install -Dpm 0644 basalt-snapshot-boot.service %{buildroot}%{_unitdir}/basalt-snapshot-boot.service
 install -Dpm 0644 basalt-initial-snapshot.service %{buildroot}%{_unitdir}/basalt-initial-snapshot.service
 install -Dpm 0644 basalt-snapshots-auto.service %{buildroot}%{_unitdir}/basalt-snapshots-auto.service
+install -Dpm 0644 basalt-boot-entry-check.service %{buildroot}%{_unitdir}/basalt-boot-entry-check.service
 install -Dpm 0644 80-basalt-snapshots.preset %{buildroot}%{_presetdir}/80-basalt-snapshots.preset
 install -Dpm 0644 snapper-cleanup-basalt.conf %{buildroot}%{_unitdir}/snapper-cleanup.service.d/basalt.conf
 install -Dpm 0644 snapshots.conf %{buildroot}%{_sysconfdir}/basalt/snapshots.conf
@@ -74,9 +80,25 @@ install -d licenses && install -pm 0644 LICENSE licenses/
 if [ $1 -gt 1 ] && [ ! -e %{_unitdir}/basalt-snapshots-auto.service ]; then
     mkdir -p /run/basalt-snapshots && touch /run/basalt-snapshots/preset-auto || :
 fi
+# The same for basalt-boot-entry-check.service on upgrades from versions
+# without it.
+if [ $1 -gt 1 ] && [ ! -e %{_unitdir}/basalt-boot-entry-check.service ]; then
+    mkdir -p /run/basalt-snapshots && touch /run/basalt-snapshots/preset-entry-check || :
+fi
 
 %post
-%systemd_post basalt-snapshot-boot.service basalt-initial-snapshot.service basalt-snapshots-auto.service
+%systemd_post basalt-snapshot-boot.service basalt-initial-snapshot.service basalt-snapshots-auto.service basalt-boot-entry-check.service
+if [ -e /run/basalt-snapshots/preset-entry-check ]; then
+    systemctl --no-reload preset basalt-boot-entry-check.service >/dev/null 2>&1 || :
+    rm -f /run/basalt-snapshots/preset-entry-check
+fi
+# The check runs when the unit stops (at shutdown): start it now on a
+# running system, so this shutdown is covered too.
+if [ -d /run/systemd/system ] && ! systemd-detect-virt -q --chroot 2>/dev/null &&
+    systemctl -q is-enabled basalt-boot-entry-check.service 2>/dev/null; then
+    systemctl daemon-reload >/dev/null 2>&1 || :
+    systemctl start basalt-boot-entry-check.service >/dev/null 2>&1 || :
+fi
 if [ -e /run/basalt-snapshots/preset-auto ]; then
     systemctl --no-reload preset basalt-snapshots-auto.service >/dev/null 2>&1 || :
     rm -f /run/basalt-snapshots/preset-auto
@@ -87,6 +109,9 @@ if [ $1 -gt 1 ] && [ -d /.snapshots ] && [ -d /boot/grub2 ]; then
 fi
 
 %posttrans
+# The first snapshot is kept out of snapper's number cleanup (older
+# versions created it with it).
+%{_bindir}/basalt-snapshots-setup --keep-initial || :
 # Installed on a running system that has no snapshots (a Fedora install
 # that got the Basalt packages afterwards): say so now, not only in the
 # journal at the next boot. The installer and the kickstart set snapshots
@@ -103,10 +128,10 @@ fi
 :
 
 %preun
-%systemd_preun basalt-snapshot-boot.service basalt-initial-snapshot.service basalt-snapshots-auto.service
+%systemd_preun basalt-snapshot-boot.service basalt-initial-snapshot.service basalt-snapshots-auto.service basalt-boot-entry-check.service
 
 %postun
-%systemd_postun basalt-snapshot-boot.service basalt-initial-snapshot.service basalt-snapshots-auto.service
+%systemd_postun basalt-snapshot-boot.service basalt-initial-snapshot.service basalt-snapshots-auto.service basalt-boot-entry-check.service
 if [ $1 -eq 0 ]; then
     rm -f /boot/grub2/basalt-snapshots.cfg || :
 fi
@@ -117,8 +142,10 @@ fi
 %dir %{_datadir}/snapper/config-templates
 %{_datadir}/snapper/config-templates/basalt-root
 %config(noreplace) %{_sysconfdir}/dnf/libdnf5-plugins/actions.d/basalt-snapper.actions
+%config(noreplace) %{_sysconfdir}/dnf/libdnf5-plugins/actions.d/basalt-rollback-pending.actions
 %dir %{_libexecdir}/basalt
 %{_libexecdir}/basalt/basalt-snapshot-dnf
+%{_libexecdir}/basalt/basalt-rollback-pending
 %{_bindir}/basalt-snapshot-boot
 %{_bindir}/basalt-snapshots-setup
 %{_bindir}/basalt-rollback
@@ -126,6 +153,7 @@ fi
 %{_unitdir}/basalt-snapshot-boot.service
 %{_unitdir}/basalt-initial-snapshot.service
 %{_unitdir}/basalt-snapshots-auto.service
+%{_unitdir}/basalt-boot-entry-check.service
 %{_presetdir}/80-basalt-snapshots.preset
 %dir %{_unitdir}/snapper-cleanup.service.d
 %{_unitdir}/snapper-cleanup.service.d/basalt.conf
@@ -133,6 +161,20 @@ fi
 %config(noreplace) %{_sysconfdir}/basalt/snapshots.conf
 
 %changelog
+* Fri Dec 04 2026 Basalt OS project <noreply@basalt-os.org> - 0.3.0-2
+- basalt-rollback: a kernel counts for a root only with its complete
+  modules and the modules the root's mounts need; everything that can
+  refuse (kernel, boot entry, free space, an update prepared for the next
+  start by dnf5 or PackageKit) runs before the default subvolume changes;
+  --kernel, --relabel and --check-boot-entry. Refused layouts are named
+  (top-level subvolume, rootflags=subvol, /boot inside the root's btrfs).
+- basalt-boot-entry-check.service runs that check at shutdown; the
+  libdnf5 actions hook basalt-rollback-pending stops package transactions
+  while a rollback waits or the system runs from a boot menu snapshot.
+- The first snapshot leaves snapper's number cleanup
+  (basalt-snapshots-setup --keep-initial, run on upgrade); the boot menu
+  only offers kernels with complete modules.
+
 * Wed Oct 07 2026 Basalt OS project <noreply@basalt-os.org> - 0.3.0-1
 - A system that got the Basalt packages after it was installed (plain
   Fedora) had no snapper configuration and nothing said so: dnf

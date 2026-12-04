@@ -7,6 +7,7 @@ Waiting for your decision, found by basalt on 2026-10-04 10:15 UTC
   from the next boot.
 
 What will run (exactly these commands, as root, in this order)
+  $ basalt snapshots guard --idle
   $ basalt-rollback --yes 52
 
 Risk: high (the whole system, but not your data, goes back to an earlier state
@@ -16,7 +17,7 @@ same way (basalt snapshots lists them).
 
 Next step
   Apply it:   sudo basalt apply p-1a2b3c
-              (without a prompt: sudo basalt apply p-1a2b3c --yes --confirm a57b8922)
+              (without a prompt: sudo basalt apply p-1a2b3c --yes --confirm 21bbbb0f)
   Ignore it:  sudo basalt ignore p-1a2b3c
 
 Evidence

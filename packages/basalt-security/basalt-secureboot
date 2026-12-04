@@ -5,10 +5,13 @@
 #                                        PK, KEK and db, enrolled and pending MOKs, kernel
 #                                        lockdown, module signature enforcement, Basalt
 #                                        module certificates in the kernel keyrings
-#   basalt-secureboot enroll-mok [--yes] [--password-file=FILE]
+#   basalt-secureboot enroll-mok [--yes] [--password-file=FILE | --password-hash=HASH]
 #                                        queue the Basalt module CA for shim's MOK list;
 #                                        confirm it on the console at the next boot
-#                                        (MokManager asks for the one-time password)
+#                                        (MokManager asks for the one-time password);
+#                                        HASH: its SHA-512 crypt hash instead (the system
+#                                        assistant's mok.enroll; a request still waiting
+#                                        for its confirmation is replaced)
 #   basalt-secureboot unenroll-mok [--yes] [--password-file=FILE]
 #   basalt-secureboot load-module-keys   add the Basalt module signing certificates to the
 #                                        kernel's secondary trusted keyring (run at boot
@@ -84,7 +87,7 @@ cmd_status() {
 }
 
 mok_request() {
-  local action="$1" pwfile="$2"
+  local action="$1" pwfile="$2" pwhash="${3:-}"
   is_der "$CA" || die "this build has no Basalt module CA (placeholder only)"
   local state; state="$(mokutil --test-key "$CA" 2>&1 || true)"
   if [[ "$action" == import && "$state" == *"already enrolled"* ]]; then echo "The Basalt module CA is already enrolled."; return 0; fi
@@ -96,7 +99,26 @@ mok_request() {
   echo "choose \"$( [[ "$action" == import ]] && echo 'Enroll MOK' || echo 'Delete MOK')\", Continue, Yes, type the password, Reboot."
   echo "Without that confirmation nothing changes."
   confirm
-  if [[ -n "$pwfile" ]]; then
+  if [[ -n "$pwhash" ]]; then
+    [[ "$action" == import ]] || die "--password-hash is for enroll-mok"
+    [[ "$pwhash" =~ ^\$6\$[./0-9A-Za-z]{8,16}\$[./0-9A-Za-z]{86}$ ]] || die "--password-hash is not a SHA-512 crypt hash"
+    # The CA still waiting for the console keeps its old password (mokutil
+    # skips a key already in the request): a new password replaces that
+    # request. Revoking drops the whole waiting request, which is why it
+    # happens only when the CA is in it, and never when another key waits
+    # in the same request (a key of akmods or of another vendor): that one
+    # would be dropped without a word.
+    local cn; cn="$(subject "$CA" | sed -n 's/.*CN *= *\([^,]*\).*/\1/p')"
+    if [[ "$state" == *"enrollment request"* ]] || { [[ -n "$cn" ]] && mokutil --list-new 2>/dev/null | grep -qF "$cn"; }; then
+      local others; others="$(mokutil --list-new 2>/dev/null | sed -n 's/^ *Subject: *//p' | { if [[ -n "$cn" ]]; then grep -vF "$cn"; else cat; fi; } | paste -sd ';' || true)"
+      [[ -z "$others" ]] || die "other keys wait for enrollment in the same request ($others): a new password would drop them. Confirm them at the next start first (or revoke them yourself with mokutil --revoke-import), then ask again"
+      mokutil --revoke-import >/dev/null 2>&1 || true
+    fi
+    local hf; hf="$(mktemp /run/basalt-secureboot-hash.XXXXXX)"
+    printf '%s\n' "$pwhash" >"$hf"
+    if ! mokutil --import "$CA" --hash-file "$hf" >/dev/null; then rm -f "$hf"; die "mokutil --import failed"; fi
+    rm -f "$hf"
+  elif [[ -n "$pwfile" ]]; then
     [[ -r "$pwfile" ]] || die "cannot read $pwfile"
     { head -1 "$pwfile"; head -1 "$pwfile"; } | mokutil "--$action" "$CA" >/dev/null
   else
@@ -124,18 +146,19 @@ cmd_load_module_keys() {
   return 0
 }
 
-yes=0 pwfile=""
+yes=0 pwfile="" pwhash=""
 cmd="${1:-status}"; [[ $# -gt 0 ]] && shift
 for a in "$@"; do
   case "$a" in
     --yes|-y) yes=1 ;;
     --password-file=*) pwfile="${a#*=}" ;;
+    --password-hash=*) pwhash="${a#*=}" ;;
     *) sed -n '2,16p' "$0"; exit 2 ;;
   esac
 done
 case "$cmd" in
   status) cmd_status ;;
-  enroll-mok) [[ $EUID -eq 0 ]] || die "run as root"; mok_request import "$pwfile" ;;
+  enroll-mok) [[ $EUID -eq 0 ]] || die "run as root"; mok_request import "$pwfile" "$pwhash" ;;
   unenroll-mok) [[ $EUID -eq 0 ]] || die "run as root"; mok_request delete "$pwfile" ;;
   load-module-keys) [[ $EUID -eq 0 ]] || die "run as root"; cmd_load_module_keys ;;
   -h|--help|help) sed -n '2,24p' "$0" ;;

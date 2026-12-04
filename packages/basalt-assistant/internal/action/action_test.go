@@ -20,7 +20,8 @@ func TestCommandsAreExact(t *testing.T) {
 			[]string{"setsebool -P httpd_can_network_connect on"}},
 		{Action{FileRestore, map[string]string{"path": "/etc/nginx/nginx.conf", "snapshot": "3"}},
 			[]string{"cp --preserve=mode,ownership,timestamps /.snapshots/3/snapshot/etc/nginx/nginx.conf /etc/nginx/nginx.conf", "restorecon -v /etc/nginx/nginx.conf"}},
-		{Action{SnapshotRollback, map[string]string{"snapshot": "12"}}, []string{"basalt-rollback --yes 12"}},
+		{Action{SnapshotRollback, map[string]string{"snapshot": "12", "id": "12@20261201100000@0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0", "until": "1800000000", "kernel": "6.19.10-300.fc44.x86_64"}},
+			[]string{"basalt snapshots guard --idle --until 1800000000 --id 12@20261201100000@0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0", "basalt-rollback --yes --kernel 6.19.10-300.fc44.x86_64 12"}},
 		{Action{JournalVacuum, map[string]string{"size": "200M"}}, []string{"journalctl --vacuum-size=200M"}},
 	}
 	for _, c := range cases {

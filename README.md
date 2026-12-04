@@ -29,7 +29,7 @@ Defaults from the first boot:
 | Egress and audit | `basalt-resolver` on: every confined agent session is default-deny in the kernel, with DNS-aware allowlists; `basalt-ledger` on: one append-only, hash-chained audit trail (agents, network decisions, SELinux denials, escalations, rollbacks, logins), plain-English views, exports signed with a TPM-held key, sealed files kept for a year |
 | Packages | minimal profile (no hardware firmware or microcode) on virtual machines, standard on bare metal, picked by the installer |
 | Shell | bash stays the default shell; `basalt-prompt` gives interactive shells a compact colored prompt (user@host over SSH and as root, directory, git branch and marks, failed exit status, jobs, agent session and container markers), `basalt-prompt off` turns it off for one user |
-| Other | auditd on; LLMNR and multicast DNS off; serial console first (GRUB and kernel) |
+| Other | auditd on; chrony keeps the time; LLMNR and multicast DNS off; Yama ptrace scope 1 (a process may only attach to its own children, so `gdb -p` and `strace -p` need root); serial console first (GRUB and kernel) |
 
 The desktop edition (experimental) is the same system plus `basalt-desktop`:
 the [Basalt shell](https://github.com/basalt-os/basalt-shell) in a Sway
@@ -94,15 +94,18 @@ packages/basalt-resolver/    per-session default-deny egress: DNS-aware nftables
 packages/basalt-prompt/      the shell prompt: interactive bash (profile.d), zsh and fish; Basalt colors with fallbacks
 packages/basalt-ledger/      the audit ledger: append-only hash chain, collectors, plain-English views, TPM-signed exports (Go)
 packages/basalt-llm/         optional local model service: llama.cpp server for the CPU, no network, own SELinux domain
-packages/swayfx/              SwayFX (sway with rounded corners, shadows, blur, dimming) for the desktop session, on Fedora's wlroots and scenefx
+packages/scenefx/            scenefx (the effects renderer SwayFX uses): Fedora's package plus upstream fixes not released yet
+packages/swayfx/             SwayFX (sway with rounded corners, shadows, blur, dimming) for the desktop session, on Fedora's wlroots and our scenefx
 packages/basalt-shell/       desktop shell build, from github.com/basalt-os/basalt-shell at a pinned commit (basalt-testing)
 packages/basalt-voice/       push to talk speech to text (whisper.cpp for the CPU) and the pinned speech model manifest (basalt-testing)
+packages/basalt-voice-piper/ spoken answers: the Piper text-to-speech program (piper1-gpl, GPL-3.0-or-later) for the CPU (basalt-testing)
 packages/basalt-nonfree-release/  the basalt-nonfree repository definition, off by default
 packages/nvidia/             the NVIDIA driver for basalt-nonfree: specs, the file list, check-identical.sh, basalt-nvidia (docs/nvidia.md)
 eval/                        shared evaluation suite: labeled decision cases, translator test set, generators
 packages/lab/                test fixtures for the lab (never published)
 kickstart/basalt-server.ks   the installer profile
 scripts/                     build-rpms.sh, repo.sh (signed repository), iso.sh (installer ISO)
+scripts/dev/dev-repo.sh       basalt-dev: unreleased builds for a developer's own machine, dev key (docs/dev-repo.md)
 scripts/lab/                 local VM lab: keys, network, repository server, install and tests
 docs/                        design, lab, milestone reports; docs/security/ the security model and controls catalog
 archive/bootc/               an earlier image-based (bootc) prototype, kept for reference
@@ -178,6 +181,14 @@ snapshots" in the GRUB menu and boot the snapshot taken before that update.
 It starts read-only with your data mounted; `basalt-rollback` keeps it, and
 the next reboot is back to normal. Release upgrades use `dnf system-upgrade`
 (see the design document).
+
+## Development builds
+
+To try a branch of a component (the desktop shell, cotty) on your own
+Basalt OS machine before it is released, build it into `basalt-dev`, a
+local repository signed with a development key, and let dnf take it from
+there: see [docs/dev-repo.md](docs/dev-repo.md). Only for your own
+machines; the release repositories and the release key are not involved.
 
 ## Lab
 

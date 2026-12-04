@@ -74,6 +74,7 @@ has one.
 | `encryption.recovery_key_media` | none | the label of a file system on a USB stick (removable or USB disk, FAT, exFAT, ext4, btrfs or XFS) that receives a copy of the key when the installation has succeeded; that counts as the acknowledgement, so nobody has to be there. The stick must be plugged in when the plan is validated |
 | `profile` | `auto` | `minimal` on a virtual machine, `standard` on bare metal (same rule as the kickstart) |
 | `hostname`, `timezone`, `locale`, `keymap` | `basalt`, `Etc/UTC`, `en_US.UTF-8`, `us` | the wizard starts from the live session (boot line `basalt.inst.locale`, `keymap`, `timezone`; the session's `LANG` and XKB layout; `/etc/locale.conf`, `vconsole.conf`, `00-keyboard.conf`, `localtime`), and a language suggests its keyboard and time zone (pt_BR: ABNT2, America/Sao_Paulo). `keymap` is a console keymap (`br`, `us-intl`, legacy names such as `br-abnt2` are accepted): `vconsole.conf` gets it with its XKB layout, so the initramfs uses it at the disk passphrase prompt, and `/etc/X11/xorg.conf.d/00-keyboard.conf` gets the XKB layout for the login screen. The locale's `glibc-langpack-<lang>` is installed |
+| `hardware_clock` | `auto` | how the installed system reads the hardware clock: `auto` is local time when Windows is on a disk the installation keeps, UTC otherwise; `utc`, `local` (see Time and the hardware clock) |
 | `lockdown` | `true` | `lockdown=integrity module.sig_enforce=1` on the kernel command line |
 | `accounts.root` | locked | `ssh_keys`, `password` or `password_hash` |
 | `accounts.user` | none | `name`, `password` or `password_hash`, `ssh_keys`, `admin` (wheel, default true), `home_dir` (default `/home/<name>`), `uid` and `gid` (the numbers of the files on an existing /home) |
@@ -88,6 +89,7 @@ has one.
 | `repos.tools` | `true` | the `basalt-tools` repository that `basalt-release` ships stays enabled (metadata only, nothing installed unless chosen, ADR 0005); `false` turns it off with a dnf repository override |
 | `repos.third_party.tui_tools` | `false` | opt-in: the tui-tools repository, a third-party repository signed by a separate key that Basalt OS does not hold. Its packages run as root when they are installed or updated, so the installer adds it only when the plan or the person turns it on (both installers show it unchecked). When it is on, the installer writes the repository with its key; the key's fingerprint is pinned in the installer and checked before it is written. The repository file carries `includepkgs=` with the package names tui-tools publishes (the tools, the `tui-tools` launcher, `tui-tools-all` and `headscale`), so dnf takes nothing else from it: a package signed by that key under another name, a system package for example, is invisible. `basalt-release` ships the same filter as a vendor override (`/usr/share/dnf5/repos.override.d/30-tui-tools-filter.repo`) for systems installed before the installer wrote it. The filter limits names only: a listed package can still declare `Obsoletes`, and its scriptlets run as root |
 | `assistant` | `true` | `basalt-assistant` installed and its daemon enabled |
+| `serial_console` | unset | `true` or `false` puts the kernel console (`console=ttyS0,115200n8`) and the GRUB menu on the first serial port or keeps them off it. Unset: a server always has it (consoles over a BMC); a desktop only when the installing machine has a real UART (`/sys/class/tty/ttyS0/type` is not 0; QEMU's port is 4). The 8250 driver creates ttyS0 on every PC, so without this check a laptop got a serial login that failed and restarted every 10 seconds. Systems installed before are repaired once by `basalt-release` 44-14 (see below) |
 | `packages.extra` | none | more packages |
 | `finish` | `reboot` | `reboot`, `poweroff`, `none` |
 
@@ -117,6 +119,22 @@ boot); every frontend offers them and the plan records them.
   /boot (an old Linux, for example). Those two are formatted; every other
   partition is left exactly as it is. Windows data (NTFS, BitLocker), EFI
   system partitions and the adopted /home cannot be picked.
+- Over an interrupted installation. An installation cut off before it
+  finished (power loss, a reset) leaves its EFI system partition, /boot
+  and system partitions, and often no free space. Reusing that /boot and
+  system (custom layout) also reuses its ESP. The installer mounts each
+  ESP of the disk read-only: the one whose `EFI/fedora/grub.cfg` stub
+  boots from the /boot being reused belongs to the system being replaced;
+  failing that, the only ESP that holds no working boot loader (empty, or
+  only `EFI/BOOT` and `EFI/fedora` without the stub: an installation cut
+  off before its boot loader step, during the packages for example). That
+  ESP is shared instead of a new one being made (the refusal of an ESP
+  that holds another Fedora makes this one exception); one with another
+  vendor's loader or a stub pointing elsewhere is never picked. The text
+  installer reuses only a system partition (its /boot is always new), so
+  this applies to the graphical installer and to plan files.
+  The firmware boot entry step (`basalt-installer boot-entry`) keeps an
+  identical entry the first attempt added instead of adding a second one.
 - What the disks hold. The disk page shows each disk's model, serial
   number, size and what is on it: the systems named by the firmware's
   boot entries and Windows' partition types, LUKS and BitLocker volumes,
@@ -154,7 +172,12 @@ boot); every frontend offers them and the plan records them.
   other disks) is mounted read-only, searched for Windows' boot manager
   and other distributions' shim, GRUB or systemd-boot, and unmounted;
   `/etc/grub.d/35_basalt_other_systems` chainloads each one
-  (`basalt-installer other-systems`). Other file systems are never
+  (`basalt-installer other-systems`). A Linux that boots through its own
+  shim is started through its own `grubx64.efi` instead: a second shim
+  started from Basalt's GRUB makes Basalt's shim halt the machine under
+  Secure Boot (see "Other systems in Basalt's boot menu" in
+  [secure-boot.md](secure-boot.md), which also has the fix for systems
+  installed by 0.2.5 and older). Other file systems are never
   mounted: os-prober is not used, because it mounts btrfs volumes
   read-write. The firmware's own boot entries and their order are kept;
   `efibootmgr --create` adds Basalt OS at the front.
@@ -190,6 +213,37 @@ boot); every frontend offers them and the plan records them.
   contents, owners, labels, attributes and change times. The relabel of
   the new system never walks that /home (see What an installation does).
 
+## Time and the hardware clock
+
+The installed system keeps its time with chrony (the NTP service a
+kickstart install gets from Anaconda), enabled from the first boot: with a
+network, the first boot sets the right time within seconds. Before 0.2.6
+the installer did not install it; `basalt-release-server` 44-13 requires
+it, so those systems get it with their next update.
+
+The hardware clock (RTC) is read as UTC, as on Fedora, except next to
+Windows. Windows keeps the hardware clock in local time, and a system
+that reads it as UTC is off by the time zone's offset (three hours behind
+in Brasilia time) until something sets the clock from the network. A
+clock behind the real time also makes dnf refuse repository signatures
+made in the last hours ("not live yet"). So, when Windows is on a disk the
+installation keeps (its boot entry, its partition types or BitLocker, the
+same detection as the disk page), the review says so and the installation:
+
+- writes `/etc/adjtime` with `LOCAL`, the file `timedatectl set-local-rtc
+  1` writes: the installed system reads and writes the hardware clock in
+  local time, so Windows and Basalt OS both show the right time;
+- sets the installer's own clock from the hardware clock read as local
+  time in the chosen time zone (`basalt-installer clock-from-rtc`, which
+  reads it through sysfs and never writes it), so the package step does
+  not run three hours behind.
+
+`hardware_clock: utc` in the plan keeps UTC (for a Windows told to keep
+UTC, `RealTimeIsUniversal`), `local` forces local time. Afterwards,
+`timedatectl` shows the choice ("RTC in local TZ: yes") and `sudo
+timedatectl set-local-rtc 0` or `1` changes it. An erased disk does not
+count: the Windows that was on it is gone.
+
 ## What an installation does
 
 The default plan generates about 100 steps; the golden preview in
@@ -207,8 +261,10 @@ lists them all. In order:
 4. Configuration read by package scripts: fstab, crypttab (with
    `tpm2-device=auto` when a TPM key is enrolled), `/etc/kernel/cmdline`
    (otherwise kernel-install would copy the live system's command line),
-   `/etc/default/grub` (serial-first menu), machine ID, host name, locale,
-   keymap, time zone, the Basalt repository URL.
+   `/etc/default/grub` (serial-first menu when the system has a serial
+   console, see `serial_console`), machine ID, host name, locale,
+   keymap, time zone, `/etc/adjtime` (see Time and the hardware clock),
+   the Basalt repository URL.
 5. Packages: `/dev`, `/proc`, `/sys` and a `/run` for the target, then one
    `dnf --installroot` transaction from the configured repositories:
    `@core`, the kernel, Fedora's signed shim and GRUB, the Basalt
@@ -224,7 +280,10 @@ lists them all. In order:
    locale), `multi-user.target` as the default target (what Anaconda
    sets for a server; systemd's own default is graphical; the desktop
    edition gets `graphical.target`), the same services the kickstart
-   enables.
+   enables, and on the desktop edition `bluetooth.service` (Basalt's
+   preset leaves it off for servers; bluez's unit starts only where
+   there is an adapter, and airplane mode stays as `systemd-rfkill` saved
+   it).
 7. Boot loader: the ESP stub that points Fedora's signed GRUB at `/boot`,
    `grub2-mkconfig`, a firmware boot entry (the removable-media fallback
    path also holds Fedora's shim).
@@ -270,6 +329,34 @@ seconds, setfiles prints its count of labeled files (`-p`, shown every 10
 seconds), the engine prints a line when a command has been silent for 30
 seconds, and the text and graphical installers show how long the current
 step has been running.
+
+## Repairs of systems installed before
+
+Some choices of older installers are corrected by a package update, once
+per system, by `basalt-release` (44-14 and later) in its `%posttrans`.
+Each repair only changes the desktop edition, never fails the
+transaction, says what it did (dnf's output and the journal, tag
+`basalt-release`) and records that it ran in `/var/lib/basalt-release/`
+(the file says what it decided), so it never runs again and an
+administrator who changes the setting back keeps it.
+
+- Serial console (`basalt-serial-console-repair`). basalt-installer up
+  to 0.2.6 put `console=ttyS0,115200n8` on every desktop's command line.
+  On a machine where ttyS0 is not a UART (`/sys/class/tty/ttyS0/type` is
+  0 or missing) that exact argument is removed, and nothing else on the
+  line, from `/etc/kernel/cmdline`, `GRUB_CMDLINE_LINUX` in
+  `/etc/default/grub`, the `options` lines of `/boot/loader/entries` and
+  `kernelopts` in the GRUB environment block when it is there; the
+  serial login of the running boot is stopped. GRUB's serial terminal
+  lines are left as they are. A machine with a serial port keeps it.
+- Bluetooth (`basalt-desktop-bluetooth`). `80-basalt.preset` disables
+  `bluetooth.service`, right for a server. On the desktop edition the
+  service is enabled (and started) when it is in that preset's default
+  state, disabled with the preset saying disabled; a masked unit, or one
+  disabled while its preset says enabled, is an administrator's choice
+  and stays. The service starts only where there is an adapter, and
+  `systemd-rfkill` restores each radio's last soft block at boot, so a
+  computer left in airplane mode starts in airplane mode.
 
 ## The recovery key
 
@@ -372,6 +459,15 @@ Hardware and the boot menu:
   draws in software (pixman) on whatever display the kernel brings up,
   with or without a GPU driver. The live desktop image carries it (see
   below).
+- Several displays: the graphical installer runs in the cage kiosk
+  compositor, which would stretch its one window across every display.
+  Before the installer starts, `gui-session` picks one (the internal
+  panel of a laptop when there is one, else the largest display), turns
+  the others off through `wlr-randr` (they stay dark until the installer
+  ends) and, on a high-density panel, scales it so text is readable: the
+  largest of 2, 1.75, 1.5 and 1.25 that is at most the panel's density
+  over 96 dpi and still leaves 1280x768 logical pixels. The choice is in
+  the journal (`journalctl -u basalt-installer-gui`).
 - The GRUB menu reads keys from the firmware console only: UEFI firmware
   that copies its console to a serial port (OVMF, BMC serial over LAN)
   passes the port's keys there, and GRUB reading the port as well garbled
@@ -584,6 +680,37 @@ Nothing is vendored into the repository.
   `/.autorelabel` is left for the first boot, and that the other
   partition is intact. `OLD_WALK` times the pre-0.2.5 scan for
   comparison.
+- Another Linux under Secure Boot (`install-test.sh othersys-sb`):
+  Basalt OS on two disks; on the first boot of the second one, its menu
+  entry for the first must boot it to its login prompt.
+  `OTHER_SHIM_RELEASE=41` gives the other system Fedora 41's shim as
+  released (15.8), as a Fedora installed from older media has.
+  `REPRODUCE_OLD=1` runs the pre-0.2.6 entry instead (written to
+  `custom.cfg`) and expects shim's "System is compromised. halting.": in
+  the lab it shows when the two shims differ, and with the same shim on
+  both the old entry happened to boot. Keys go to GRUB through QEMU's
+  keyboard, the entry is chosen with `next_entry`, the VM has a VGA
+  display with QMP screendumps, and the driver checks the documented fix
+  for older installs on an old-style file.
+- The hardware clock next to Windows (`install-test.sh clock`): the VM's
+  hardware clock holds local time (America/Sao_Paulo) and a second disk
+  has a Windows layout; the live clock is behind before the installation
+  (three hours, or as far as systemd moves it forward to the image's
+  clock epoch on a freshly built ISO) and right after it, and the
+  installed system boots with the right time, `RTC in local TZ: yes`,
+  chronyd running and ptrace scope 1.
+- Reinstall over an interrupted installation (`install-test.sh
+  reinstall`): a first installation adopting a LUKS /home is reset during
+  a step (`CUT_AT`: the packages, before the boot loader is set up, or the
+  initramfs, after it); a second one reusing its /boot and system, with
+  no free space left, reuses its ESP and firmware entry and the leftover
+  user directory, and the result boots to SSH with the /home unlocked by
+  the TPM.
+- Two displays (`install-test.sh gui2`): the graphical installer on a
+  two-head virtio GPU uses the larger head, scaled, and turns the other
+  off (screenshots of both, and of the old behavior through a drop-in),
+  then installs as in `gui` with a screenshot of the progress page every
+  20 seconds.
 
 ## Translations
 

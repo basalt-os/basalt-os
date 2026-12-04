@@ -16,11 +16,28 @@
 # card like the login screen's: a lock, what to do, the entry with a terra
 # roxa edge and bullets, and a line that says when a passphrase did not work.
 #
-# HiDPI: assets ship in several sizes (ring-<px>.png, entry-<scale>.png);
-# the script picks them from the screen height so nothing sharp is
-# upscaled (the soft background is). Renderers: simpledrm, virtio-gpu, i915, amdgpu,
-# nouveau and the firmware framebuffer all give plymouth a plain surface;
-# the script only draws images and text.
+# Displays. The sprite library has one plane of sprites; every display is
+# a window onto it, by default all centered on the same point. Plymouth
+# starts on the firmware framebuffer (simpledrm) and the real drivers
+# replace it later: each change arrives as a display removed and a display
+# added (the script is not run again, a display never changes size in
+# place). So the theme lays itself out per display and again on every
+# change: display i looks at its own region of the plane (x = i * REGION),
+# and each display gets its own scene there (background, mark, line,
+# card, message) sized for that display. The relayout runs from the
+# display hotplug callback, and the refresh callback also compares the
+# displays with the scenes every frame, in case a change came without it.
+# Everything that is not geometry (the prompt, the bullets, the messages,
+# the mode) is kept apart from the scenes and applied to each new scene.
+#
+# HiDPI: Plymouth doubles what a script draws only on very dense panels
+# (its device scale 2: the display then reports half its pixels); a 16 inch
+# 2560x1600 panel, for one, is drawn 1:1. So each scene picks its own scale
+# from its display's shorter side as reported: below 1400 pixels 1 (body
+# text 12 pt = 16 px, title 15 pt = 20 px), from 1400 pixels 2 (32 and
+# 40 px), from 2600 pixels 3. The card assets ship at those three scales,
+# the mark in sizes near 14% of the shorter side; only the soft background
+# is upscaled.
 
 # ------------------------------------------------------------------ strings
 t_unlock = "Unlock the disk";
@@ -34,38 +51,15 @@ t_poweroff = "Shutting down";
 Window.SetBackgroundTopColor(0.078, 0.090, 0.106);
 Window.SetBackgroundBottomColor(0.078, 0.090, 0.106);
 
-screen_x = Window.GetX();
-screen_y = Window.GetY();
-screen_w = Window.GetWidth();
-screen_h = Window.GetHeight();
-
-# UI scale for the dialog assets and text.
-if (screen_h >= 2600) { ui = 3; }
-else if (screen_h >= 1400) { ui = 2; }
-else { ui = 1; }
-
-# Mark size: about 14% of the screen height, snapped to a shipped asset size.
-target = screen_h * 0.14;
-if (target >= 352) { logo_px = 384; }
-else if (target >= 288) { logo_px = 320; }
-else if (target >= 224) { logo_px = 256; }
-else if (target >= 176) { logo_px = 192; }
-else if (target >= 144) { logo_px = 160; }
-else if (target >= 112) { logo_px = 128; }
-else { logo_px = 96; }
-
-# In the initramfs plymouth renders text with label-freetype, which uses the
-# system default sans font copied there by plymouth-populate-initrd and only
-# honours the size; after switch-root label-pango resolves "Sans" the same way.
-font_body = "Sans " + (12 * ui);
-font_title = "Sans Bold " + (15 * ui);
+# Width of each display's region in the sprite plane: wider than any
+# display, so one display never shows another's scene.
+REGION = 16384;
+MAX_DISPLAYS = 16;
 
 # Text colors (r, g, b as 0..1).
 light_r = 0.925; light_g = 0.906; light_b = 0.882;   # #ECE7E1, the shell's text
 muted_r = 0.627; muted_g = 0.651; muted_b = 0.682;   # #A0A6AE
 danger_r = 0.878; danger_g = 0.376; danger_b = 0.353; # #E0605A
-
-center_x = screen_x + screen_w / 2;
 
 # smooth: 0 before a, 1 after b, eased in between.
 fun smooth(a, b, x) {
@@ -75,216 +69,336 @@ fun smooth(a, b, x) {
     return t * t * (3 - 2 * t);
 }
 
-# ------------------------------------------------------------------ background
-# The GRUB menu's background, scaled to cover the screen.
+# Images shared by every scene.
 bg_image = Image("background-1080.png");
-bg_scale = screen_w / bg_image.GetWidth();
-if (screen_h / bg_image.GetHeight() > bg_scale) bg_scale = screen_h / bg_image.GetHeight();
-bg_w = Math.Int(bg_image.GetWidth() * bg_scale + 1);
-bg_h = Math.Int(bg_image.GetHeight() * bg_scale + 1);
-bg_sprite = Sprite(bg_image.Scale(bg_w, bg_h));
-bg_sprite.SetPosition(screen_x + (screen_w - bg_w) / 2, screen_y + (screen_h - bg_h) / 2, -100);
-
-# ------------------------------------------------------------------ the mark and the name
-ring_image = Image("ring-" + logo_px + ".png");
-core_image = Image("core-" + logo_px + ".png");
-logo_x = center_x - ring_image.GetWidth() / 2;
-logo_y = screen_y + screen_h * 0.40 - ring_image.GetHeight() / 2;
-ring_sprite = Sprite(ring_image);
-ring_sprite.SetPosition(logo_x, logo_y, 10);
-ring_sprite.SetOpacity(0);
-core_sprite = Sprite(core_image);
-core_sprite.SetPosition(logo_x, logo_y, 11);
-core_sprite.SetOpacity(0);
-
-name_image = Image("wordmark-" + ui + ".png");
-name_y = logo_y + ring_image.GetHeight() + 22 * ui;
-name_sprite = Sprite(name_image);
-name_sprite.SetPosition(center_x - name_image.GetWidth() / 2, name_y, 10);
-name_sprite.SetOpacity(0);
-
-below_name = name_y + name_image.GetHeight();
-
-# ------------------------------------------------------------------ the sweeping line
-bar_w = Math.Int(logo_px * 1.25);
-bar_h = 2 * ui;
-bar_x = center_x - bar_w / 2;
-bar_y = below_name + 36 * ui;
-seg_w = Math.Int(bar_w * 0.30);
-
-track_sprite = Sprite(Image("track.png").Scale(bar_w, bar_h));
-track_sprite.SetPosition(bar_x, bar_y, 10);
+track_source = Image("track.png");
 fill_source = Image("fill.png");
-sweep_sprite = Sprite();
-sweep_sprite.SetPosition(bar_x, bar_y, 11);
-last_sweep_w = -1;
-line_visible = 1;
 
-fun set_line_visible(visible) {
-    global.line_visible = visible;
-    global.track_sprite.SetOpacity(visible);
-    global.sweep_sprite.SetOpacity(visible);
+# ------------------------------------------------------------------ state (kept across relayouts)
+mode = Plymouth.GetMode();
+tick = 0;
+ring_o = 0; core_o = 0; name_o = 0;
+
+# The sweeping line shows while starting up; not on the shutdown screens,
+# and never under the card.
+line_mode = 1;
+# A title for the mode: under the line (updates) or under the name (shutdown).
+title_text = "";
+title_under_line = 0;
+if (mode == "updates" || mode == "system-upgrade") { title_text = t_updates; title_under_line = 1; }
+if (mode == "firmware-upgrade") { title_text = t_firmware; title_under_line = 1; }
+if (mode == "shutdown" || mode == "reboot") {
+    line_mode = 0;
+    if (mode == "reboot") { title_text = t_restart; }
+    else { title_text = t_poweroff; }
+}
+
+message_text = "";
+message_visible = 0;
+
+dialog_active = 0;
+dialog_shown = 0;      # 0..1, eased in by the refresh function
+answered_prompt = "";  # the prompt the person last answered
+current_prompt = "";
+show_error = 0;
+answer_visible = 0;    # a question (shown text) instead of a passphrase
+answer_text = "";
+bullets_shown = 0;
+
+scene_count = 0;
+
+fun line_shown() {
+    if (global.line_mode && !global.dialog_active) return 1;
+    return 0;
+}
+
+# ------------------------------------------------------------------ one scene per display
+fun build_scene(index) {
+    w = Window.GetWidth(index);
+    h = Window.GetHeight(index);
+    ox = index * global.REGION;
+    oy = 0;
+    Window.SetX(index, ox);
+    Window.SetY(index, oy);
+
+    s = [];
+    s.w = w; s.h = h; s.x = ox; s.y = oy;
+    short = Math.Min(w, h);
+    if (short >= 2600) { ui = 3; }
+    else if (short >= 1400) { ui = 2; }
+    else { ui = 1; }
+    s.ui = ui;
+    # In the initramfs plymouth renders text with label-freetype, which uses
+    # the system default sans font copied there by plymouth-populate-initrd
+    # and only honours the size (points at 96 dpi); after switch-root
+    # label-pango resolves "Sans" the same way.
+    s.font_body = "Sans " + (12 * ui);
+    s.font_title = "Sans Bold " + (15 * ui);
+    cx = ox + w / 2;
+    s.cx = cx;
+
+    # The GRUB menu's background, scaled to cover the display.
+    scale = w / global.bg_image.GetWidth();
+    if (h / global.bg_image.GetHeight() > scale) scale = h / global.bg_image.GetHeight();
+    bw = Math.Int(global.bg_image.GetWidth() * scale + 1);
+    bh = Math.Int(global.bg_image.GetHeight() * scale + 1);
+    s.bg = Sprite(global.bg_image.Scale(bw, bh));
+    s.bg.SetPosition(ox + Math.Int((w - bw) / 2), oy + Math.Int((h - bh) / 2), -100);
+
+    # The mark: about 14% of the shorter side, snapped to a shipped size.
+    target = short * 0.14;
+    if (target >= 352) { logo_px = 384; }
+    else if (target >= 288) { logo_px = 320; }
+    else if (target >= 224) { logo_px = 256; }
+    else if (target >= 176) { logo_px = 192; }
+    else if (target >= 144) { logo_px = 160; }
+    else if (target >= 112) { logo_px = 128; }
+    else { logo_px = 96; }
+    logo_x = Math.Int(cx - logo_px / 2);
+    logo_y = Math.Int(oy + h * 0.40 - logo_px / 2);
+    s.ring = Sprite(Image("ring-" + logo_px + ".png"));
+    s.ring.SetPosition(logo_x, logo_y, 10);
+    s.ring.SetOpacity(global.ring_o);
+    s.core = Sprite(Image("core-" + logo_px + ".png"));
+    s.core.SetPosition(logo_x, logo_y, 11);
+    s.core.SetOpacity(global.core_o);
+
+    name_image = Image("wordmark-" + ui + ".png");
+    name_y = logo_y + logo_px + 22 * ui;
+    s.name = Sprite(name_image);
+    s.name.SetPosition(Math.Int(cx - name_image.GetWidth() / 2), name_y, 10);
+    s.name.SetOpacity(global.name_o);
+    below_name = name_y + name_image.GetHeight();
+
+    # The sweeping line.
+    s.bar_w = Math.Int(logo_px * 1.25);
+    s.bar_h = 2 * ui;
+    s.bar_x = Math.Int(cx - s.bar_w / 2);
+    s.bar_y = below_name + 36 * ui;
+    s.seg_w = Math.Int(s.bar_w * 0.30);
+    s.track = Sprite(global.track_source.Scale(s.bar_w, s.bar_h));
+    s.track.SetPosition(s.bar_x, s.bar_y, 10);
+    s.sweep = Sprite();
+    s.sweep.SetPosition(s.bar_x, s.bar_y, 11);
+    s.last_sweep_w = -1;
+
+    # The mode's title (updates, shutdown).
+    if (global.title_under_line) { s.title_y = s.bar_y + 24 * ui; }
+    else { s.title_y = below_name + 32 * ui; }
+    s.title = Sprite();
+    s.title.SetPosition(0, 0, 20);
+
+    # Messages, near the bottom.
+    s.message_y = oy + h - 72 * ui;
+    s.message = Sprite();
+    s.message.SetPosition(0, 0, 20);
+    s.message.SetOpacity(0);
+
+    # The passphrase / question card.
+    panel_image = Image("panel-" + ui + ".png");
+    s.entry_image = Image("entry-" + ui + ".png");
+    s.bullet_image = Image("bullet-" + ui + ".png");
+    lock_image = Image("lock-" + ui + ".png");
+    panel_x = Math.Int(cx - panel_image.GetWidth() / 2);
+    panel_y = below_name + 28 * ui;
+    pad = 24 * ui;
+    s.panel = Sprite(panel_image);
+    s.panel.SetPosition(panel_x, panel_y, 29);
+    s.lock = Sprite(lock_image);
+    s.lock.SetPosition(panel_x + pad, panel_y + pad, 30);
+
+    text_x = panel_x + pad + lock_image.GetWidth() + 14 * ui;
+    title_y = panel_y + pad - 2 * ui;
+    title_image = Image.Text(global.t_unlock, global.light_r, global.light_g, global.light_b, 1, s.font_title);
+    s.prompt_title = Sprite(title_image);
+    s.prompt_title.SetPosition(text_x, title_y, 30);
+    s.prompt_hint = Sprite(Image.Text(global.t_hint, global.muted_r, global.muted_g, global.muted_b, 1, s.font_body));
+    s.prompt_hint.SetPosition(text_x, title_y + title_image.GetHeight() + 4 * ui, 30);
+
+    s.entry_x = Math.Int(cx - s.entry_image.GetWidth() / 2);
+    s.entry_y = panel_y + pad + lock_image.GetHeight() + 22 * ui;
+    s.entry = Sprite(s.entry_image);
+    s.entry.SetPosition(s.entry_x, s.entry_y, 30);
+    s.answer = Sprite();
+    s.answer.SetPosition(s.entry_x + 18 * ui, s.entry_y, 31);
+
+    error_image = Image.Text(global.t_wrong, global.danger_r, global.danger_g, global.danger_b, 1, s.font_body);
+    s.error = Sprite(error_image);
+    s.error.SetPosition(Math.Int(cx - error_image.GetWidth() / 2), s.entry_y + s.entry_image.GetHeight() + 12 * ui, 30);
+
+    s.bullet_step = s.bullet_image.GetWidth() + 7 * ui;
+    s.bullet_x0 = s.entry_x + 18 * ui;
+    s.bullet_y = s.entry_y + Math.Int((s.entry_image.GetHeight() - s.bullet_image.GetHeight()) / 2);
+    s.bullet_max = Math.Int((s.entry_image.GetWidth() - 36 * ui) / s.bullet_step);
+    s.bullet_count = 0;
+    return s;
 }
 
 # The sweep: a segment entering at the left, crossing, leaving at the right,
 # clipped to the track (sprites cannot clip, so the image is resized).
-fun draw_sweep(phase) {
+fun draw_sweep(s, phase) {
     p = phase * phase * (3 - 2 * phase);
-    left = global.bar_x - global.seg_w + (global.bar_w + global.seg_w) * p;
-    right = left + global.seg_w;
-    if (left < global.bar_x) left = global.bar_x;
-    if (right > global.bar_x + global.bar_w) right = global.bar_x + global.bar_w;
+    left = s.bar_x - s.seg_w + (s.bar_w + s.seg_w) * p;
+    right = left + s.seg_w;
+    if (left < s.bar_x) left = s.bar_x;
+    if (right > s.bar_x + s.bar_w) right = s.bar_x + s.bar_w;
     w = Math.Int(right - left);
     if (w < 1) {
-        global.sweep_sprite.SetOpacity(0);
+        s.sweep.SetOpacity(0);
         return;
     }
-    if (w != global.last_sweep_w) {
-        global.sweep_sprite.SetImage(global.fill_source.Scale(w, global.bar_h));
-        global.last_sweep_w = w;
+    if (w != s.last_sweep_w) {
+        s.sweep.SetImage(global.fill_source.Scale(w, s.bar_h));
+        s.last_sweep_w = w;
     }
-    global.sweep_sprite.SetPosition(left, global.bar_y, 11);
-    global.sweep_sprite.SetOpacity(global.line_visible);
+    s.sweep.SetPosition(Math.Int(left), s.bar_y, 11);
+    s.sweep.SetOpacity(1);
 }
 
-mode = Plymouth.GetMode();
+fun scene_line(s) {
+    on = line_shown();
+    s.track.SetOpacity(on);
+    if (!on) s.sweep.SetOpacity(0);
+}
 
-# ------------------------------------------------------------------ titles (updates, shutdown)
-title_sprite = Sprite();
-title_sprite.SetPosition(0, 0, 20);
-fun show_title(text, y) {
-    image = Image.Text(text, global.light_r, global.light_g, global.light_b, 1, global.font_body);
-    global.title_sprite.SetImage(image);
-    global.title_sprite.SetPosition(global.center_x - image.GetWidth() / 2, y, 20);
+fun scene_title(s) {
+    if (global.title_text == "") {
+        s.title.SetOpacity(0);
+        return;
+    }
+    image = Image.Text(global.title_text, global.light_r, global.light_g, global.light_b, 1, s.font_body);
+    s.title.SetImage(image);
+    s.title.SetPosition(Math.Int(s.cx - image.GetWidth() / 2), s.title_y, 20);
+    if (global.dialog_active) { s.title.SetOpacity(0); }
+    else { s.title.SetOpacity(1); }
 }
-if (mode == "updates" || mode == "system-upgrade") { show_title(t_updates, bar_y + 24 * ui); }
-if (mode == "firmware-upgrade") { show_title(t_firmware, bar_y + 24 * ui); }
-if (mode == "shutdown" || mode == "reboot") {
-    set_line_visible(0);
-    if (mode == "reboot") { show_title(t_restart, below_name + 32 * ui); }
-    else { show_title(t_poweroff, below_name + 32 * ui); }
+
+fun scene_message(s) {
+    if (!global.message_visible) {
+        s.message.SetOpacity(0);
+        return;
+    }
+    image = Image.Text(global.message_text, global.muted_r, global.muted_g, global.muted_b, 1, s.font_body);
+    s.message.SetImage(image);
+    s.message.SetPosition(Math.Int(s.cx - image.GetWidth() / 2), s.message_y, 20);
+    s.message.SetOpacity(1);
 }
+
+fun scene_answer(s) {
+    image = Image.Text(global.answer_text, global.light_r, global.light_g, global.light_b, 1, s.font_body);
+    s.answer.SetImage(image);
+    s.answer.SetPosition(s.entry_x + 18 * s.ui,
+                         s.entry_y + Math.Int((s.entry_image.GetHeight() - image.GetHeight()) / 2), 31);
+}
+
+fun set_dialog_opacity(s, o) {
+    s.panel.SetOpacity(o);
+    s.lock.SetOpacity(o);
+    s.prompt_title.SetOpacity(o);
+    s.prompt_hint.SetOpacity(o);
+    s.entry.SetOpacity(o);
+    s.answer.SetOpacity(o * global.answer_visible);
+    s.error.SetOpacity(o * global.show_error);
+    shown = global.bullets_shown;
+    if (shown > s.bullet_max) shown = s.bullet_max;
+    for (i = s.bullet_count; i < shown; i++) {
+        s.bullets[i] = Sprite(s.bullet_image);
+        s.bullets[i].SetPosition(s.bullet_x0 + i * s.bullet_step, s.bullet_y, 32);
+        s.bullet_count = i + 1;
+    }
+    for (i = 0; i < s.bullet_count; i++) {
+        if (i < shown) { s.bullets[i].SetOpacity(o); }
+        else { s.bullets[i].SetOpacity(0); }
+    }
+}
+
+# Everything that is not geometry, applied to a scene.
+fun apply_state(s) {
+    scene_line(s);
+    scene_title(s);
+    scene_message(s);
+    if (global.answer_visible) scene_answer(s);
+    set_dialog_opacity(s, global.dialog_shown);
+}
+
+# Lay out every display again: drop the old scenes (their sprites go, so
+# nothing drawn for an old size stays) and build one per display.
+fun relayout() {
+    n = 0;
+    while (n < global.MAX_DISPLAYS && Window.GetWidth(n)) n++;
+    for (i = 0; i < n; i++) {
+        global.scenes[i] = NULL;
+        global.scenes[i] = build_scene(i);
+        apply_state(global.scenes[i]);
+    }
+    for (i = n; i < global.scene_count; i++)
+        global.scenes[i] = NULL;
+    global.scene_count = n;
+}
+
+# Do the scenes still match the displays (count, size, window position)?
+fun displays_changed() {
+    for (i = 0; i < global.scene_count; i++) {
+        w = Window.GetWidth(i);
+        if (!w) return 1;
+        s = global.scenes[i];
+        if (w != s.w) return 1;
+        if (Window.GetHeight(i) != s.h) return 1;
+        if (Window.GetX(i) != s.x) return 1;
+        if (Window.GetY(i) != s.y) return 1;
+    }
+    if (global.scene_count < global.MAX_DISPLAYS && Window.GetWidth(global.scene_count)) return 1;
+    return 0;
+}
+
+Plymouth.SetDisplayHotplugFunction(relayout);
 
 # ------------------------------------------------------------------ messages
-message_sprite = Sprite();
-message_sprite.SetPosition(0, 0, 20);
-
 fun show_message(text) {
-    image = Image.Text(text, global.muted_r, global.muted_g, global.muted_b, 1, global.font_body);
-    global.message_sprite.SetImage(image);
-    global.message_sprite.SetPosition(global.center_x - image.GetWidth() / 2,
-                                      global.screen_y + global.screen_h - 72 * global.ui, 20);
-    global.message_sprite.SetOpacity(1);
+    global.message_text = text;
+    global.message_visible = 1;
+    for (i = 0; i < global.scene_count; i++) scene_message(global.scenes[i]);
 }
 
 fun hide_message(text) {
-    global.message_sprite.SetOpacity(0);
+    global.message_visible = 0;
+    for (i = 0; i < global.scene_count; i++) scene_message(global.scenes[i]);
 }
 
 Plymouth.SetMessageFunction(show_message);
 Plymouth.SetDisplayMessageFunction(show_message);
 Plymouth.SetHideMessageFunction(hide_message);
 
-# ------------------------------------------------------------------ passphrase / question card
-panel_image = Image("panel-" + ui + ".png");
-entry_image = Image("entry-" + ui + ".png");
-bullet_image = Image("bullet-" + ui + ".png");
-lock_image = Image("lock-" + ui + ".png");
-
-panel_x = center_x - panel_image.GetWidth() / 2;
-panel_y = below_name + 28 * ui;
-pad = 24 * ui;
-
-panel_sprite = Sprite(panel_image);
-panel_sprite.SetPosition(panel_x, panel_y, 29);
-lock_sprite = Sprite(lock_image);
-lock_sprite.SetPosition(panel_x + pad, panel_y + pad, 30);
-
-text_x = panel_x + pad + lock_image.GetWidth() + 14 * ui;
-title_y = panel_y + pad - 2 * ui;
-title_image = Image.Text(t_unlock, light_r, light_g, light_b, 1, font_title);
-prompt_title = Sprite(title_image);
-prompt_title.SetPosition(text_x, title_y, 30);
-hint_y = title_y + title_image.GetHeight() + 4 * ui;
-prompt_hint = Sprite();
-prompt_hint.SetPosition(text_x, hint_y, 30);
-
-entry_x = center_x - entry_image.GetWidth() / 2;
-entry_y = panel_y + pad + lock_image.GetHeight() + 22 * ui;
-entry_sprite = Sprite(entry_image);
-entry_sprite.SetPosition(entry_x, entry_y, 30);
-answer_sprite = Sprite();
-answer_sprite.SetPosition(entry_x + 16 * ui, entry_y, 31);
-
-error_y = entry_y + entry_image.GetHeight() + 12 * ui;
-error_image = Image.Text(t_wrong, danger_r, danger_g, danger_b, 1, font_body);
-error_sprite = Sprite(error_image);
-error_sprite.SetPosition(center_x - error_image.GetWidth() / 2, error_y, 30);
-
-bullet_step = bullet_image.GetWidth() + 7 * ui;
-bullet_x0 = entry_x + 18 * ui;
-bullet_y = entry_y + (entry_image.GetHeight() - bullet_image.GetHeight()) / 2;
-bullet_max = Math.Int((entry_image.GetWidth() - 36 * ui) / bullet_step);
-bullet_count = 0;
-
-dialog_active = 0;
-dialog_shown = 0;      # 0..1, eased in by the refresh function
-answered_prompt = "";  # the prompt the person last answered
-show_error = 0;
-
-fun set_dialog_opacity(o) {
-    global.panel_sprite.SetOpacity(o);
-    global.lock_sprite.SetOpacity(o);
-    global.prompt_title.SetOpacity(o);
-    global.prompt_hint.SetOpacity(o);
-    global.entry_sprite.SetOpacity(o);
-    global.answer_sprite.SetOpacity(o * global.answer_visible);
-    global.error_sprite.SetOpacity(o * global.show_error);
-    for (i = 0; i < global.bullet_count; i++)
-        global.bullets[i].SetOpacity(o * global.bullet_on[i]);
-}
-answer_visible = 0;
-set_dialog_opacity(0);
-
+# ------------------------------------------------------------------ passphrase / question
 fun begin_dialog(prompt) {
     global.dialog_active = 1;
-    set_line_visible(0);
-    global.title_sprite.SetOpacity(0);
     # The same question again after an answer: that answer did not work.
     if (global.answered_prompt != "" && global.answered_prompt == prompt) global.show_error = 1;
     global.current_prompt = prompt;
-    global.prompt_hint.SetImage(Image.Text(global.t_hint, global.muted_r, global.muted_g, global.muted_b, 1, global.font_body));
+    for (i = 0; i < global.scene_count; i++) {
+        scene_line(global.scenes[i]);
+        scene_title(global.scenes[i]);
+    }
 }
 
 fun display_password_callback(prompt, bullets) {
     begin_dialog(prompt);
     global.answer_visible = 0;
     if (bullets > 0) global.show_error = 0;
-    shown = bullets;
-    if (shown > global.bullet_max) shown = global.bullet_max;
-    for (i = 0; i < shown; i++) {
-        if (i >= global.bullet_count) {
-            global.bullets[i] = Sprite(global.bullet_image);
-            global.bullets[i].SetPosition(global.bullet_x0 + i * global.bullet_step, global.bullet_y, 32);
-            global.bullet_count = i + 1;
-        }
-        global.bullet_on[i] = 1;
-    }
-    for (i = shown; i < global.bullet_count; i++)
-        global.bullet_on[i] = 0;
-    set_dialog_opacity(global.dialog_shown);
+    global.bullets_shown = bullets;
+    for (i = 0; i < global.scene_count; i++)
+        set_dialog_opacity(global.scenes[i], global.dialog_shown);
 }
 
 fun display_question_callback(prompt, entry) {
     begin_dialog(prompt);
-    for (i = 0; i < global.bullet_count; i++)
-        global.bullet_on[i] = 0;
-    image = Image.Text(entry, global.light_r, global.light_g, global.light_b, 1, global.font_body);
-    global.answer_sprite.SetImage(image);
-    global.answer_sprite.SetPosition(global.entry_x + 18 * global.ui,
-                                     global.entry_y + (global.entry_image.GetHeight() - image.GetHeight()) / 2, 31);
+    global.bullets_shown = 0;
+    global.answer_text = entry;
     global.answer_visible = 1;
-    set_dialog_opacity(global.dialog_shown);
+    for (i = 0; i < global.scene_count; i++) {
+        scene_answer(global.scenes[i]);
+        set_dialog_opacity(global.scenes[i], global.dialog_shown);
+    }
 }
 
 fun display_normal_callback() {
@@ -292,10 +406,11 @@ fun display_normal_callback() {
     global.dialog_active = 0;
     global.show_error = 0;
     global.dialog_shown = 0;
-    set_dialog_opacity(0);
-    if (global.mode != "shutdown" && global.mode != "reboot")
-        set_line_visible(1);
-    global.title_sprite.SetOpacity(1);
+    for (i = 0; i < global.scene_count; i++) {
+        set_dialog_opacity(global.scenes[i], 0);
+        scene_line(global.scenes[i]);
+        scene_title(global.scenes[i]);
+    }
 }
 
 Plymouth.SetDisplayPasswordFunction(display_password_callback);
@@ -303,27 +418,36 @@ Plymouth.SetDisplayQuestionFunction(display_question_callback);
 Plymouth.SetDisplayNormalFunction(display_normal_callback);
 
 # ------------------------------------------------------------------ motion (50 frames a second)
-tick = 0;
 fun refresh_callback() {
+    if (displays_changed()) relayout();
     global.tick++;
     t = global.tick;
     # Draw in: the ring, then the core, then the name.
-    global.ring_sprite.SetOpacity(smooth(0, 28, t));
-    intro_core = smooth(8, 36, t);
-    global.name_sprite.SetOpacity(smooth(16, 44, t));
+    global.ring_o = smooth(0, 28, t);
+    global.name_o = smooth(16, 44, t);
     # Then the core breathes (about 2.5 s a cycle); steady during a prompt.
     if (global.dialog_active || t < 36) {
-        global.core_sprite.SetOpacity(intro_core);
+        global.core_o = smooth(8, 36, t);
     } else {
-        global.core_sprite.SetOpacity(0.82 + 0.18 * Math.Cos((t - 36) * 0.05));
+        global.core_o = 0.82 + 0.18 * Math.Cos((t - 36) * 0.05);
     }
-    if (global.line_visible && !global.dialog_active) {
-        draw_sweep(t / 90 - Math.Int(t / 90));
-    }
+    fading = 0;
     if (global.dialog_active && global.dialog_shown < 1) {
         global.dialog_shown = global.dialog_shown + 0.125;
         if (global.dialog_shown > 1) global.dialog_shown = 1;
-        set_dialog_opacity(global.dialog_shown);
+        fading = 1;
+    }
+    line_on = line_shown();
+    phase = t / 90 - Math.Int(t / 90);
+    for (i = 0; i < global.scene_count; i++) {
+        s = global.scenes[i];
+        s.ring.SetOpacity(global.ring_o);
+        s.core.SetOpacity(global.core_o);
+        s.name.SetOpacity(global.name_o);
+        if (line_on) draw_sweep(s, phase);
+        if (fading) set_dialog_opacity(s, global.dialog_shown);
     }
 }
 Plymouth.SetRefreshFunction(refresh_callback);
+
+relayout();

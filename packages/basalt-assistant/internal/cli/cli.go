@@ -42,9 +42,14 @@ Look (no changes, no confirmation):
   basalt fix selinux [--since 1h]     recent SELinux denials and the known fix for each
   basalt snapshots [list]             snapshots of the system
   basalt snapshots diff A [B]         packages and files that differ (B: 0 or left out = now)
+  basalt snapshots page [--cached]    Settings, Snapshots: entries, sizes, keep rules, cleanup
+  basalt snapshots changes N [--files] what differs between snapshot N and now (root, or --cached)
+  basalt snapshots propose rollback N | delete N,M | cleanup --expect N,M | create --description-hex HEX
   basalt disk                         what uses the disk, and when it will be full
   basalt pending [--all]              proposals waiting for your decision
   basalt show ID                      one proposal in full
+  basalt recheck ID [--json]          whether a pending proposal still applies (its checks run again;
+                                      nothing changes: the daemon closes it on its own next round)
   basalt audit [N] | audit verify     the audit log (tamper-evident, checked across rotated files)
   basalt drivers                      the graphics hardware and the driver that fits (Additional drivers)
   basalt drivers license nvidia       the NVIDIA Driver License Agreement
@@ -94,6 +99,11 @@ Ask in your own words (optional: needs the local model service basalt-llm
 and [translator] enabled = yes in /etc/basalt/assistant.conf):
   basalt ask "why did nginx stop?"    read-only requests run; a change is printed, never run
 
+Everyday questions about this computer, answered without a model or the network
+(time, date, day of the week, time zone, battery, uptime, free disk space, network,
+system version, processor and memory; English and Brazilian Portuguese):
+  basalt answer [--lang LANG] [--json] "what time is it?"
+
 Tell the Basalt OS project what broke or what you wish it did (opt-in; you
 see exactly what will be sent and confirm it first):
   basalt feedback ["MESSAGE"] [--kind bug|idea|other] [--email ADDRESS]
@@ -128,13 +138,19 @@ type opts struct {
 	// --cached: from the report root's executor keeps (drivers): no rpm
 	// or dnf runs (the desktop's read helper asks this way).
 	cached bool
-	kv     map[string]string
+	// --files: basalt snapshots changes N --files (the file view).
+	files bool
+	// --idle: basalt snapshots guard checks that no package change runs.
+	idle bool
+	kv   map[string]string
 }
 
 // valueOpts are the options of basalt channels and basalt __source that
 // take a value (kept in opts.kv).
 var valueOpts = map[string]bool{"--consent": true, "--repo-url": true, "--baseurl": true, "--key-url": true, "--name": true,
-	"--id": true, "--options": true, "--url-type": true, "--url": true, "--fingerprint": true, "--repo-gpgcheck": true, "--catalog": true, "--group": true}
+	"--expect": true, "--description-hex": true, "--until": true, "--role": true, "--manual-below": true,
+	"--id": true, "--options": true, "--url-type": true, "--url": true, "--fingerprint": true, "--repo-gpgcheck": true, "--catalog": true, "--group": true,
+	"--license": true, "--lang": true}
 
 func parse(argv []string) (opts, error) {
 	o := opts{since: time.Hour, config: config.DefaultPath, kv: map[string]string{}}
@@ -149,6 +165,12 @@ func parse(argv []string) (opts, error) {
 			}
 			i++
 			return argv[i], nil
+		}
+		if a == "--" {
+			// Everything after -- is the request, even words that start
+			// with a dash.
+			o.args = append(o.args, argv[i+1:]...)
+			break
 		}
 		name, _, _ := strings.Cut(a, "=")
 		var err error
@@ -197,6 +219,10 @@ func parse(argv []string) (opts, error) {
 			o.security = true
 		case "--cached":
 			o.cached = true
+		case "--files":
+			o.files = true
+		case "--idle":
+			o.idle = true
 		case "--source":
 			o.source, err = val()
 		case "-h", "--help":
@@ -231,6 +257,9 @@ type app struct {
 	tty   bool // stdout is a terminal
 
 	version string
+	// saveErr: a proposal could not be stored (a read-only root, a full
+	// disk). Never reported as stored; the command fails.
+	saveErr error
 }
 
 // Main runs the CLI and returns the exit code.
@@ -247,6 +276,11 @@ func Main(argv []string, version string) int {
 	if o.args[0] == "version" {
 		fmt.Println("basalt", version)
 		return 0
+	}
+	if o.args[0] == "answer" {
+		// Before the configuration and the decision layer: an answer
+		// needs neither, and the desktop asks on every request.
+		return answerMain(o, os.Stdout)
 	}
 	cfg, err := config.Load(o.config)
 	if err != nil {
@@ -269,6 +303,9 @@ func Main(argv []string, version string) int {
 
 	ctx := context.Background()
 	err = a.dispatch(ctx)
+	if err == nil && a.saveErr != nil {
+		err = fmt.Errorf("the proposal could not be stored: %v", a.saveErr)
+	}
 	if err != nil {
 		if errors.Is(err, errNotSent) {
 			return 1 // the reason was already shown
@@ -300,6 +337,8 @@ func (a *app) dispatch(ctx context.Context) error {
 		return a.pending()
 	case "show":
 		return a.show()
+	case "recheck":
+		return a.recheck(ctx)
 	case "apply":
 		return a.applyCmd(ctx)
 	case "submit":
@@ -330,6 +369,8 @@ func (a *app) dispatch(ctx context.Context) error {
 		return a.riskHelper()
 	case "__source":
 		return a.sourceHelper(ctx)
+	case "__drivers":
+		return a.driversHelper(ctx)
 	case "__offline-finish":
 		return a.offlineFinish(ctx)
 	}
@@ -363,6 +404,14 @@ func (a *app) applier() *apply.Applier {
 	return ap
 }
 
+// storeErr is the error of the last keep ("could not be stored").
+func (a *app) storeErr() error {
+	if a.saveErr != nil {
+		return fmt.Errorf("the proposal could not be stored: %v", a.saveErr)
+	}
+	return nil
+}
+
 // keep stores a proposal (root only), reusing an open one with the same
 // key so repeated diagnoses do not pile up. Decisions are logged here.
 func (a *app) keep(p *proposal.Proposal) *proposal.Proposal {
@@ -372,11 +421,17 @@ func (a *app) keep(p *proposal.Proposal) *proposal.Proposal {
 	if old := a.store.FindOpen(p.Key); old != nil {
 		p.ID, p.Created, p.Seen = old.ID, old.Created, old.Seen+1
 	}
+	// Every snapshot rollback, delete and update undo, whatever diagnosis
+	// or request made it, takes the one path (prepareSnapshots).
+	if err := a.prepareProposal(context.Background(), p); err != nil {
+		a.saveErr = err
+		return p
+	}
 	for i := range p.Decisions {
 		p.Decisions[i] = a.layer.Record(p.Decisions[i], "propose "+p.ID+" (cli)")
 	}
 	if err := a.store.Save(p); err != nil {
-		fmt.Fprintln(os.Stderr, "basalt: cannot store the proposal:", err)
+		a.saveErr = err
 		return p
 	}
 	cmds, _ := p.Commands()
@@ -409,8 +464,11 @@ func (a *app) present(ctx context.Context, p *proposal.Proposal) error {
 }
 
 func (a *app) status(ctx context.Context) error {
-	ps, _ := a.store.List(proposal.Pending)
+	ps, perr := a.store.List(proposal.Pending)
 	s := a.env.GetStatus(ctx, len(ps))
+	if perr != nil {
+		s.SetPendingUnread(perr)
+	}
 	if a.o.json {
 		return a.printJSON(statusLocalized(s))
 	}
@@ -458,12 +516,18 @@ func writeStatus(w io.Writer, s diag.Status, auditN int64, auditErr error) {
 		selinux = fmt.Sprintf(i18n.T("%s (protecting the system)"), s.SELinux)
 	}
 	row("SELinux", orNoneT(selinux))
-	if len(s.FailedUnits) == 0 {
+	// A part that could not be read here is said so, never shown as "none".
+	notRead := i18n.T("could not be read here (sudo basalt status)")
+	if s.Unknown(diag.PartFailedUnits) {
+		row(i18n.T("Services"), notRead)
+	} else if len(s.FailedUnits) == 0 {
 		row(i18n.T("Services"), i18n.T("none failed"))
 	} else {
 		row(i18n.T("Services"), fmt.Sprintf(i18n.T("failed: %s"), strings.Join(s.FailedUnits, " ")))
 	}
-	if s.Denials24h == 0 {
+	if s.Unknown(diag.PartDenials) {
+		row(i18n.T("Denials"), notRead)
+	} else if s.Denials24h == 0 {
 		row(i18n.T("Denials"), i18n.T("none in the last 24 hours"))
 	} else {
 		row(i18n.T("Denials"), fmt.Sprintf(i18n.T("%d in the last 24 hours"), s.Denials24h))
@@ -495,8 +559,14 @@ func writeStatus(w io.Writer, s diag.Status, auditN int64, auditErr error) {
 		daemon = i18n.T("inactive")
 	case "failed":
 		daemon = i18n.T("failed")
+	case "unknown":
+		daemon = notRead
 	}
-	row(i18n.T("Assistant"), fmt.Sprintf(i18n.N("background service %s, %d proposal waiting", "background service %s, %d proposals waiting", s.Pending), daemon, s.Pending))
+	if s.Unknown(diag.PartPending) {
+		row(i18n.T("Assistant"), fmt.Sprintf(i18n.T("background service %s, proposals readable by root only (sudo basalt pending)"), daemon))
+	} else {
+		row(i18n.T("Assistant"), fmt.Sprintf(i18n.N("background service %s, %d proposal waiting", "background service %s, %d proposals waiting", s.Pending), daemon, s.Pending))
+	}
 	switch {
 	case auditErr != nil:
 		row(i18n.T("Audit log"), fmt.Sprintf(i18n.T("CHAIN BROKEN: %v (basalt audit verify)"), auditErr))
@@ -664,6 +734,10 @@ func (a *app) confirm(ctx context.Context) error {
 		Report: p.Report + " Confirmed as root: " + hints[0].Reason + ".", Facts: confirmedFacts(p),
 		Evidence: append(append([]string{}, p.Evidence...), evidence...),
 		Extra:    map[string]string{"confirms": p.ID, "origin": p.Source}}
+	if err := a.prepareProposal(ctx, q); err != nil {
+		_, _ = a.audit.Append("refuse", "hint "+p.ID+" not confirmed: "+err.Error(), map[string]any{"proposal": p.ID})
+		return fmt.Errorf("hint of %s not confirmed: %w", p.ID, err)
+	}
 	if err := a.store.Save(q); err != nil {
 		return err
 	}
@@ -728,10 +802,32 @@ func (a *app) snapshots(ctx context.Context) error {
 		sub = a.o.args[1]
 	}
 	switch sub {
+	case "page", "refresh":
+		return a.snapshotsPage(ctx, sub == "refresh")
+	case "changes":
+		return a.snapshotsChanges(ctx)
+	case "propose":
+		return a.snapshotsPropose(ctx)
+	case "guard":
+		return a.snapshotsGuard(ctx)
+	case "keep-booted":
+		return a.snapshotsKeepBooted(ctx)
+	case "measure":
+		return a.snapshotsMeasure(ctx)
+	case "keep-migrate":
+		return a.snapshotsKeepMigrate(ctx)
 	case "list":
-		snaps := a.env.Snapshots(ctx)
+		view := a.env.SnapshotsView(ctx)
+		if view.Unread != "" {
+			// Not "no snapshots": the list was not read.
+			return errors.New("could not read the snapshots: " + view.Unread + " (sudo basalt snapshots)")
+		}
+		snaps := view.Snapshots
 		if a.o.json {
 			return a.printJSON(snaps)
+		}
+		if view.Source != "" {
+			fmt.Fprintf(a.out, "From %s.\n", view.Source)
 		}
 		writeSnapshots(a.out, snaps, diag.OrphanPre(snaps, time.Now(), 10*time.Minute))
 		return nil
@@ -821,6 +917,9 @@ func (a *app) snapshots(ctx context.Context) error {
 		if !a.root {
 			return a.present(ctx, p)
 		}
+		if err := a.storeErr(); err != nil {
+			return err
+		}
 		if a.o.yes && a.o.confirm == "" {
 			// Non-interactive: store it and print the id and the code to
 			// confirm with (`basalt apply ID --yes --confirm CODE`).
@@ -871,63 +970,11 @@ func (a *app) pending() error {
 	return nil
 }
 
-// shown is a proposal as pending --json and show --json print it: the
-// stored proposal, whose text stays the English reference for machines,
-// and, where the reader's language translates it, the same text in that
-// language for the desktop to show: title_local (the title), report_local
-// (what is wrong, why and what applying will do, written from the facts),
-// status_local (the status word) and checks_local (what each check of
-// the result proves, in the order of result.checks) with
-// checks_output_local (what each check observed, when that is a known word
-// such as "enabled").
-type shown struct {
-	*proposal.Proposal
-	TitleLocal  string   `json:"title_local,omitempty"`
-	ReportLocal string   `json:"report_local,omitempty"`
-	StatusLocal string   `json:"status_local,omitempty"`
-	ChecksLocal []string `json:"checks_local,omitempty"`
-	// ChecksOutputLocal is result.checks[].output in the reader's
-	// language, in the same order (a path or number stays as it is).
-	ChecksOutputLocal []string `json:"checks_output_local,omitempty"`
-}
+// shown is a proposal as pending --json and show --json print it
+// (report.Shown; the daemon publishes the same view, report.PendingJSON).
+type shown = report.Shown
 
-func localized(p *proposal.Proposal) shown {
-	tr := i18n.Local()
-	s := shown{Proposal: p}
-	if tr.English() {
-		return s
-	}
-	if t := titles.In(tr, p.Title); t != p.Title {
-		s.TitleLocal = t
-	}
-	if r := report.Prose(tr, p); r != "" && r != report.Prose(i18n.Tr{}, p) {
-		s.ReportLocal = r
-	}
-	if w := report.StatusWord(tr, p.Status); w != p.Status {
-		s.StatusLocal = w
-	}
-	if p.Result != nil {
-		changed := false
-		cs := make([]string, len(p.Result.Checks))
-		for i, c := range p.Result.Checks {
-			cs[i] = titles.Phrase(tr, c.What)
-			changed = changed || cs[i] != c.What
-		}
-		if changed {
-			s.ChecksLocal = cs
-		}
-		changed = false
-		outs := make([]string, len(p.Result.Checks))
-		for i, c := range p.Result.Checks {
-			outs[i] = titles.Phrase(tr, c.Output)
-			changed = changed || outs[i] != c.Output
-		}
-		if changed {
-			s.ChecksOutputLocal = outs
-		}
-	}
-	return s
-}
+func localized(p *proposal.Proposal) shown { return report.Localized(i18n.Local(), p) }
 
 func (a *app) load() (*proposal.Proposal, error) {
 	if len(a.o.args) < 2 {

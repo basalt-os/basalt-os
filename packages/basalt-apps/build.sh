@@ -59,7 +59,7 @@ cp -p "$REPO_ROOT/packages/basalt-ledger/selinux/basalt_ledger.if" "$work/"
 log "basalt-apps $ver (commit ${BASALT_APPS_COMMIT:0:12}) in $FEDORA_IMAGE"
 in_fedora -v "$work:/rpmbuild" -e VER="$ver" "$FEDORA_IMAGE" bash -euc '
   dnf -q -y install rpm-build systemd-rpm-macros cmake gcc-c++ make golang qt6-qtbase-devel qt6-qtdeclarative-devel \
-    qt6-qttools-devel qt6-linguist desktop-file-utils libappstream-glib selinux-policy-devel bzip2 >/dev/null 2>&1 ||
+    qt6-qttools-devel qt6-linguist desktop-file-utils libappstream-glib appstream selinux-policy-devel bzip2 >/dev/null 2>&1 ||
     { echo "dnf install failed"; exit 1; }
   # Stand in for the basalt-shell-selinux and basalt-ledger-selinux build
   # dependencies (the same files those packages install).

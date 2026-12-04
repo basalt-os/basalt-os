@@ -10,8 +10,11 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -23,6 +26,7 @@ import (
 	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/drivers"
 	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/proposal"
 	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/report"
+	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/sources"
 )
 
 // ProtocolVersion this server speaks.
@@ -40,19 +44,36 @@ type Server struct {
 	// (/var/lib/basalt-assistant/drivers.json); the confined server reads
 	// it instead of running rpm, dnf or mokutil.
 	DriversCache string
+	// DriversShared is the administrators' copy of that report
+	// (drivers.SharedCache), read when the server runs without root.
+	DriversShared string
 }
 
 // driversReport is root's report when the server is confined and one
-// exists, else the report this process may build.
+// can be read here (root's own, or the administrators' copy), else the
+// report this process may build, which says why root's was not read.
 func (s *Server) driversReport(ctx context.Context) drivers.Report {
 	sys := drivers.Real(s.Env.R)
 	sys.Confined = s.Env.Confined
-	if sys.Confined && s.DriversCache != "" {
-		if r, err := drivers.LoadCache(s.DriversCache, time.Now()); err == nil {
+	if !sys.Confined {
+		return drivers.Build(ctx, sys, false)
+	}
+	var errs []string
+	for _, p := range []string{s.DriversCache, s.DriversShared} {
+		if p == "" {
+			continue
+		}
+		r, err := drivers.LoadCache(p, time.Now())
+		if err == nil {
 			return r
 		}
+		errs = append(errs, err.Error())
 	}
-	return drivers.Build(ctx, sys, false)
+	r := drivers.Build(ctx, sys, false)
+	if len(errs) > 0 {
+		r.Notices = append(r.Notices, "Could not read root's report: "+strings.Join(errs, "; ")+".")
+	}
+	return r
 }
 
 type rpcReq struct {
@@ -135,7 +156,7 @@ func (s *Server) Tools() []Tool {
 			Description: "Store the disk report's proposed cleanup (journal vacuum, package cache, a snapshot) as a proposal. Nothing is executed.",
 			InputSchema: obj(map[string]any{}), Annotations: prop, handler: s.proposeDisk},
 		{Name: "basalt_propose_driver_install", Title: "Propose the NVIDIA driver", write: true,
-			Description: "Store a proposal to install the recommended NVIDIA driver from basalt-nonfree (driver.install: repository on, packages, nouveau off, a trial start that falls back to nouveau on failure). Nothing is executed: the person reads the NVIDIA license and confirms with `sudo basalt apply <id>` or in Settings, Additional drivers.",
+			Description: "Point the person to the NVIDIA driver install (driver.install: repository on, packages, nouveau off, a trial start that falls back to nouveau on failure). Nothing is stored or executed: an agent never accepts the NVIDIA license for the person, so the install starts in Settings, Additional drivers (or `sudo basalt drivers install nvidia` in a terminal), where the person reads and accepts the license.",
 			InputSchema: obj(map[string]any{"variant": map[string]any{"type": "string", "enum": []string{"display", "compute"},
 				"description": "display (desktop, the default on a graphical system) or compute (servers: CUDA only)"}}), Annotations: prop, handler: s.proposeDriver},
 		{Name: "basalt_propose_action", Title: "Propose a typed action", write: true,
@@ -150,9 +171,13 @@ func (s *Server) Tools() []Tool {
 
 func kinds() []string {
 	return []string{action.SELinuxFcontext, action.SELinuxRestorecon, action.SELinuxPort, action.SELinuxBoolean,
-		action.UnitRestart, action.FileRestore, action.SnapshotRollback, action.SnapshotDelete, action.JournalVacuum, action.DnfClean,
-		action.DriverInstall}
+		action.UnitRestart, action.FileRestore, action.SnapshotRollback, action.SnapshotDelete, action.JournalVacuum, action.DnfClean}
 }
+
+// personOnly are the kinds an MCP client may never store: the driver
+// carries the person's acceptance of the NVIDIA license, and enrolling a
+// key is the person's own decision at the console.
+var personOnly = map[string]bool{action.DriverInstall: true, action.DriverRemove: true, action.MOKEnroll: true}
 
 // Serve handles requests until EOF.
 func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
@@ -264,8 +289,11 @@ func strArg(args map[string]any, k string) string {
 }
 
 func (s *Server) status(ctx context.Context, _ map[string]any) (string, any, error) {
-	ps, _ := s.Store.List(proposal.Pending)
+	ps, perr := s.Store.List(proposal.Pending)
 	st := s.Env.GetStatus(ctx, len(ps))
+	if perr != nil {
+		st.SetPendingUnread(perr)
+	}
 	return toJSON(st), wrap(st), nil
 }
 
@@ -281,6 +309,10 @@ func (s *Server) whyUnit(ctx context.Context, args map[string]any) (string, any,
 
 func (s *Server) denials(ctx context.Context, args map[string]any) (string, any, error) {
 	since := time.Now().Add(-time.Duration(intArg(args, "since_minutes", 60)) * time.Minute)
+	if why := s.Env.JournalUnreadable(); why != "" {
+		// "No denials" would be a claim about a journal not read.
+		return "", nil, fmt.Errorf("could not read the denials: %s", why)
+	}
 	items := s.Env.FixSELinux(ctx, since)
 	var b strings.Builder
 	if len(items) == 0 {
@@ -316,25 +348,58 @@ func (s *Server) drivers(ctx context.Context, _ map[string]any) (string, any, er
 		b.WriteString("- " + l + "\n")
 	}
 	fmt.Fprintf(&b, "state: %s %s\n", r.State.Mode, r.State.Reason)
+	for _, n := range r.Notices {
+		b.WriteString("note: " + n + "\n")
+	}
 	return b.String(), r, nil
 }
 
+// proposeDriver stores nothing: the install carries the person's
+// acceptance of the NVIDIA license, which only the person gives
+// (Settings, Additional drivers, or the command line). It says whether an
+// install is possible and where the person starts it.
 func (s *Server) proposeDriver(ctx context.Context, args map[string]any) (string, any, error) {
 	r := s.driversReport(ctx)
-	p, err := drivers.InstallProposal(r, "mcp", strArg(args, "variant"))
-	if err != nil {
+	// Whether an install could work, as if the person had agreed to
+	// preview builds: nothing is stored, and only the person agrees, on
+	// the page.
+	if _, err := drivers.InstallProposal(r, "mcp", strArg(args, "variant"), sources.TestingConsentToken); err != nil {
 		return err.Error() + "\nNothing was stored.\n", map[string]any{"stored": false}, nil
 	}
-	return s.store(ctx, p)
+	text := PersonOnlyDriver
+	if c := r.State.Channel; c != nil && c.Testing {
+		text += " It would come from the preview channel (" + c.ID + "): the person also agrees to preview builds of the driver there."
+	}
+	return text + "\nNothing was stored.\n", map[string]any{"stored": false, "where": "Settings, Additional drivers"}, nil
 }
 
+// personOnlyWhy is why an agent cannot store a driver change.
+const personOnlyWhy = "an agent never accepts the NVIDIA license for the person, enrolls a key or starts the install; the person does it in Settings, Additional drivers (or with sudo basalt drivers in a terminal)"
+
+// PersonOnlyDriver is what the driver tool answers when an install can work.
+const PersonOnlyDriver = "The NVIDIA driver can be installed here. The person starts it in Settings, Additional drivers (or sudo basalt drivers install nvidia), where they read and accept the NVIDIA Driver License Agreement; an agent never accepts it for them, enrolls a key or starts the install."
+
 func (s *Server) snapshots(ctx context.Context, _ map[string]any) (string, any, error) {
-	snaps := s.Env.Snapshots(ctx)
+	view := s.Env.SnapshotsView(ctx)
+	if view.Unread != "" {
+		// Not an empty list: the list was not read.
+		return "", nil, fmt.Errorf("could not read the snapshots: %s", view.Unread)
+	}
 	var b strings.Builder
-	for _, sn := range snaps {
+	if view.Source != "" {
+		b.WriteString("from " + view.Source + "\n")
+	}
+	for _, sn := range view.Snapshots {
 		fmt.Fprintf(&b, "%4d %-6s %4s %s %s\n", sn.Number, sn.Type, preStr(sn.Pre), sn.Date, sn.Description)
 	}
-	return b.String(), map[string]any{"snapshots": snaps}, nil
+	if len(view.Snapshots) == 0 {
+		b.WriteString("no snapshots\n")
+	}
+	out := map[string]any{"snapshots": view.Snapshots}
+	if view.Source != "" {
+		out["source"] = view.Source
+	}
+	return b.String(), out, nil
 }
 
 func preStr(n int) string {
@@ -363,7 +428,7 @@ func (s *Server) pending(_ context.Context, args map[string]any) (string, any, e
 	}
 	ps, err := s.Store.List(st)
 	if err != nil {
-		return "", nil, err
+		return "", nil, fmt.Errorf("could not read the proposals: %v", err)
 	}
 	var b strings.Builder
 	for _, p := range ps {
@@ -377,6 +442,10 @@ func (s *Server) pending(_ context.Context, args map[string]any) (string, any, e
 
 func (s *Server) show(_ context.Context, args map[string]any) (string, any, error) {
 	p, err := s.Store.Load(strArg(args, "id"))
+	if errors.Is(err, fs.ErrPermission) {
+		// Not "no such proposal": the proposals are root's.
+		return "", nil, fmt.Errorf("could not read the proposal: %v", err)
+	}
 	if err != nil {
 		return "", nil, err
 	}
@@ -386,7 +455,7 @@ func (s *Server) show(_ context.Context, args map[string]any) (string, any, erro
 func (s *Server) auditTail(_ context.Context, args map[string]any) (string, any, error) {
 	rs, err := audit.Tail(s.Audit.Path, intArg(args, "n", 20))
 	if err != nil {
-		return "", nil, err
+		return "", nil, fmt.Errorf("could not read the audit log: %v", err)
 	}
 	n, verr := audit.Verify(s.Audit.Path)
 	chain := fmt.Sprintf("chain verifies: %d records", n)
@@ -411,6 +480,11 @@ func (s *Server) store(ctx context.Context, p *proposal.Proposal) (string, any, 
 		return mcpText(p) + "\nNo change to propose; nothing was stored.\n", map[string]any{"stored": false}, nil
 	}
 	if open := s.Store.FindOpen(p.Key); open != nil {
+		// Asked for again: the proposal is seen again (its age counts
+		// from now, internal/stale).
+		open.Seen++
+		open.LastSeen = time.Now().UTC()
+		_ = s.Store.Save(open)
 		return fmt.Sprintf("An equivalent proposal is already pending: %s. A person applies it with: sudo basalt apply %s\n", open.ID, open.ID),
 			map[string]any{"stored": false, "id": open.ID}, nil
 	}
@@ -491,6 +565,12 @@ func (s *Server) proposeDisk(ctx context.Context, _ map[string]any) (string, any
 
 func (s *Server) proposeAction(ctx context.Context, args map[string]any) (string, any, error) {
 	a := action.Action{Kind: strArg(args, "kind"), Params: map[string]string{}}
+	if personOnly[a.Kind] {
+		return "", nil, fmt.Errorf("%s is the person's own decision: %s", a.Kind, personOnlyWhy)
+	}
+	if !slices.Contains(kinds(), a.Kind) {
+		return "", nil, fmt.Errorf("%q is not an action an MCP client may propose (%s)", a.Kind, strings.Join(kinds(), ", "))
+	}
 	if m, ok := args["params"].(map[string]any); ok {
 		for k, v := range m {
 			a.Params[k] = fmt.Sprint(v)

@@ -28,12 +28,15 @@ ExclusiveArch:  x86_64 aarch64
 Source0:        cotty-%{version}.tar.gz
 Source1:        cotty-%{version}-vendor.tar.gz
 Source2:        third-party-licenses.sh
+Source3:        org.openbasalt.cotty.metainfo.xml.in
 
 # Go: built with the official Go release pinned in scripts/go-toolchain.conf,
 # not Fedora's golang, which can lag behind Go's security releases (cotty's
 # go.mod names go 1.27.4 since its 2026-11-16 commit). build.sh puts a
 # checksum-verified copy first in PATH; nothing is downloaded here.
 BuildRequires:  systemd-rpm-macros
+# %%check validates the AppStream metadata.
+BuildRequires:  appstream
 
 %description
 cotty runs one real terminal session that a person and an AI coding agent
@@ -75,6 +78,12 @@ bash %{SOURCE2} vendor >THIRD-PARTY-LICENSES
 %install
 install -Dpm 0755 bin/cotty %{buildroot}%{_bindir}/cotty
 install -Dpm 0755 bin/cotty-guard %{buildroot}%{_bindir}/cotty-guard
+# AppStream metadata for software centers (docs/appstream.md): this
+# version, dated by SOURCE_DATE_EPOCH (build.sh sets it to the time of the pinned commit).
+appstream_date=$(date -u -d "@${SOURCE_DATE_EPOCH:-$(date +%%s)}" +%%Y-%%m-%%d)
+install -d %{buildroot}%{_metainfodir}
+sed -e "s/@VERSION@/%{version}/" -e "s/@DATE@/$appstream_date/" %{SOURCE3} \
+    >%{buildroot}%{_metainfodir}/org.openbasalt.cotty.metainfo.xml
 install -Dpm 0644 dist/systemd/cotty-guard.service %{buildroot}%{_unitdir}/cotty-guard.service
 
 %check
@@ -82,6 +91,7 @@ install -Dpm 0644 dist/systemd/cotty-guard.service %{buildroot}%{_unitdir}/cotty
 # "test" target). Sessions and confinement are tested in VMs upstream.
 export CGO_ENABLED=0 GOFLAGS=-mod=vendor GOTOOLCHAIN=local GOPROXY=off
 go test ./internal/... ./cmd/...
+appstreamcli validate --no-net %{buildroot}%{_metainfodir}/org.openbasalt.cotty.metainfo.xml
 
 %post guard
 %systemd_post cotty-guard.service
@@ -112,6 +122,7 @@ fi
 %license LICENSE THIRD-PARTY-LICENSES
 %doc README.md SECURITY.md CHANGELOG.md docs
 %{_bindir}/cotty
+%{_metainfodir}/org.openbasalt.cotty.metainfo.xml
 
 %files guard
 %license LICENSE
@@ -122,7 +133,19 @@ fi
 # The newest entry's version comes from packages/cotty/source.conf, so a pin
 # bump changes no line here; older entries name the version they shipped.
 %changelog
-* Mon Nov 23 2026 Basalt OS project <noreply@basalt-os.org> - %{version}-%{release}
+* Fri Dec 04 2026 Basalt OS project <noreply@basalt-os.org> - %{version}-%{release}
+- Snapshot of cotty main with the session manager (cotty tui, and cotty
+  alone on a terminal) and fixes: cotty ls typed in a shared session no
+  longer hides it from its agents, term_run on a narrow terminal, the
+  session shell's history ends with the session, status line locks.
+
+* Thu Dec 03 2026 Basalt OS project <noreply@basalt-os.org> - 0.1.0~git20261203212830.5acb37fe1595-1
+- Snapshot of cotty main with fixes from real use: shell integration for
+  bash and zsh, agent session binding, sessions that run an agent hidden
+  from agents, status line fixes, bound agent count, cotty kill without
+  the reattach code.
+
+* Mon Nov 23 2026 Basalt OS project <noreply@basalt-os.org> - 0.1.0~git20261116193407.35c0accf85a9-1
 - Snapshot of cotty main with the confirm policy and assurance level fixes
   (completion, history recall, forged confinement, '!' in agent text) and
   updated Go modules.

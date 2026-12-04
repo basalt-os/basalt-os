@@ -5,3 +5,4 @@ enable basalt-snapshots-auto.service
 enable basalt-snapshot-boot.service
 enable basalt-initial-snapshot.service
 enable snapper-cleanup.timer
+enable basalt-boot-entry-check.service

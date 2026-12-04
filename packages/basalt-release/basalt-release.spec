@@ -33,7 +33,7 @@
 
 Name:           basalt-release
 Version:        %{dist_version}
-Release:        12%{?dist}
+Release:        14%{?dist}
 Summary:        Basalt OS release files
 # Apache-2.0: Basalt OS files. MIT: systemd preset files taken from fedora-release.
 License:        Apache-2.0 AND MIT
@@ -62,6 +62,10 @@ Source25:       basalt-dnf-user-keys
 Source26:       basalt-dnf-keys.service
 Source27:       basalt-dnf-keys.path
 Source28:       30-tui-tools-filter.repo
+Source29:       org.basalt-os.basalt.metainfo.xml.in
+Source30:       basalt-serial-console-repair
+Source31:       basalt-desktop-bluetooth
+Source32:       60-basalt-hardening.conf
 
 Provides:       basalt-release-identity = %{version}-%{release}
 Provides:       system-release
@@ -74,6 +78,8 @@ Conflicts:      fedora-release-common
 Conflicts:      fedora-release-identity
 Conflicts:      generic-release
 Conflicts:      generic-release-common
+# %%check validates the AppStream metadata.
+BuildRequires:  appstream
 # Fedora's repository definitions and package signing keys stay in use.
 Requires:       fedora-repos(%{dist_version})
 # No dependency on libdnf5 for /usr/share/dnf5/repos.override.d: this
@@ -100,13 +106,20 @@ Requires:       openssh-server
 Requires:       audit
 Requires:       selinux-policy-targeted
 Requires:       policycoreutils
+# Time synchronisation: Anaconda adds chrony to every kickstart install by
+# itself and basalt-installer before 0.2.6 did not, so systems it installed
+# had no NTP service. Required here, an upgrade brings it to them; the
+# presets of this package enable chronyd when it is installed.
+Requires:       chrony
 Requires(posttrans): coreutils
 
 %description server
 Server defaults for Basalt OS: SSH with public keys only, a firewalld zone
 that only lets SSH in (made the default zone on first install), LLMNR and
-multicast DNS off in systemd-resolved. SELinux is expected to be enforcing;
-installing this package warns when it is not.
+multicast DNS off in systemd-resolved, time synchronisation with chrony,
+Yama ptrace scope 1 (a process may only attach to its own children).
+SELinux is expected to be enforcing; installing this package warns when
+it is not.
 
 %prep
 %setup -q -c -T
@@ -215,6 +228,9 @@ install -Dpm 0644 20-basalt-defaults.conf %{buildroot}%{_datadir}/dnf5/libdnf.co
 # Enabled statically for every user session, at login and when the system's
 # dnf cache changes; no scriptlet (see the note on the install ordering).
 install -Dpm 0755 basalt-dnf-user-keys %{buildroot}%{_libexecdir}/basalt-release/basalt-dnf-user-keys
+# One-time repairs of installed desktops, run by %%posttrans (each script
+# says what it changes and when; both always exit 0).
+install -pm 0755 basalt-serial-console-repair basalt-desktop-bluetooth %{buildroot}%{_libexecdir}/basalt-release/
 install -Dpm 0644 basalt-dnf-keys.service %{buildroot}%{_prefix}/lib/systemd/user/basalt-dnf-keys.service
 install -Dpm 0644 basalt-dnf-keys.path %{buildroot}%{_prefix}/lib/systemd/user/basalt-dnf-keys.path
 install -d %{buildroot}%{_prefix}/lib/systemd/user/default.target.wants
@@ -234,9 +250,34 @@ install -Dpm 0600 10-basalt-hardening.conf %{buildroot}%{_sysconfdir}/ssh/sshd_c
 install -Dpm 0644 basalt.xml %{buildroot}%{_prefix}/lib/firewalld/zones/basalt.xml
 install -Dpm 0644 firewalld-basalt.conf %{buildroot}%{_sysconfdir}/firewalld/firewalld-basalt.conf
 install -Dpm 0644 10-basalt-resolved.conf %{buildroot}%{_prefix}/lib/systemd/resolved.conf.d/10-basalt.conf
+# Kernel settings: Yama ptrace scope 1 (only a parent may attach to its
+# children). Sorts after elfutils' 10-default-yama-scope.conf, which sets 0.
+install -Dpm 0644 60-basalt-hardening.conf %{buildroot}%{_prefix}/lib/sysctl.d/60-basalt-hardening.conf
+
+# AppStream metadata of the operating system (docs/appstream.md): the
+# component AppStream derives from os-release (HOME_URL and ID), with the
+# Basalt OS version, its build date and a development release type until
+# the final stage.
+appstream_date=$(date -u -d "@${SOURCE_DATE_EPOCH:-$(date +%%s)}" +%%Y-%%m-%%d)
+case "%{basalt_build}" in
+  20[0-9][0-9][01][0-9][0-3][0-9]) appstream_date=$(echo "%{basalt_build}" | sed 's/^\(....\)\(..\)\(..\)$/\1-\2-\3/') ;;
+esac
+install -d %{buildroot}%{_metainfodir}
+sed -e "s/@VERSION@/%{basalt_version}/" -e "s/@DATE@/$appstream_date/" -e "s/@TYPE@/%{basalt_release_type}/" \
+    org.basalt-os.basalt.metainfo.xml.in >%{buildroot}%{_metainfodir}/org.basalt-os.basalt.metainfo.xml
 
 install -d licenses
 install -pm 0644 LICENSE LICENSE.presets licenses/
+
+%check
+# AppStream derives the id from the domain, so it keeps the hyphen of
+# basalt-os.org; the validator warns about that (and does not let the
+# warning be lowered). That warning is expected; any other warning or error
+# fails the build.
+out=$(appstreamcli validate --no-net --no-color %{buildroot}%{_metainfodir}/org.basalt-os.basalt.metainfo.xml 2>&1) || :
+printf '%%s\n' "$out"
+if printf '%%s\n' "$out" | grep -E '^[EW]: ' | grep -qv ' cid-rdns-contains-hyphen '; then exit 1; fi
+printf '%%s\n' "$out" | grep -qE '^(W: .* cid-rdns-contains-hyphen |✔ )'
 
 # The os-release link, in Lua: system-release sits at the very start of
 # the install ordering, before coreutils and even /bin/sh exist (see the
@@ -268,6 +309,23 @@ if tonumber(arg[3]) == 0 then
   os.remove(link)
   posix.symlink("os-release.d/os-release-server", link)
 end
+
+%post server
+# Apply the kernel settings now on a running system (at boot,
+# systemd-sysctl reads them); nothing to do in an installer's chroot.
+if [ -d /run/systemd/system ] && [ -x %{_prefix}/lib/systemd/systemd-sysctl ]; then
+    %{_prefix}/lib/systemd/systemd-sysctl %{_prefix}/lib/sysctl.d/60-basalt-hardening.conf >/dev/null 2>&1 || :
+fi
+:
+
+%posttrans
+# The desktop edition, once per system: no serial console on a machine
+# without a serial port (basalt-installer up to 0.2.6 put one on every
+# desktop's command line, and its login failed and restarted every 10
+# seconds), and Bluetooth enabled where Basalt's preset had left it off.
+# Neither changes a server, and neither ever fails the transaction.
+%{_libexecdir}/basalt-release/basalt-serial-console-repair || :
+%{_libexecdir}/basalt-release/basalt-desktop-bluetooth || :
 
 %posttrans server
 # Make the "basalt" zone the default on first install. firewalld chooses
@@ -320,6 +378,8 @@ fi
 %{_datadir}/dnf5/libdnf.conf.d/20-basalt-defaults.conf
 %dir %{_libexecdir}/basalt-release
 %{_libexecdir}/basalt-release/basalt-dnf-user-keys
+%{_libexecdir}/basalt-release/basalt-serial-console-repair
+%{_libexecdir}/basalt-release/basalt-desktop-bluetooth
 %{_prefix}/lib/systemd/user/basalt-dnf-keys.service
 %{_prefix}/lib/systemd/user/basalt-dnf-keys.path
 %{_prefix}/lib/systemd/user/default.target.wants/basalt-dnf-keys.service
@@ -332,6 +392,7 @@ fi
 %{_prefix}/lib/systemd/system-preset/99-default-disable.preset
 %{_prefix}/lib/systemd/user-preset/90-default-user.preset
 %{_prefix}/lib/systemd/user-preset/99-default-disable.preset
+%{_metainfodir}/org.basalt-os.basalt.metainfo.xml
 
 %files server
 %config(noreplace) %{_sysconfdir}/ssh/sshd_config.d/10-basalt-hardening.conf
@@ -339,8 +400,39 @@ fi
 %config(noreplace) %{_sysconfdir}/firewalld/firewalld-basalt.conf
 %dir %{_prefix}/lib/systemd/resolved.conf.d
 %{_prefix}/lib/systemd/resolved.conf.d/10-basalt.conf
+%{_prefix}/lib/sysctl.d/60-basalt-hardening.conf
 
 %changelog
+* Fri Dec 04 2026 Basalt OS project <noreply@basalt-os.org> - 44-14
+- Desktop edition, once per system on update: console=ttyS0,115200n8
+  comes off the kernel command line (/etc/kernel/cmdline,
+  GRUB_CMDLINE_LINUX, the boot entries, kernelopts) when the machine has
+  no serial port, so systemd no longer restarts a failing serial login
+  every 10 seconds; nothing else on the line changes and servers keep
+  their serial console.
+- Desktop edition, once per system: bluetooth.service is enabled when it
+  is in the preset's default state (disabled by 80-basalt.preset); a
+  masked unit or one an administrator disabled stays as it is.
+
+* Fri Dec 04 2026 Basalt OS project <noreply@basalt-os.org> - 44-13
+- basalt-release-server requires chrony. Systems installed by
+  basalt-installer up to 0.2.5 had no time synchronisation service
+  (Anaconda adds chrony by itself, that installer did not); with a
+  hardware clock behind the real time, dnf refused repository signatures
+  that were "not live yet". The upgrade installs chrony and this
+  package's presets enable chronyd.
+- basalt-release-server sets kernel.yama.ptrace_scope = 1
+  (/usr/lib/sysctl.d/60-basalt-hardening.conf, applied at install on a
+  running system): only a parent may attach to its children, as on
+  Fedora Workstation and Ubuntu. Fedora's elfutils-default-yama-scope
+  sets 0; this file sorts after it. Nothing in Basalt OS attaches to
+  processes it did not start; gdb and strace on a program they start
+  still work, gdb -p and strace -p need root.
+- AppStream metadata of the operating system
+  (/usr/share/metainfo/org.basalt-os.basalt.metainfo.xml): the component
+  derived from os-release, with the Basalt OS version, its build date and
+  the release type.
+
 * Fri Nov 13 2026 Basalt OS project <noreply@basalt-os.org> - 44-12
 - The tui-tools third-party repository only provides its own package
   names: /usr/share/dnf5/repos.override.d/30-tui-tools-filter.repo sets
