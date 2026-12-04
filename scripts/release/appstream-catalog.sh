@@ -93,10 +93,14 @@ while read -r name; do
     echo "appstream: $name: compose reported problems (exit $rc):" >&2
     grep -vE '^(Processing directory|Composing metadata|Success!|Overview of generated hints)' "$work/compose.log" |
       sed 's/^/  /' >&2
-    # The hints say which file and why (the report above names only the tag).
-    find "$work/out/$name/hints" -type f 2>/dev/null | while read -r h; do
-      zcat -f "$h" | head -40 | sed 's/^/    /' >&2
-    done
+    # The hints say which file and why (the report above names only the
+    # tags): the lines around each error or warning tag it raised.
+    tags="$(grep -oE '^ *[EW]: [a-z0-9-]+' "$work/compose.log" | awk '{print $2}' | sort -u | paste -sd'|')"
+    if [[ -n "$tags" ]]; then
+      find "$work/out/$name/hints" -type f -name '*.yaml*' 2>/dev/null | while read -r h; do
+        zcat -f "$h" | grep -E -A6 "($tags)" | grep -v 'Explanation:' | head -40 | sed 's/^/    /' >&2
+      done
+    fi
   fi
 done <"$work/units"
 
