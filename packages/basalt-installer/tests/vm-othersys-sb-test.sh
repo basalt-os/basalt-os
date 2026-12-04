@@ -21,7 +21,7 @@ export PYTHONDONTWRITEBYTECODE=1
 : "${EXTRA_PORT:=8192}"
 : "${VM_MEMORY_MB:=4096}"
 : "${VM_VCPUS:=4}"
-: "${REPRODUCE_OLD:=1}"
+: "${REPRODUCE_OLD:=0}"
 : "${INSTALL_TIMEOUT:=3600}"
 : "${HOST_OWNER:=0:0}"
 
@@ -100,7 +100,7 @@ args=(
   -drive "if=none,id=disk0,file=$S/disk.qcow2,format=qcow2,cache=unsafe,discard=unmap"
   -device virtio-blk-pci,drive=disk0,serial=basalt-disk,bootindex=2
   -drive "if=none,id=disk1,file=$S/other.qcow2,format=qcow2,cache=unsafe,discard=unmap"
-  -device virtio-blk-pci,drive=disk1,serial=basalt-other
+  -device virtio-blk-pci,drive=disk1,serial=basalt-other,bootindex=3
   -drive "if=none,id=cd0,media=cdrom,readonly=on,file=/vm/live.iso" -device ide-cd,id=cdrom0,bus=ide.0,drive=cd0,bootindex=1
   -netdev user,id=net0 -device virtio-net-pci,netdev=net0
   -object rng-random,id=rng0,filename=/dev/urandom -device virtio-rng-pci,rng=rng0

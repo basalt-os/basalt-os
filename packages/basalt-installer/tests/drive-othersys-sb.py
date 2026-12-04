@@ -29,10 +29,11 @@ liveshell.py) in a VM with Secure Boot on and two blank disks: vda
    the driver shows shim_lock (screenshot), goes back to the menu and
    starts the default entry. The old entry must halt the machine (shim
    powers the VM off; -no-shutdown keeps it) or say "System is
-   compromised"; the VM is then reset, and the other system's new entry
-   is selected with the arrow keys and started: the other system must
-   boot to its login prompt (basalt-other login: on the serial console),
-   with no "System is compromised".
+   compromised". Without --reproduce-old the new entry is the default and
+   the other system must boot to its login prompt (basalt-other login: on
+   the serial console), with no "System is compromised". Each entry is
+   tested on the first boot of a run of its own: after a warm reset the
+   lab firmware does not show the second disk to GRUB.
 
 The VM has a VGA display too: screendumps of the menu, of the old entry's
 halt and of the new entry's boot go to DIR/screens/.
@@ -321,6 +322,9 @@ def main():
     shots.take("first-entry-selected")
 
     if a.reproduce_old:
+        # Only the old entry in this run: after a warm reset the lab
+        # firmware does not show the second disk to GRUB, so each entry is
+        # tested on a first boot, in a run of its own.
         log(f"starting '{old_title}' (the pre-0.2.6 entry) from Basalt's menu")
         got, state, took = boot_and_watch("old-entry", r"compromised|halting|login:", 240)
         txt = ANSI.sub(b"", open(os.path.join(a.out, "console-old-entry.log"), "rb").read()).decode("utf-8", "replace")
@@ -329,23 +333,11 @@ def main():
         note(f"VM after the old entry: {state} after {took} s")
         check(state == "shutdown" or any("compromised" in x.lower() for x in msg),
               "reproduced: the pre-0.2.6 entry (the other system's shim) halts the machine")
-        log("reset")
-        # The other system's own GRUB menu is still in the buffer: clear it,
-        # or the next wait matches at once and the keys go to the firmware.
-        con.pump(1)
-        con.buf = b""
-        q.cmd("system_reset")
-        if q.status() != "running":
-            q.cmd("cont")
-        at_menu("menu-second")
-        # The new entry by position: the BLS entries, UEFI Firmware Settings,
-        # then the other systems (as on the screenshot of the menu).
-        index = int(nbls.strip() or "0") + (1 if "fwsetup" in cfg else 0)
-        press(q, "home", 0.5)
-        for _ in range(index):
-            press(q, "down", 0.5)
-        shots.take("new-entry-selected")
-        note(f"'{title}' selected as item {index} (see the screenshot new-entry-selected)")
+        finish()
+        if fails:
+            raise SystemExit(f"{len(fails)} check(s) failed")
+        log("all checks passed")
+        return
 
     log(f"starting '{title}' from Basalt's menu")
     got, state, took = boot_and_watch("new-entry", r"compromised|halting|basalt-other login:", 420)
