@@ -65,6 +65,24 @@ for _ in $(seq 1 50); do [[ -S "$S/tpm.sock" ]] && break; sleep 0.1; done
 
 python3 -m http.server "$REPO_PORT" --bind 127.0.0.1 --directory /repo >"$LOGS/http-install.log" 2>&1 &
 http_pid=$!
+other_shim=()
+if [[ -n "${OTHER_SHIM_RELEASE:-}" ]]; then
+  # The other system with the shim of another Fedora release as released
+  # (its "fedora" repository, not the updates: Fedora 41 shipped 15.8),
+  # signed by Microsoft, as a second Fedora installed from older media may
+  # have: served to the live system, which puts it on vdb's ESP.
+  log "fetching shim-x64 of Fedora $OTHER_SHIM_RELEASE (as released)"
+  mkdir -p "$S/extra" "$S/shimrpm"
+  dnf -q -y install cpio >/dev/null 2>&1 || die "dnf install cpio failed"
+  dnf -q download --releasever="$OTHER_SHIM_RELEASE" --repo=fedora --destdir "$S/shimrpm" shim-x64 >/dev/null 2>&1 ||
+    die "shim-x64 of Fedora $OTHER_SHIM_RELEASE could not be downloaded"
+  (cd "$S/shimrpm" && rpm2cpio shim-x64-*.rpm | cpio -idm --quiet ./boot/efi/EFI/fedora/shimx64.efi)
+  cp "$S/shimrpm/boot/efi/EFI/fedora/shimx64.efi" "$S/extra/shimx64.efi"
+  ls "$S/shimrpm" >"$LOGS/other-shim.txt"
+  python3 -m http.server "$EXTRA_PORT" --bind 127.0.0.1 --directory "$S/extra" >"$LOGS/http-extra.log" 2>&1 &
+  extra_pid=$!
+  other_shim=(--other-shim "http://10.0.2.2:$EXTRA_PORT/shimx64.efi")
+fi
 reproduce=()
 [[ "$REPRODUCE_OLD" == 1 ]] && reproduce=(--reproduce-old)
 # The documented fix for 0.2.5 installs (docs/secure-boot.md), if given.
@@ -102,7 +120,7 @@ kill -0 "$qemu_pid" 2>/dev/null || { cat "$LOGS/qemu-install.log" >&2; die "QEMU
 
 rc=0
 python3 /t/drive-othersys-sb.py --shell "$S/shell.sock" --console "$S/serial.sock" --qmp "$S/qmp.sock" --out "$LOGS" \
-  --ssh-pubkey /keys/vm_ed25519.pub --install-timeout "$INSTALL_TIMEOUT" "${reproduce[@]}" 2>&1 | tee "$LOGS/driver.log" || rc=$?
+  --ssh-pubkey /keys/vm_ed25519.pub --install-timeout "$INSTALL_TIMEOUT" "${reproduce[@]}" "${other_shim[@]}" 2>&1 | tee "$LOGS/driver.log" || rc=$?
 [[ -f "$LOGS/summary.txt" ]] && cat "$LOGS/summary.txt" >&2
 [[ $rc == 0 ]] || die "other system under Secure Boot test failed (exit $rc)"
 log "other system under Secure Boot test passed"

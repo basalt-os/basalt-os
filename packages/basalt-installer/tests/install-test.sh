@@ -16,7 +16,8 @@
 #   packages/basalt-installer/tests/install-test.sh othersys-sb
 #                                                            Basalt OS on two disks, Secure Boot on: the second
 #                                                            install's menu boots the first (REPRODUCE_OLD=1 also
-#                                                            runs the pre-0.2.5 entry by hand and records the halt)
+#                                                            runs the pre-0.2.6 entry and records the halt; OTHER_SHIM_RELEASE=41
+#                                                            gives the other system Fedora 41's released shim, 15.8)
 #   packages/basalt-installer/tests/install-test.sh clock      the hardware clock in local time next to a Windows
 #                                                            layout: the installed system's clock is right
 #   packages/basalt-installer/tests/install-test.sh reinstall  a first install cut off by a reset, then a second one
@@ -124,7 +125,7 @@ run_othersys_sb() {
   $PODMAN run --rm --name "$TEST_NAME_PREFIX-othersys-sb" --network=host --security-opt label=disable --device /dev/kvm \
     -v "$tests:/t:ro" -v "$iso:/vm/live.iso:ro" -v "$REPO_DIR:/repo:ro" -v "$LAB_DIR/keys:/keys:ro" \
     -v "$vmdir:/work" -e REPO_PORT="$REPO_PORT" -e HOST_OWNER="$(id -u):$(id -g)" \
-    -e REPRODUCE_OLD="${REPRODUCE_OLD:-1}" -e EXTRA_PORT="${EXTRA_PORT:-8192}" -e INSTALL_TIMEOUT="${INSTALL_TIMEOUT:-3600}" \
+    -e REPRODUCE_OLD="${REPRODUCE_OLD:-1}" -e EXTRA_PORT="${EXTRA_PORT:-8192}" -e OTHER_SHIM_RELEASE="${OTHER_SHIM_RELEASE:-}" -e INSTALL_TIMEOUT="${INSTALL_TIMEOUT:-3600}" \
     -e VM_MEMORY_MB="${VM_MEMORY_MB:-4096}" -e VM_VCPUS="${VM_VCPUS:-4}" \
     "$FEDORA_IMAGE" /t/vm-othersys-sb-test.sh || rc=$?
   sudo rm -rf "$vmdir/state"
@@ -177,5 +178,5 @@ case "${1:-}" in
   othersys-sb) run_othersys_sb ;;
   clock) run_lab clock vm-clock-test.sh ;;
   reinstall) run_lab "reinstall${CUT_NAME:+-$CUT_NAME}" vm-reinstall-test.sh ;;
-  *) sed -n '2,36p' "$0"; exit 2 ;;
+  *) sed -n '2,37p' "$0"; exit 2 ;;
 esac

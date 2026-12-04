@@ -171,6 +171,7 @@ def main():
     ap.add_argument("--ssh-pubkey", required=True)
     ap.add_argument("--reproduce-old", action="store_true")
     ap.add_argument("--fix-command", help="file with the documented sed line for 0.2.5 installs")
+    ap.add_argument("--other-shim", help="URL of another shimx64.efi for the other system (another Fedora release's)")
     ap.add_argument("--install-timeout", type=int, default=3600)
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
@@ -199,6 +200,17 @@ def main():
     wait_prompt(sh)
     pub = open(a.ssh_pubkey).read().strip()
     install(sh, "vdb", "basalt-other", "basalt-other", pub, a.install_timeout)
+    if a.other_shim:
+        # Another Fedora release's shim on the other system's ESP (the live
+        # system has no curl: plain HTTP/1.0 over bash's /dev/tcp).
+        m = re.match(r"http://([^:/]+):(\d+)(/.*)", a.other_shim)
+        rc, out = sh.run(f"exec 3<>/dev/tcp/{m.group(1)}/{m.group(2)} && printf 'GET {m.group(3)} HTTP/1.0\\r\\n\\r\\n' >&3 && "
+                         "cat <&3 > /root/shim.http && exec 3<&- && len=$(grep -a -i -m1 '^content-length:' /root/shim.http | tr -dc 0-9) && "
+                         "tail -c $len /root/shim.http > /root/shimx64.efi && mkdir -p /run/o && mount /dev/vdb1 /run/o && "
+                         "sha256sum /run/o/EFI/fedora/shimx64.efi /root/shimx64.efi && cp /root/shimx64.efi /run/o/EFI/fedora/shimx64.efi && "
+                         "sync && umount /run/o", timeout=120)
+        note("the other system's shim replaced: " + " ".join(out.split()))
+        check(rc == 0, "the other system starts with another Fedora release's shim")
     install(sh, "vda", "basalt-disk", "basalt-main", pub, a.install_timeout)
 
     _, uuid = sh.run("blkid -s UUID -o value /dev/vdb1")
