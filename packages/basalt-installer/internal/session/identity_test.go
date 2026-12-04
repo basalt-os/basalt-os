@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/basalt-os/basalt-os/packages/basalt-installer/internal/othersys"
 	"github.com/basalt-os/basalt-os/packages/basalt-installer/internal/plan"
 	"github.com/basalt-os/basalt-os/packages/basalt-installer/internal/probe"
 	"github.com/basalt-os/basalt-os/packages/basalt-installer/internal/steps"
@@ -78,7 +79,7 @@ func TestSharedESPOfTheReplacedBoot(t *testing.T) {
 	stub := "A3027C47-DAEB-434C-B8CA-BF202BC49C7E"
 	ss := New(Options{
 		ESPHasFedora:  func(context.Context, string) (bool, error) { return true, nil },
-		ESPFedoraBoot: func(context.Context, string) (string, error) { return stub, nil },
+		ReadESP:      func(context.Context, string) (othersys.ESPState, error) { return othersys.ESPState{StubBoot: stub}, nil },
 	})
 	p := plan.Plan{Target: plan.Target{Disk: "/dev/sda", ESP: "/dev/sda8", Boot: "/dev/sda9", System: "/dev/sda10"}}
 	g := f
@@ -121,11 +122,11 @@ func TestReplacedESPPicked(t *testing.T) {
 		{Path: "/dev/sda8", Type: probe.TypeESP, FSType: "vfat"},
 		{Path: "/dev/sda9", FSType: "ext4", UUID: "a3027c47-daeb-434c-b8ca-bf202bc49c7e"},
 	}}}}
-	ss := New(Options{ESPFedoraBoot: func(_ context.Context, dev string) (string, error) {
+	ss := New(Options{ReadESP: func(_ context.Context, dev string) (othersys.ESPState, error) {
 		if dev == "/dev/sda8" {
-			return "a3027c47-daeb-434c-b8ca-bf202bc49c7e", nil
+			return othersys.ESPState{StubBoot: "a3027c47-daeb-434c-b8ca-bf202bc49c7e"}, nil
 		}
-		return "", nil
+		return othersys.ESPState{}, nil
 	}})
 	p := plan.Plan{Target: plan.Target{Disk: "/dev/sda", Boot: "/dev/sda9", System: "/dev/sda10"}}
 	g := f

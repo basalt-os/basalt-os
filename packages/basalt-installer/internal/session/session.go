@@ -63,10 +63,10 @@ type Options struct {
 	// ESPHasFedora says whether an EFI system partition already holds
 	// EFI/fedora (default: mount it read-only and look, othersys).
 	ESPHasFedora func(ctx context.Context, dev string) (bool, error)
-	// ESPFedoraBoot returns the file system UUID of the /boot that the
-	// EFI/fedora/grub.cfg stub on an ESP points at ("" when none; default:
-	// mount it read-only and read it, othersys).
-	ESPFedoraBoot func(ctx context.Context, dev string) (string, error)
+	// ReadESP returns what an ESP holds: the /boot its EFI/fedora/grub.cfg
+	// stub points at, and whether it holds no working boot loader (default:
+	// mount it read-only and look, othersys.ReadESP).
+	ReadESP func(ctx context.Context, dev string) (othersys.ESPState, error)
 }
 
 // checkSharedESP refuses to share an EFI system partition that holds
@@ -102,33 +102,36 @@ func (s *Session) checkSharedESP(ctx context.Context, p plan.Plan, f probe.Facts
 	return nil
 }
 
-// addESPStubs reads, read-only, which /boot the EFI/fedora stub of each
-// EFI system partition of the target disk boots from (Facts.ESPStubs),
-// when the plan reuses a /boot partition: plan.ReplacedESP needs them.
+// addESPStubs reads, read-only, what each EFI system partition of the
+// target disk holds (Facts.ESPStubs and Facts.ESPUnfinished) when the plan
+// reuses a /boot partition: plan.ReplacedESP needs them.
 func (s *Session) addESPStubs(ctx context.Context, p plan.Plan, f *probe.Facts) {
 	if p.Target.Wipe || p.Target.Boot == "" {
 		return
 	}
-	read := s.opt.ESPFedoraBoot
+	read := s.opt.ReadESP
 	if read == nil {
-		read = func(ctx context.Context, dev string) (string, error) {
-			return othersys.FedoraBootUUID(ctx, steps.DefaultWork, dev)
+		read = func(ctx context.Context, dev string) (othersys.ESPState, error) {
+			return othersys.ReadESP(ctx, steps.DefaultWork, dev)
 		}
 	}
 	d, ok := f.Disk(p.Target.Disk)
 	if !ok {
 		return
 	}
-	stubs := map[string]string{}
+	stubs, unfinished := map[string]string{}, map[string]bool{}
 	for _, part := range d.Partitions {
 		if part.Type != probe.TypeESP || part.FSType != "vfat" {
 			continue
 		}
-		if uuid, err := read(ctx, part.Path); err == nil {
-			stubs[part.Path] = uuid
+		if st, err := read(ctx, part.Path); err == nil {
+			stubs[part.Path] = st.StubBoot
+			if st.Unfinished {
+				unfinished[part.Path] = true
+			}
 		}
 	}
-	f.ESPStubs = stubs
+	f.ESPStubs, f.ESPUnfinished = stubs, unfinished
 }
 
 // PickReplacedESP fills f.ESPStubs (read-only) and, when the plan reuses

@@ -153,3 +153,46 @@ func TestStubBootUUID(t *testing.T) {
 		t.Fatalf("got %q", u)
 	}
 }
+
+// The ESP of an installation cut off before its boot loader step holds no
+// working boot loader; any other vendor, or a stub, is a working system.
+func TestStateOf(t *testing.T) {
+	stub := "search --no-floppy --root-dev-only --fs-uuid --set=dev a3027c47-daeb-434c-b8ca-bf202bc49c7e\n"
+	cases := []struct {
+		name       string
+		files      []string
+		cfg        string
+		unfinished bool
+		boot       string
+	}{
+		{"empty", nil, "", true, ""},
+		{"shim package only", []string{"EFI/fedora/shimx64.efi", "EFI/fedora/grubx64.efi", "EFI/BOOT/BOOTX64.EFI"}, "", true, ""},
+		{"with the stub", []string{"EFI/fedora/shimx64.efi"}, stub, false, "a3027c47-daeb-434c-b8ca-bf202bc49c7e"},
+		{"a full grub.cfg", []string{"EFI/fedora/shimx64.efi"}, "menuentry 'x' {}\n", false, ""},
+		{"Windows too", []string{"EFI/fedora/shimx64.efi", "EFI/Microsoft/Boot/bootmgfw.efi"}, "", false, ""},
+		{"another distribution", []string{"EFI/ubuntu/shimx64.efi"}, "", false, ""},
+	}
+	for _, c := range cases {
+		root := t.TempDir()
+		if c.files != nil || c.cfg != "" {
+			touch(t, root, c.files...)
+		}
+		if c.cfg != "" {
+			if err := os.MkdirAll(filepath.Join(root, "EFI/fedora"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, "EFI/fedora/grub.cfg"), []byte(c.cfg), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if c.name == "empty" {
+			if err := os.MkdirAll(filepath.Join(root, "EFI"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		st := StateOf(root)
+		if st.Unfinished != c.unfinished || st.StubBoot != c.boot {
+			t.Errorf("%s: %+v", c.name, st)
+		}
+	}
+}

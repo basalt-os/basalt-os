@@ -248,4 +248,20 @@ func TestReinstallOverLeftovers(t *testing.T) {
 	if err := Validate(p, &f, "").Err(); err == nil || !strings.Contains(err.Error(), "Fedora boot loader") {
 		t.Fatalf("another Fedora's ESP: %v", err)
 	}
+
+	// Cut off before the boot loader step: no stub yet, no firmware entry,
+	// the ESP holds only the shim package's files. It is the only such ESP.
+	p.Target.ESP = ""
+	f.BootEntries = nil
+	f.ESPStubs = map[string]string{"/dev/vda1": ""}
+	f.ESPUnfinished = map[string]bool{"/dev/vda1": true}
+	if esp := ReplacedESP(p, &f); esp != "/dev/vda1" {
+		t.Fatalf("unfinished ESP: %q", esp)
+	}
+	// Two such ESPs: which one is ambiguous, nothing is picked.
+	f.Disks[0].Partitions = append(f.Disks[0].Partitions, probe.Partition{Path: "/dev/vda4", Number: 4, Type: probe.TypeESP, FSType: "vfat"})
+	f.ESPUnfinished["/dev/vda4"] = true
+	if esp := ReplacedESP(p, &f); esp != "" {
+		t.Fatalf("two unfinished ESPs: %q", esp)
+	}
 }

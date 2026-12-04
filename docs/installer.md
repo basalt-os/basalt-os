@@ -121,11 +121,17 @@ boot); every frontend offers them and the plan records them.
 - Over an interrupted installation. An installation cut off before it
   finished (power loss, a reset) leaves its EFI system partition, /boot
   and system partitions, and often no free space. Reusing that /boot and
-  system (custom layout) also reuses its ESP: the installer reads,
-  read-only, the `EFI/fedora/grub.cfg` stub of each ESP of the disk, and
-  the one that boots from the /boot being reused belongs to the system
-  being replaced, so it is shared instead of a new one being made (the
-  refusal of an ESP that holds another Fedora makes this one exception).
+  system (custom layout) also reuses its ESP. The installer mounts each
+  ESP of the disk read-only: the one whose `EFI/fedora/grub.cfg` stub
+  boots from the /boot being reused belongs to the system being replaced;
+  failing that, the only ESP that holds no working boot loader (empty, or
+  only `EFI/BOOT` and `EFI/fedora` without the stub: an installation cut
+  off before its boot loader step, during the packages for example). That
+  ESP is shared instead of a new one being made (the refusal of an ESP
+  that holds another Fedora makes this one exception); one with another
+  vendor's loader or a stub pointing elsewhere is never picked. The text
+  installer reuses only a system partition (its /boot is always new), so
+  this applies to the graphical installer and to plan files.
   The firmware boot entry step (`basalt-installer boot-entry`) keeps an
   identical entry the first attempt added instead of adding a second one.
 - What the disks hold. The disk page shows each disk's model, serial

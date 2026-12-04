@@ -159,13 +159,16 @@ func RTCLocal(p Plan, f *probe.Facts) (bool, string) {
 	return false, "no Windows on the disks the installation keeps"
 }
 
-// ReplacedESP returns the EFI system partition of the target disk whose
+// ReplacedESP returns the EFI system partition of the target disk that
+// belongs to the system this installation replaces, or "": the one whose
 // EFI/fedora stub boots from the /boot partition the plan reuses (and
-// formats), or "": the ESP of the system this installation replaces, such
-// as an installation that was interrupted and left its partitions behind.
-// That system is gone with its /boot, so its ESP is the one to use again
-// rather than a new one next to it (for which there may be no room). The
-// stubs come from Facts.ESPStubs.
+// formats), else the only ESP of the disk that holds no working boot
+// loader (an installation cut off before its boot loader step, which
+// leaves the ESP empty or with the shim package's files and no stub).
+// Such an installation leaves its partitions behind and often no free
+// space: its ESP is used again rather than a new one next to it. The
+// states come from Facts.ESPStubs and Facts.ESPUnfinished; nothing is
+// picked unless the plan reuses a /boot.
 func ReplacedESP(p Plan, f *probe.Facts) string {
 	if f == nil || p.Target.Wipe || p.Target.Boot == "" {
 		return ""
@@ -178,10 +181,20 @@ func ReplacedESP(p Plan, f *probe.Facts) string {
 	if !ok {
 		return ""
 	}
+	var unfinished []string
 	for _, part := range d.Partitions {
-		if part.Type == probe.TypeESP && part.FSType == "vfat" && f.ESPStubs[part.Path] != "" && strings.EqualFold(f.ESPStubs[part.Path], boot.UUID) {
+		if part.Type != probe.TypeESP || part.FSType != "vfat" {
+			continue
+		}
+		if f.ESPStubs[part.Path] != "" && strings.EqualFold(f.ESPStubs[part.Path], boot.UUID) {
 			return part.Path
 		}
+		if f.ESPUnfinished[part.Path] {
+			unfinished = append(unfinished, part.Path)
+		}
+	}
+	if len(unfinished) == 1 {
+		return unfinished[0]
 	}
 	return ""
 }

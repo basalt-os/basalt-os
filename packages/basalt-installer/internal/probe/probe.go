@@ -48,6 +48,12 @@ type Facts struct {
 	// when a plan reuses a /boot, to recognize the ESP of the system that
 	// plan replaces (an interrupted installation, for example).
 	ESPStubs map[string]string `json:"esp_stubs,omitempty"`
+	// ESPUnfinished lists the EFI system partitions of the target disk that
+	// hold no working boot loader (no EFI directory, an empty one, or only
+	// EFI/BOOT and EFI/fedora without the grub.cfg stub): what an
+	// installation cut off before its boot loader step leaves. Read with
+	// ESPStubs.
+	ESPUnfinished map[string]bool `json:"esp_unfinished,omitempty"`
 }
 
 // KeyMedium is a writable file system on a removable disk.

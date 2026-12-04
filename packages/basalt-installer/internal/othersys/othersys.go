@@ -279,33 +279,71 @@ func HasVendorDir(ctx context.Context, work, dev, vendor string) (bool, error) {
 // ("search --no-floppy --fs-uuid --set=dev UUID").
 var fedoraStub = regexp.MustCompile(`(?m)^\s*search\s.*--fs-uuid\s+--set=dev\s+([0-9A-Fa-f-]{4,40})\s*$`)
 
-// FedoraBootUUID mounts an EFI system partition read-only under work and
-// returns the file system UUID of the /boot that EFI/fedora/grub.cfg
-// points at ("" when there is no such stub), then unmounts it.
-func FedoraBootUUID(ctx context.Context, work, dev string) (string, error) {
+// ESPState is what an EFI system partition holds, for recognizing the ESP
+// of an installation that a new one replaces.
+type ESPState struct {
+	// StubBoot is the file system UUID of the /boot that EFI/fedora/grub.cfg
+	// boots from, "" when there is no such stub.
+	StubBoot string
+	// Unfinished is true when the ESP holds no working boot loader: no EFI
+	// directory, an empty one, or only EFI/BOOT and EFI/fedora without the
+	// grub.cfg stub, which is what an installation cut off before its boot
+	// loader step leaves (the shim package writes both directories; the
+	// stub comes later). Any other vendor directory, or a stub, makes it
+	// false.
+	Unfinished bool
+}
+
+// ReadESP mounts an EFI system partition read-only under work, reads its
+// state and unmounts it.
+func ReadESP(ctx context.Context, work, dev string) (ESPState, error) {
 	if err := os.MkdirAll(work, 0o700); err != nil {
-		return "", err
+		return ESPState{}, err
 	}
 	dir, err := os.MkdirTemp(work, "esp-stub-")
 	if err != nil {
-		return "", err
+		return ESPState{}, err
 	}
 	defer os.Remove(dir)
 	if b, err := exec.CommandContext(ctx, "mount", "-t", "vfat", "-o", "ro,nosuid,nodev,noexec", dev, dir).CombinedOutput(); err != nil {
-		return "", fmt.Errorf("%s could not be read: %v: %s", dev, err, strings.TrimSpace(string(b)))
+		return ESPState{}, fmt.Errorf("%s could not be read: %v: %s", dev, err, strings.TrimSpace(string(b)))
 	}
-	uuid := ""
-	if efi := findDir(dir, "EFI"); efi != "" {
-		if fed := findEntry(efi, "fedora", true); fed != "" {
-			if cfg := findFile(fed, "grub.cfg"); cfg != "" {
-				uuid = StubBootUUID(cfg)
-			}
+	st := StateOf(dir)
+	if b, err := exec.CommandContext(ctx, "umount", dir).CombinedOutput(); err != nil {
+		return st, fmt.Errorf("unmount %s: %v: %s", dir, err, strings.TrimSpace(string(b)))
+	}
+	return st, nil
+}
+
+// StateOf reads the state of an EFI system partition mounted at root.
+func StateOf(root string) ESPState {
+	var st ESPState
+	efi := findDir(root, "EFI")
+	if efi == "" {
+		st.Unfinished = true
+		return st
+	}
+	if fed := findEntry(efi, "fedora", true); fed != "" {
+		if cfg := findFile(fed, "grub.cfg"); cfg != "" {
+			st.StubBoot = StubBootUUID(cfg)
 		}
 	}
-	if b, err := exec.CommandContext(ctx, "umount", dir).CombinedOutput(); err != nil {
-		return uuid, fmt.Errorf("unmount %s: %v: %s", dir, err, strings.TrimSpace(string(b)))
+	entries, err := os.ReadDir(efi)
+	if err != nil {
+		return st
 	}
-	return uuid, nil
+	st.Unfinished = st.StubBoot == ""
+	for _, e := range entries {
+		n := strings.ToLower(e.Name())
+		if !e.IsDir() || (n != "boot" && n != "fedora") {
+			st.Unfinished = false
+		}
+	}
+	if fed := findEntry(efi, "fedora", true); fed != "" && findFile(fed, "grub.cfg") != "" {
+		// A grub.cfg that is not a stub is a working configuration.
+		st.Unfinished = false
+	}
+	return st
 }
 
 // StubBootUUID reads the /boot UUID from a Fedora ESP stub grub.cfg file.
