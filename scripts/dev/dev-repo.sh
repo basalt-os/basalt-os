@@ -40,7 +40,7 @@
 # Versions: a dev build of a component is <released version>^dev<UTC build
 # time>.g<commit>, where the released version is the one the pinned commit
 # in packages/<component>/source.conf produces (what basalt-testing ships);
-# for a package of the basalt-os tree, the Version of its spec at REF.
+# for a package of the basalt-os tree, the newest Version obpkg.org publishes.
 # rpm sorts it above the released version and below any later release, so
 # a dev build upgrades over the installed package and the next release
 # upgrades over the dev build. The build refuses a version that does not
@@ -176,6 +176,27 @@ published_check() {
     done'
 }
 
+# published_latest PKG: the newest EVR of PKG in the published basalt and
+# basalt-testing repositories (empty when neither has it), read as
+# published_check reads them.
+published_latest() {
+  in_fedora -v "$REPO_ROOT/packages/basalt-release/RPM-GPG-KEY-basalt:/key.asc:ro" -e PKG="$1" \
+    "$FEDORA_IMAGE" bash -euc '
+    dnf -q -y install rpmdevtools >/dev/null 2>&1 || { echo "dnf install failed" >&2; exit 1; }
+    for r in basalt basalt-testing; do
+      printf "[%s]\nname=%s\nbaseurl=https://obpkg.org/%s/\$releasever/\$basearch/\ngpgcheck=1\nrepo_gpgcheck=1\ngpgkey=file:///key.asc\n" \
+        "$r" "$r" "$r" >"/etc/yum.repos.d/$r.repo"
+    done
+    pub=$(dnf -y -q repoquery --disablerepo="*" --enablerepo=basalt --enablerepo=basalt-testing \
+      --latest-limit=1 --qf "%{evr}\n" "$PKG" 2>/tmp/dnf.err) || { cat /tmp/dnf.err >&2; exit 1; }
+    best=""
+    for p in $pub; do
+      rc=0; [ -z "$best" ] || rpmdev-vercmp "$p" "$best" >/dev/null || rc=$?
+      if [ -z "$best" ] || [ "$rc" = 11 ]; then best="$p"; fi
+    done
+    printf "%s\n" "$best"'
+}
+
 cmd_build() {
   local comp="" ref="" src="" base="" since="" changed=0 check=1 names n
   while [[ $# -gt 0 ]]; do
@@ -220,7 +241,9 @@ cmd_build() {
   rm -rf "$tree"
   # shellcheck disable=SC2064  # the path is fixed now; the variable is local
   trap "rm -rf '$tree'" EXIT
-  git clone -q --shared --no-checkout "$gitd" "$tree"
+  # A working tree that borrows the cache's objects (no copy, no refs).
+  git init -q "$tree"
+  printf '%s\n' "$gitd/.git/objects" >"$tree/.git/objects/info/alternates"
   git -C "$tree" -c advice.detachedHead=false checkout -q --detach "$sha"
   if [[ $changed == 1 ]]; then
     local since_sha mb
@@ -370,22 +393,36 @@ inrepo_refusal() {
 
 # build_inrepo NAME: build packages/NAME of the checked out tree (cmd_build's
 # tree, sha, ref, src, base, check) with a dev version, then publish it.
-# The version before the caret is the spec's Version at that commit: rpm
-# sorts the dev build above the published build of that version and below
-# the next Version.
+# The version before the caret is the released one: the newest Version of
+# NAME that https://obpkg.org publishes (basalt, basalt-testing), not the
+# spec's Version at REF, which a branch may already have raised to the next
+# release (a dev build of 0.13.6^dev would sort above the official 0.13.6).
+# A package that is not published yet, or a build with
+# --no-published-check, falls back to the spec's Version.
 build_inrepo() {
-  local n="$1" why spec ver rel ts dev log out
+  local n="$1" why spec ver rel ts dev log out pub b
   why="$(inrepo_refusal "$tree" "$n")"
   [[ -z "$why" ]] || die "$n: $why"
   spec="$tree/packages/$n/$n.spec"
   ver="$(awk '/^Version:/ { print $2; exit }' "$spec")"
   rel="$(awk '/^Release:/ { sub(/%\{\?dist\}$/, "", $2); print $2; exit }' "$spec")"
-  local b="${base:-$ver}"
+  b="$base"
+  if [[ -z "$b" && $check == 1 ]]; then
+    pub="$(published_latest "$n")" || die "cannot read the published versions of $n"
+    if [[ -n "$pub" ]]; then
+      b="${pub#*:}" b="${b%-*}"
+      log "$n: published $pub, spec at $ref $ver-$rel"
+    fi
+  fi
+  if [[ -z "$b" ]]; then
+    b="$ver"
+    log "$n: base version from the spec ($ver): a later official $ver will not replace this build (--base VERSION sets it)"
+  fi
   [[ "$b" =~ ^[0-9][0-9A-Za-z.+~]*$ ]] || die "bad base version: $b"
   ts="$(date -u +%Y%m%d%H%M%S)"
   dev="$b^dev$ts.g${sha:0:12}"
   log "$n at $ref ($sha) from $src"
-  log "spec version $ver-$rel; dev version $dev-$rel"
+  log "dev version $dev-$rel"
   if [[ $check == 1 ]]; then
     published_check "$n" "$dev-$rel.fc$FEDORA_RELEASE" || die "published version check failed"
   fi
