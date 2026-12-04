@@ -44,7 +44,25 @@ def log(msg):
     print(f"--> [{time.strftime('%H:%M:%S')}] {msg}", flush=True)
 
 
+def wait_quiet_prompt(sh, timeout=900):
+    """Type nothing until the root shell's prompt is there: the same port
+    shows the firmware and the live ISO's GRUB menu first, and a key there
+    stops the countdown (and typed text lands in GRUB's editor)."""
+    sh.s.settimeout(1)
+    seen, end = b"", time.time() + timeout
+    while time.time() < end and not re.search(rb"(\]#|root@[^\s]*[:\s]).{0,40}$", seen[-300:], re.S):
+        try:
+            data = sh.s.recv(65536)
+            if not data:
+                raise SystemExit("the shell port closed")
+            seen += data
+        except OSError:
+            pass
+    sh.s.settimeout(0.5)
+
+
 def wait_prompt(sh):
+    wait_quiet_prompt(sh)
     for _ in range(300):
         rc, _ = sh.run("test -b /dev/vda && test -b /dev/vdb", timeout=10)
         if rc == 0:
