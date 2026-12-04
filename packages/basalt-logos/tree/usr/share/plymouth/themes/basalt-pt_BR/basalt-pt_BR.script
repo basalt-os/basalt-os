@@ -30,12 +30,14 @@
 # Everything that is not geometry (the prompt, the bullets, the messages,
 # the mode) is kept apart from the scenes and applied to each new scene.
 #
-# HiDPI: the script plugin does not scale. Each scene picks its scale from
-# its display's shorter side: below 1400 pixels 1 (body text 12 pt = 16 px,
-# title 15 pt = 20 px), from 1400 pixels 2 (32 and 40 px, a 2560x1600
-# laptop panel), from 2600 pixels 3. The card assets ship at those three
-# scales, the mark in sizes near 14% of the shorter side; only the soft
-# background is upscaled.
+# HiDPI: Plymouth doubles what a script draws only on very dense panels
+# (its device scale 2: the display then reports half its pixels); a 16 inch
+# 2560x1600 panel, for one, is drawn 1:1. So each scene picks its own scale
+# from its display's shorter side as reported: below 1400 pixels 1 (body
+# text 12 pt = 16 px, title 15 pt = 20 px), from 1400 pixels 2 (32 and
+# 40 px), from 2600 pixels 3. The card assets ship at those three scales,
+# the mark in sizes near 14% of the shorter side; only the soft background
+# is upscaled.
 
 # ------------------------------------------------------------------ strings
 t_unlock = "Desbloquear o disco";
