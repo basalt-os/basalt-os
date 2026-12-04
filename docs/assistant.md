@@ -476,6 +476,47 @@ proposals per hour (excess is recorded as `suppress`). The journal position
 is kept per boot, so after a rollback (the state directory is part of the
 root) the daemon does not report old events again.
 
+Proposals that went stale. A problem can go away without `basalt
+apply`: fixed by hand, or a one-off that never came back. Every
+`recheck_interval` (default 10 minutes, and at start) the daemon looks at
+each pending proposal again (`internal/stale`):
+
+| Kind | Closed as resolved when |
+|---|---|
+| unit | the unit is active again (also checked every minute) |
+| SELinux | no denial of its group came for `selinux_quiet` (default 6 h) and its fix is in place: the port carries the type in the loaded policy (`seinfo --portcon`), the boolean has the value (`getsebool`) |
+| filed by `basalt` or through MCP | every change is a state that already holds (the same checks; the confined daemon checks SELinux ports and booleans only, so it never trips a denial of its own, and `basalt recheck ID` as root checks every state: file labels, channels, keyboard, accepted risks, login screen, sources) |
+| disk, unfinished transaction | as before: usage below the threshold, the post snapshot appeared |
+
+A pending proposal not seen again for `stale_after` (default 7 days)
+no longer applies: its status becomes `expired`, shown as "no longer
+applies". `last_seen` is updated on every sighting: a repeat of the
+event, the same proposal asked for again (command line, MCP), a unit
+that is still failed (once an hour). Each closing is an audit record
+(`resolve` or `expire`, with the reason and the checks), and the
+proposal keeps the reason in `extra.closed_because`. `basalt apply` (and
+the approval gate's executor) answers a closed proposal with "proposal ID
+no longer applies (REASON); nothing was changed". `basalt recheck ID
+[--json]` runs the same checks for one proposal and changes nothing.
+Snapshot rollbacks and deletes and the undo of an update keep their own
+identity and expiry rules and are never closed here.
+
+The pending list for the desktop. `basalt-assistantd` publishes the
+pending proposals in `/var/lib/basalt-assistant-reports/pending.json`,
+the same JSON as `basalt pending --json` in the system's language, so the
+desktop reads and watches it without a root session. It is written at
+start and whenever the list changes (the daemon looks at the proposal
+directory every 5 seconds, one stat; any change, also one made by `basalt
+apply` or `basalt ignore`, rewrites it), never otherwise; a new file of
+mode 0640 renamed over the old one (root:wheel, label
+`basalt_assistant_report_t`, like `snapshots.json`). One field is
+withheld: the SHA-512 crypt hash of a MOK enrollment's one-time password
+(`mok.enroll`'s `hash`, a hash of 8 digits is easy to reverse) reads
+`(withheld)` wherever it appears. Nothing else in a proposal is secret:
+the password itself is never stored, a license is referred to by its
+hash, file contents are never stored, the confirmation code is not part
+of the list, and report text is redacted when it is written.
+
 Each proposal is printed to the service's journal from a text template:
 what is wrong, the evidence, the decisions, the proposed change with its
 exact commands, and how to apply or ignore it.
@@ -736,6 +777,8 @@ read without root:
 - the Additional drivers report from
   `/var/lib/basalt-assistant-reports/drivers.json`, the copy `basalt
   drivers refresh` writes next to root's own (without the license text).
+- the pending proposals from
+  `/var/lib/basalt-assistant-reports/pending.json` (see Event engine).
 
 That directory is mode 2750 root:wheel: administrators read it, other
 accounts do not. What still needs root is said so, never answered as a

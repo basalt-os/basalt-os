@@ -480,6 +480,11 @@ func (s *Server) store(ctx context.Context, p *proposal.Proposal) (string, any, 
 		return mcpText(p) + "\nNo change to propose; nothing was stored.\n", map[string]any{"stored": false}, nil
 	}
 	if open := s.Store.FindOpen(p.Key); open != nil {
+		// Asked for again: the proposal is seen again (its age counts
+		// from now, internal/stale).
+		open.Seen++
+		open.LastSeen = time.Now().UTC()
+		_ = s.Store.Save(open)
 		return fmt.Sprintf("An equivalent proposal is already pending: %s. A person applies it with: sudo basalt apply %s\n", open.ID, open.ID),
 			map[string]any{"stored": false, "id": open.ID}, nil
 	}

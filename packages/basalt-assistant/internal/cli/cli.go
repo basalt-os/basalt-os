@@ -48,6 +48,8 @@ Look (no changes, no confirmation):
   basalt disk                         what uses the disk, and when it will be full
   basalt pending [--all]              proposals waiting for your decision
   basalt show ID                      one proposal in full
+  basalt recheck ID [--json]          whether a pending proposal still applies (its checks run again;
+                                      nothing changes: the daemon closes it on its own next round)
   basalt audit [N] | audit verify     the audit log (tamper-evident, checked across rotated files)
   basalt drivers                      the graphics hardware and the driver that fits (Additional drivers)
   basalt drivers license nvidia       the NVIDIA Driver License Agreement
@@ -335,6 +337,8 @@ func (a *app) dispatch(ctx context.Context) error {
 		return a.pending()
 	case "show":
 		return a.show()
+	case "recheck":
+		return a.recheck(ctx)
 	case "apply":
 		return a.applyCmd(ctx)
 	case "submit":
@@ -966,63 +970,11 @@ func (a *app) pending() error {
 	return nil
 }
 
-// shown is a proposal as pending --json and show --json print it: the
-// stored proposal, whose text stays the English reference for machines,
-// and, where the reader's language translates it, the same text in that
-// language for the desktop to show: title_local (the title), report_local
-// (what is wrong, why and what applying will do, written from the facts),
-// status_local (the status word) and checks_local (what each check of
-// the result proves, in the order of result.checks) with
-// checks_output_local (what each check observed, when that is a known word
-// such as "enabled").
-type shown struct {
-	*proposal.Proposal
-	TitleLocal  string   `json:"title_local,omitempty"`
-	ReportLocal string   `json:"report_local,omitempty"`
-	StatusLocal string   `json:"status_local,omitempty"`
-	ChecksLocal []string `json:"checks_local,omitempty"`
-	// ChecksOutputLocal is result.checks[].output in the reader's
-	// language, in the same order (a path or number stays as it is).
-	ChecksOutputLocal []string `json:"checks_output_local,omitempty"`
-}
+// shown is a proposal as pending --json and show --json print it
+// (report.Shown; the daemon publishes the same view, report.PendingJSON).
+type shown = report.Shown
 
-func localized(p *proposal.Proposal) shown {
-	tr := i18n.Local()
-	s := shown{Proposal: p}
-	if tr.English() {
-		return s
-	}
-	if t := titles.In(tr, p.Title); t != p.Title {
-		s.TitleLocal = t
-	}
-	if r := report.Prose(tr, p); r != "" && r != report.Prose(i18n.Tr{}, p) {
-		s.ReportLocal = r
-	}
-	if w := report.StatusWord(tr, p.Status); w != p.Status {
-		s.StatusLocal = w
-	}
-	if p.Result != nil {
-		changed := false
-		cs := make([]string, len(p.Result.Checks))
-		for i, c := range p.Result.Checks {
-			cs[i] = titles.Phrase(tr, c.What)
-			changed = changed || cs[i] != c.What
-		}
-		if changed {
-			s.ChecksLocal = cs
-		}
-		changed = false
-		outs := make([]string, len(p.Result.Checks))
-		for i, c := range p.Result.Checks {
-			outs[i] = titles.Phrase(tr, c.Output)
-			changed = changed || outs[i] != c.Output
-		}
-		if changed {
-			s.ChecksOutputLocal = outs
-		}
-	}
-	return s
-}
+func localized(p *proposal.Proposal) shown { return report.Localized(i18n.Local(), p) }
 
 func (a *app) load() (*proposal.Proposal, error) {
 	if len(a.o.args) < 2 {

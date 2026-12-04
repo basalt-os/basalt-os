@@ -2899,3 +2899,29 @@ msgstr "Não consegui ler o processador e a memória."
 
 msgid "That is not one of the questions answered here: the time, the date, the day of the week, the time zone, the battery, how long the computer has been on, free disk space, the network, the system's version, the processor and memory."
 msgstr "Essa não é uma das perguntas respondidas aqui: as horas, a data, o dia da semana, o fuso horário, a bateria, há quanto tempo o computador está ligado, o espaço livre em disco, a rede, a versão do sistema, o processador e a memória."
+
+#, c-format
+msgid "%s is resolved: %s. The assistant closes it on its next round."
+msgstr "%s está resolvida: %s. O assistente a fecha na próxima verificação."
+
+#, c-format
+msgid "%s no longer applies: %s. The assistant closes it on its next round."
+msgstr "%s não se aplica mais: %s. O assistente a fecha na próxima verificação."
+
+#, c-format
+msgid "%s is a snapshot rollback or delete: it expires on its own."
+msgstr "%s é uma restauração ou exclusão de snapshot: ela expira sozinha."
+
+#, c-format
+msgid "%s is not pending (%s)."
+msgstr "%s não está pendente (%s)."
+
+#, c-format
+msgid "%s still applies."
+msgstr "%s ainda se aplica."
+
+msgid "no longer applies"
+msgstr "não se aplica mais"
+
+msgid "No longer applies"
+msgstr "Não se aplica mais"

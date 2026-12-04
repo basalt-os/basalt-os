@@ -150,6 +150,8 @@ func StatusWord(tr i18n.Tr, status string) string {
 		return tr.T("ignored")
 	case proposal.Resolved:
 		return tr.T("resolved")
+	case proposal.Expired:
+		return tr.T("no longer applies")
 	case proposal.Scheduled:
 		return tr.T("scheduled")
 	}
@@ -176,6 +178,8 @@ func statusLine(tr i18n.Tr, p *proposal.Proposal) string {
 		parts = append(parts, tr.T("Ignored"))
 	case proposal.Resolved:
 		parts = append(parts, tr.T("Resolved"))
+	case proposal.Expired:
+		parts = append(parts, tr.T("No longer applies"))
 	default:
 		parts = append(parts, StatusWord(tr, p.Status))
 	}
