@@ -1,0 +1,27 @@
+Flush each output path the command line program writes in --json-input mode.
+
+basalt-voiced keeps one piper process warm and writes one JSON line per
+sentence to its standard input, then reads the path of the WAV file from
+its standard output. Without a flush the path stays in the stdio buffer
+of the pipe and the reader waits for ever. To be proposed upstream.
+
+--- a/libpiper/src/main/utils/process.cpp
++++ b/libpiper/src/main/utils/process.cpp
+@@ -62,7 +62,7 @@
+         std::ofstream audioFile(outputPath.string(), std::ios::binary);
+         textToWavFile(piper, &local_options, line.c_str(), audioFile);
+       } // audioFile is closed
+-      std::cout << outputPath.string() << '\n';
++      std::cout << outputPath.string() << std::endl;
+     } else if (outputType == piper::OUTPUT_FILE) {
+       if (!maybeOutputPath || maybeOutputPath->empty()) {
+         throw std::runtime_error("No output path provided");
+@@ -85,7 +85,7 @@
+         std::ofstream audioFile(outputPath.string(), std::ios::binary);
+         textToWavFile(piper, &local_options, line.c_str(), audioFile);
+       } // audioFile is closed
+-      std::cout << outputPath.string() << '\n';
++      std::cout << outputPath.string() << std::endl;
+     } else if (outputType == piper::OUTPUT_STDOUT) {
+       // Output WAV to stdout
+       textToWavFile(piper, &local_options, line.c_str(), std::cout);

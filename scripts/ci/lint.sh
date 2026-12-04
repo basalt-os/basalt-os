@@ -116,6 +116,9 @@ packages/basalt-voice/tests/manifest-test.sh || fail=1
 step "basalt-models: ShellCheck, tests (policy decision, requests, downloads against a local HTTPS server)"
 shellcheck -x -S warning packages/basalt-models/basalt-models-request packages/basalt-models/basalt-models-request-admin \
   packages/basalt-models/basalt-models-run packages/basalt-models/tests/models-test.sh || fail=1
+
+step "basalt-voice-piper: ShellCheck (the manifest's CC0 voices are checked with basalt-voice above)"
+shellcheck -x -S warning packages/basalt-voice-piper/build.sh || fail=1
 packages/basalt-models/tests/models-test.sh || fail=1
 
 step "NVIDIA driver (basalt-nonfree): ShellCheck, basalt-nvidia tests (trial, check, fallback, kernel guard)"

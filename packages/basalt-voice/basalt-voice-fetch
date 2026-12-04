@@ -9,6 +9,11 @@
 #   basalt-voice-fetch english           speech in English: ggml-base.en and ggml-silero-v5.1.2
 #   basalt-voice-fetch multilingual      for speech in other languages: ggml-base-q5_1 and ggml-silero-v5.1.2
 #                                        (ggml-small-q5_1, slower, is better for long dictation: fetch it by name)
+#   basalt-voice-fetch english-voice     spoken answers in English: the voice en_US-ljspeech-medium
+#   basalt-voice-fetch portuguese-voice  spoken answers in Brazilian Portuguese: the voice pt_BR-cadu-medium
+#
+# A voice is named with or without its letter case (pt_br-jeff-medium is
+# pt_BR-jeff-medium) and comes with its settings file (NAME.json).
 #   basalt-voice-fetch --verify          re-check the checksums of downloaded models
 #   basalt-voice-fetch --plan NAME...    what a download would fetch (machine readable, no root)
 #   basalt-voice-fetch --remove NAME...  delete downloaded models
@@ -46,9 +51,11 @@ while (($#)); do
     --status) STATUS="${2:?--status needs a file}"; shift ;;
     --dir) DIR="${2:?--dir needs a directory}"; shift ;;
     --manifest) MANIFEST="${2:?--manifest needs a file}"; shift ;;
-    -h | --help) sed -n '2,32s/^# \{0,1\}//p' "$0"; exit 0 ;;
+    -h | --help) sed -n '2,35s/^# \{0,1\}//p' "$0"; exit 0 ;;
     default) names+=(ggml-base.en ggml-silero-v5.1.2 en_US-ljspeech-medium en_US-ljspeech-medium.json) ;;
     english) names+=(ggml-base.en ggml-silero-v5.1.2) ;;
+    english-voice) names+=(en_US-ljspeech-medium) ;;
+    portuguese-voice) names+=(pt_BR-cadu-medium) ;;
     multilingual | default-multilingual) names+=(ggml-base-q5_1 ggml-silero-v5.1.2) ;;
     -*) die "unknown option $1" ;;
     *) names+=("$1") ;;
@@ -62,6 +69,25 @@ host_of() { local u=${1#*://}; echo "${u%%/*}"; }
 # present FILE SHA: the file exists and matches its checksum.
 present() { [[ -f "$1" ]] && echo "$2  $1" | sha256sum -c --quiet - >/dev/null 2>&1; }
 
+# canon NAME: the manifest's name for NAME, which may differ in letter
+# case only (the desktop's requests are lower case); NAME when none.
+canon() {
+  awk -v n="$1" '!/^#/ && NF >= 5 {if ($1 == n) {e = $1} else if (tolower($1) == tolower(n)) {c[$1] = 1}}
+    END {if (e != "") {print e} else {k = 0; for (x in c) {k++; m = x}; print (k == 1 ? m : n)}}' "$MANIFEST"
+}
+
+# with_settings: the names in their manifest spelling, and the settings
+# file of every Piper voice among them (a voice is two files).
+with_settings() {
+  local n c out=()
+  for n in "${names[@]}"; do
+    c=$(canon "$n")
+    out+=("$c")
+    if [[ "$c" != *.json ]] && entry "$c.json" >/dev/null; then out+=("$c.json"); fi
+  done
+  names=("${out[@]}")
+}
+
 # The same name twice (a set and a name of it) is fetched once.
 uniq_names() {
   local -A seen=()
@@ -73,7 +99,10 @@ uniq_names() {
   done
   names=("${out[@]}")
 }
-((${#names[@]})) && uniq_names
+if ((${#names[@]})); then
+  with_settings
+  uniq_names
+fi
 
 # Progress for the desktop: key=value lines, replaced atomically, readable
 # by everyone (sizes and names only).
