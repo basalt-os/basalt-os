@@ -24,6 +24,7 @@ import (
 	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/drivers"
 	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/proposal"
 	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/report"
+	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/sources"
 )
 
 // ProtocolVersion this server speaks.
@@ -330,10 +331,17 @@ func (s *Server) drivers(ctx context.Context, _ map[string]any) (string, any, er
 // install is possible and where the person starts it.
 func (s *Server) proposeDriver(ctx context.Context, args map[string]any) (string, any, error) {
 	r := s.driversReport(ctx)
-	if _, err := drivers.InstallProposal(r, "mcp", strArg(args, "variant")); err != nil {
+	// Whether an install could work, as if the person had agreed to
+	// preview builds: nothing is stored, and only the person agrees, on
+	// the page.
+	if _, err := drivers.InstallProposal(r, "mcp", strArg(args, "variant"), sources.TestingConsentToken); err != nil {
 		return err.Error() + "\nNothing was stored.\n", map[string]any{"stored": false}, nil
 	}
-	return PersonOnlyDriver + "\nNothing was stored.\n", map[string]any{"stored": false, "where": "Settings, Additional drivers"}, nil
+	text := PersonOnlyDriver
+	if c := r.State.Channel; c != nil && c.Testing {
+		text += " It would come from the preview channel (" + c.ID + "): the person also agrees to preview builds of the driver there."
+	}
+	return text + "\nNothing was stored.\n", map[string]any{"stored": false, "where": "Settings, Additional drivers"}, nil
 }
 
 // personOnlyWhy is why an agent cannot store a driver change.

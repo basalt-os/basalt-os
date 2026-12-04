@@ -110,12 +110,17 @@ lists the GPUs and follows the assistant's report (its `page` block):
 when an install cannot work it says why in plain words, with what the
 person can do and no Install button; when the driver is only in
 basalt-nonfree-testing it offers to turn that channel on, with the
-consent to preview builds; with Secure Boot on and the Basalt module CA
+consent to preview builds; when the install would come from
+basalt-nonfree-testing (the page block's `install_consent`) it asks the
+person to agree to preview builds of the driver for this install, every
+time, and sends that consent with it (`--consent preview-builds-1`); with Secure Boot on and the Basalt module CA
 not enrolled it guides the enrollment (`basalt drivers mok`, see
 secure-boot.md); it shows the NVIDIA Driver License Agreement in full,
 which must be accepted before the Install button works (the page sends
-the SHA-256 of the text it showed, `--license`, which the assistant
-records); it follows the install step by step (`basalt drivers
+the SHA-256 of the text it showed, `--license`; the assistant checks it is
+this Agreement and records who sent it, not that the person accepted it:
+the acceptance is the person's approval of the install, which shows the
+Agreement's hash); it follows the install step by step (`basalt drivers
 progress`), asks for the restart, and after it shows the trial's result,
 with Remove (`driver.remove`) and Roll back. Every change is the
 assistant's proposal, confirmed with an administrator's password in the
@@ -145,8 +150,10 @@ and stops the apply with the reason before anything changes; the dnf
 install fails on a missing package instead of skipping it. The proposal
 carries the channel, the SHA-256 of the Agreement that was shown (the
 assistant refuses any other value) and, for `basalt-nonfree-testing`, the
-consent to preview builds the person gave when the system started to
-follow a testing channel. The packages also take their own snapshots before
+consent to preview builds the person gave for this install. Following a
+testing channel is not taken as that consent (the installer of a testing
+image may have turned it on): without it the assistant refuses an install
+from `basalt-nonfree-testing` and says how to give it. The packages also take their own snapshots before
 and after the transaction, like every dnf transaction.
 
 Requirement: with Secure Boot on, the Basalt kernel module CA must be
@@ -368,6 +375,11 @@ sudo dnf remove nvidia-driver basalt-nvidia 'kmod-nvidia-open*'
 sudo dnf config-manager setopt basalt-nonfree.enabled=0
 sudo reboot
 ```
+
+dnf also removes the installed packages that need the driver (CUDA tools,
+monitors that link NVML): the proposal lists them, from rpm's own
+dependency check in the report root keeps, and the snapshot taken before
+the removal brings them back.
 
 Removing `basalt-nvidia` removes the fallback file it wrote and rebuilds
 the initramfs; nouveau is used again at the next start. Or roll back to the

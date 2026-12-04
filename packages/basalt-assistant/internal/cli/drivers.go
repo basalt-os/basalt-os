@@ -87,12 +87,12 @@ func (a *app) drivers(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		p, err := drivers.InstallProposal(r, "cli", variant)
+		p, err := drivers.InstallProposal(r, "cli", variant, a.o.kv["--consent"])
 		if err != nil {
 			return err
 		}
 		if accepted != "" {
-			p.Evidence = append(p.Evidence, "license accepted: "+r.License.Name+", SHA-256 "+accepted+", shown in full before the person accepted it")
+			p.Evidence = append(p.Evidence, drivers.LicenseEvidence(r.License.Name, accepted, requestedBy()))
 		}
 		p = a.keep(p)
 		if a.o.json {
@@ -129,14 +129,31 @@ func (a *app) drivers(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		// A new password is a new proposal: the one waiting with the old
+		// password is closed, never given the new hash under its id, so
+		// whoever holds the old id (the page that showed the old password)
+		// finds it closed instead of applying a hash it did not make.
+		if old := a.store.FindOpen(p.Key); old != nil {
+			old.Status = proposal.Ignored
+			old.Evidence = append(old.Evidence, "closed: "+p.ID+" was asked for with a new one-time password ("+requestedBy()+")")
+			if err := a.store.Save(old); err != nil {
+				return fmt.Errorf("cannot close the earlier enrollment %s: %v", old.ID, err)
+			}
+			_, _ = a.audit.Append("ignore", old.ID+" closed: replaced by a new one-time password", map[string]any{"proposal": old.ID})
+		}
 		p = a.keep(p)
+		check := p.Actions[0].Params["check"]
 		if a.o.json {
 			ref := storedRef(p, a.root)
 			// Printed once to the one who asked; never stored.
 			ref["one_time_password"] = otp
+			// Shown with the password; the page compares it with the
+			// stored proposal's before applying.
+			ref["check"] = check
 			return a.printJSON(ref)
 		}
 		fmt.Fprintf(a.out, i18n.T("One-time password: %s")+"\n", otp)
+		fmt.Fprintf(a.out, i18n.T("Check code: %s (the approval shows the same code)")+"\n", check)
 		fmt.Fprintln(a.out, report.Wrap(i18n.T("Write it down now: it is not stored and is shown only this once. Apply the proposal below, restart, and type it on the blue MokManager screen (Enroll MOK, Continue, Yes, the password, Reboot)."), "", report.Width))
 		fmt.Fprintln(a.out)
 		return a.present(ctx, p)
@@ -224,6 +241,20 @@ func (a *app) driversHelper(ctx context.Context) error {
 	fmt.Fprintf(a.out, "%s answers (%s) and has %s %s, basalt-nvidia, kmod-nvidia-open (follows %s) and the module for kernel %s\n",
 		ch, c.URL, pkg, rc.Packages[pkg], rc.Follows, kernel)
 	return nil
+}
+
+// requestedBy says who asked and how: the account behind pkexec (the
+// desktop's helpers, which any program of that administrator can call) or
+// sudo, or root itself.
+func requestedBy() string {
+	how := "as root"
+	switch {
+	case os.Getenv("PKEXEC_UID") != "":
+		how = "through pkexec, the desktop's helper"
+	case os.Getenv("SUDO_UID") != "":
+		how = "with sudo"
+	}
+	return requester() + " " + how
 }
 
 // storedRef is the machine answer of a stored proposal. The confirmation

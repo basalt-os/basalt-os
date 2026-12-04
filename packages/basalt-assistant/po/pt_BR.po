@@ -2593,3 +2593,6 @@ msgstr "desligar os canais basalt-nonfree"
 
 msgid "ask shim to enroll the Basalt kernel module CA at the next start: the MokManager screen asks to confirm it with the one-time password"
 msgstr "pedir ao shim que registre a CA de módulos do kernel do Basalt na próxima inicialização: a tela do MokManager pede a confirmação com a senha de uso único"
+
+msgid "Check code: %s (the approval shows the same code)"
+msgstr "Código de conferência: %s (a aprovação mostra o mesmo código)"
