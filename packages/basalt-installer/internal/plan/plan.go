@@ -41,6 +41,13 @@ type Plan struct {
 	Locale     string     `json:"locale" yaml:"locale"`
 	Keymap     string     `json:"keymap" yaml:"keymap"`
 	Lockdown   *bool      `json:"lockdown,omitempty" yaml:"lockdown,omitempty"`
+	// SerialConsole puts the kernel console on the first serial port
+	// (console=ttyS0,115200n8) and the GRUB menu on it too. Unset: a
+	// server always has it (consoles over a BMC); a desktop only when the
+	// installing machine has a real UART (probe.Facts.SerialConsole), so
+	// a laptop without one does not get a serial login that fails and
+	// restarts forever.
+	SerialConsole *bool `json:"serial_console,omitempty" yaml:"serial_console,omitempty"`
 	Home       Home       `json:"home,omitempty" yaml:"home,omitempty"`
 	Accounts   Accounts   `json:"accounts" yaml:"accounts"`
 	SSH        SSH        `json:"ssh" yaml:"ssh"`

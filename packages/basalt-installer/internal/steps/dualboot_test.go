@@ -264,7 +264,9 @@ func TestOtherSystemsWarnings(t *testing.T) {
 func TestDesktopCmdlineEndsOnTheScreen(t *testing.T) {
 	p := basePlan("/dev/vda")
 	p.Edition = "desktop"
-	r, _ := generate(t, p, facts("kvm", true))
+	f := facts("kvm", true)
+	f.SerialConsole = true
+	r, _ := generate(t, p, f)
 	g := &gen{r: r}
 	args := strings.Fields(g.kernelCmdline(false))
 	last := ""
@@ -277,10 +279,78 @@ func TestDesktopCmdlineEndsOnTheScreen(t *testing.T) {
 		t.Fatalf("desktop: last console is %q: %v", last, args)
 	}
 	p.Edition = "server"
-	r, _ = generate(t, p, facts("kvm", true))
+	r, _ = generate(t, p, f)
 	g = &gen{r: r}
 	if !strings.HasSuffix(strings.Split(g.kernelCmdline(false), " lockdown")[0], "console=ttyS0,115200n8") {
 		t.Fatalf("server: %s", g.kernelCmdline(false))
+	}
+}
+
+// The serial console is on the command line and in GRUB only where it
+// can work: a desktop without a UART (a laptop) has neither, so no serial
+// login fails and restarts every 10 seconds; servers keep it; the plan's
+// serial_console wins over both.
+func TestSerialConsoleFollowsTheUART(t *testing.T) {
+	const serial = "console=ttyS0,115200n8"
+	cases := []struct {
+		name    string
+		edition string
+		uart    bool
+		plan    *bool
+		want    bool
+	}{
+		{"desktop without a UART", "desktop", false, nil, false},
+		{"desktop with a UART (QEMU, a PC with a COM port)", "desktop", true, nil, true},
+		{"server without a UART", "server", false, nil, true},
+		{"server with a UART", "server", true, nil, true},
+		{"desktop, plan asks for it", "desktop", false, plan.Bool(true), true},
+		{"desktop with a UART, plan turns it off", "desktop", true, plan.Bool(false), false},
+		{"server, plan turns it off", "server", true, plan.Bool(false), false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			p := basePlan("/dev/vda")
+			p.Edition = c.edition
+			p.SerialConsole = c.plan
+			f := facts("kvm", true)
+			f.SerialConsole = c.uart
+			r, steps := generate(t, p, f)
+			if r.SerialConsole != c.want || r.SerialConsoleReason == "" {
+				t.Fatalf("resolved serial console %v (%q), want %v", r.SerialConsole, r.SerialConsoleReason, c.want)
+			}
+			g := &gen{r: r}
+			for _, withRoot := range []bool{false, true} {
+				line := g.kernelCmdline(withRoot)
+				if got := strings.Contains(" "+line+" ", " "+serial+" "); got != c.want {
+					t.Errorf("cmdline (root %v) has %s: %v, want %v: %s", withRoot, serial, got, c.want, line)
+				}
+				if !strings.Contains(" "+line+" ", " console=tty0 ") {
+					t.Errorf("cmdline without console=tty0: %s", line)
+				}
+				if c.edition == "desktop" && !strings.Contains(line, "rhgb quiet plymouth.ignore-serial-consoles") {
+					t.Errorf("desktop cmdline lost the splash: %s", line)
+				}
+			}
+			grub := g.defaultGrub()
+			if got := strings.Contains(grub, "GRUB_SERIAL_COMMAND=") && strings.Contains(grub, `GRUB_TERMINAL_OUTPUT="serial console"`); got != c.want {
+				t.Errorf("GRUB serial terminal %v, want %v:\n%s", got, c.want, grub)
+			}
+			if !c.want && !strings.Contains(grub, `GRUB_TERMINAL_OUTPUT="console"`) {
+				t.Errorf("GRUB without a terminal:\n%s", grub)
+			}
+			// The files the installation writes carry the same line.
+			for _, st := range steps {
+				if st.Write == nil {
+					continue
+				}
+				switch {
+				case strings.HasSuffix(st.Write.Path, "/etc/kernel/cmdline"), strings.HasSuffix(st.Write.Path, "/etc/default/grub"):
+					if got := strings.Contains(st.Write.Content, serial); got != c.want {
+						t.Errorf("%s has %s: %v, want %v", st.Write.Path, serial, got, c.want)
+					}
+				}
+			}
+		})
 	}
 }
 
@@ -471,4 +541,26 @@ func TestRelabelScopeNewEncryptedHome(t *testing.T) {
 		}
 	}
 	t.Fatal("no setfiles step")
+}
+
+// A desktop install enables Bluetooth (Basalt's preset leaves it off for
+// servers); a server install does not.
+func TestDesktopEnablesBluetooth(t *testing.T) {
+	for _, ed := range []string{"desktop", "server"} {
+		p := basePlan("/dev/vda")
+		p.Edition = ed
+		_, steps := generate(t, p, facts("kvm", true))
+		found := false
+		for _, st := range steps {
+			if strings.Contains(strings.Join(st.Argv, " "), "systemctl enable bluetooth.service") {
+				found = true
+				if !st.Optional {
+					t.Errorf("%s: the Bluetooth step must be optional (bluez may be missing)", ed)
+				}
+			}
+		}
+		if found != (ed == "desktop") {
+			t.Errorf("%s: Bluetooth step present %v", ed, found)
+		}
+	}
 }

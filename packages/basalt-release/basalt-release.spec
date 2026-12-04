@@ -33,7 +33,7 @@
 
 Name:           basalt-release
 Version:        %{dist_version}
-Release:        12%{?dist}
+Release:        14%{?dist}
 Summary:        Basalt OS release files
 # Apache-2.0: Basalt OS files. MIT: systemd preset files taken from fedora-release.
 License:        Apache-2.0 AND MIT
@@ -63,6 +63,8 @@ Source26:       basalt-dnf-keys.service
 Source27:       basalt-dnf-keys.path
 Source28:       30-tui-tools-filter.repo
 Source29:       org.basalt-os.basalt.metainfo.xml.in
+Source30:       basalt-serial-console-repair
+Source31:       basalt-desktop-bluetooth
 
 Provides:       basalt-release-identity = %{version}-%{release}
 Provides:       system-release
@@ -218,6 +220,11 @@ install -Dpm 0644 20-basalt-defaults.conf %{buildroot}%{_datadir}/dnf5/libdnf.co
 # Enabled statically for every user session, at login and when the system's
 # dnf cache changes; no scriptlet (see the note on the install ordering).
 install -Dpm 0755 basalt-dnf-user-keys %{buildroot}%{_libexecdir}/basalt-release/basalt-dnf-user-keys
+%{_libexecdir}/basalt-release/basalt-serial-console-repair
+%{_libexecdir}/basalt-release/basalt-desktop-bluetooth
+# One-time repairs of installed desktops, run by %%posttrans (each script
+# says what it changes and when; both always exit 0).
+install -pm 0755 basalt-serial-console-repair basalt-desktop-bluetooth %{buildroot}%{_libexecdir}/basalt-release/
 install -Dpm 0644 basalt-dnf-keys.service %{buildroot}%{_prefix}/lib/systemd/user/basalt-dnf-keys.service
 install -Dpm 0644 basalt-dnf-keys.path %{buildroot}%{_prefix}/lib/systemd/user/basalt-dnf-keys.path
 install -d %{buildroot}%{_prefix}/lib/systemd/user/default.target.wants
@@ -294,6 +301,15 @@ if tonumber(arg[3]) == 0 then
   posix.symlink("os-release.d/os-release-server", link)
 end
 
+%posttrans
+# The desktop edition, once per system: no serial console on a machine
+# without a serial port (basalt-installer up to 0.2.6 put one on every
+# desktop's command line, and its login failed and restarted every 10
+# seconds), and Bluetooth enabled where Basalt's preset had left it off.
+# Neither changes a server, and neither ever fails the transaction.
+%{_libexecdir}/basalt-release/basalt-serial-console-repair || :
+%{_libexecdir}/basalt-release/basalt-desktop-bluetooth || :
+
 %posttrans server
 # Make the "basalt" zone the default on first install. firewalld chooses
 # its configuration in its own %%posttrans (a symlink to one of its
@@ -345,6 +361,8 @@ fi
 %{_datadir}/dnf5/libdnf.conf.d/20-basalt-defaults.conf
 %dir %{_libexecdir}/basalt-release
 %{_libexecdir}/basalt-release/basalt-dnf-user-keys
+%{_libexecdir}/basalt-release/basalt-serial-console-repair
+%{_libexecdir}/basalt-release/basalt-desktop-bluetooth
 %{_prefix}/lib/systemd/user/basalt-dnf-keys.service
 %{_prefix}/lib/systemd/user/basalt-dnf-keys.path
 %{_prefix}/lib/systemd/user/default.target.wants/basalt-dnf-keys.service
@@ -367,6 +385,17 @@ fi
 %{_prefix}/lib/systemd/resolved.conf.d/10-basalt.conf
 
 %changelog
+* Fri Dec 04 2026 Basalt OS project <noreply@basalt-os.org> - 44-14
+- Desktop edition, once per system on update: console=ttyS0,115200n8
+  comes off the kernel command line (/etc/kernel/cmdline,
+  GRUB_CMDLINE_LINUX, the boot entries, kernelopts) when the machine has
+  no serial port, so systemd no longer restarts a failing serial login
+  every 10 seconds; nothing else on the line changes and servers keep
+  their serial console.
+- Desktop edition, once per system: bluetooth.service is enabled when it
+  is in the preset's default state (disabled by 80-basalt.preset); a
+  masked unit or one an administrator disabled stays as it is.
+
 * Fri Nov 13 2026 Basalt OS project <noreply@basalt-os.org> - 44-12
 - The tui-tools third-party repository only provides its own package
   names: /usr/share/dnf5/repos.override.d/30-tui-tools-filter.repo sets

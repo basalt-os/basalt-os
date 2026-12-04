@@ -1,0 +1,101 @@
+#!/usr/bin/bash
+# Bluetooth on the desktop edition (basalt-release %posttrans).
+#
+# This package's 80-basalt.preset disables bluetooth.service: a server
+# has no use for it. A desktop does (the shell's Bluetooth page, headsets,
+# mice), and its systems were installed with the service disabled. On the
+# desktop edition this script enables it once, the same as
+# `systemctl enable bluetooth.service`:
+#
+#   - only when the unit is in Basalt's preset default state: disabled,
+#     with the preset saying disabled. An administrator's explicit choice
+#     is kept: a masked unit, or one disabled although its preset (the
+#     desktop's own preset, for example) says enabled;
+#   - once: it records that it ran, so a later `systemctl disable
+#     bluetooth` is never undone by an update;
+#   - the service starts only where there is an adapter: bluez's unit has
+#     ConditionPathIsDirectory=/sys/class/bluetooth and is wanted by
+#     bluetooth.target, which udev pulls in when an adapter appears.
+#
+# Airplane mode is not changed: systemd-rfkill restores each radio's last
+# soft block at boot, so a computer that was in airplane mode (or had
+# Bluetooth switched off) starts that way, with the service running and
+# the adapter blocked.
+#
+# It always exits 0. Test hooks: BASALT_ROOT (a fixture tree instead of
+# /), BASALT_SYSTEMCTL, BASALT_NO_LOGGER=1.
+set -u
+
+root=${BASALT_ROOT:-}
+unit=bluetooth.service
+state=$root/var/lib/basalt-release
+marker=$state/desktop-bluetooth.done
+systemctl_cmd=${BASALT_SYSTEMCTL:-systemctl}
+
+log() {
+  echo "basalt-release: $*"
+  if [ -z "${BASALT_NO_LOGGER:-}" ] && command -v logger >/dev/null 2>&1; then
+    logger -t basalt-release -- "$*" 2>/dev/null || :
+  fi
+}
+
+done_mark() {
+  mkdir -p "$state" 2>/dev/null && printf '%s\n' "$1" >"$marker" 2>/dev/null
+  :
+}
+
+[ -f "$marker" ] && exit 0
+
+variant=$(sed -n 's/^VARIANT_ID=//p' "$root/usr/lib/os-release" 2>/dev/null | tr -d '"')
+# Not a desktop, or bluez not installed yet: look again on the next update.
+[ "$variant" = desktop ] || exit 0
+[ -f "$root/usr/lib/systemd/system/$unit" ] || exit 0
+
+sc() {
+  if [ -n "$root" ]; then
+    "$systemctl_cmd" --root="$root" "$@"
+  else
+    "$systemctl_cmd" "$@"
+  fi
+}
+
+now=$(sc is-enabled "$unit" 2>/dev/null)
+# The PRESET column of list-unit-files (systemd 245 and later).
+preset=$(sc list-unit-files --no-legend --no-pager "$unit" 2>/dev/null | awk -v u="$unit" '$1 == u {print $3}')
+
+case "$now:$preset" in
+  disabled:disabled)
+    if sc enable "$unit" >/dev/null 2>&1; then
+      log "enabled $unit on the desktop edition (it runs where there is a Bluetooth adapter)"
+      # Start it now on a running system; the condition keeps it off
+      # without an adapter.
+      if [ -z "$root" ] && [ -d /run/systemd/system ]; then
+        "$systemctl_cmd" start --no-block "$unit" >/dev/null 2>&1 || :
+      fi
+      done_mark "enabled"
+    else
+      log "could not enable $unit; it stays as it was"
+    fi
+    ;;
+  enabled:* | enabled-runtime:*)
+    done_mark "already enabled"
+    ;;
+  masked:* | masked-runtime:*)
+    log "$unit is masked: left as the administrator set it"
+    done_mark "kept masked"
+    ;;
+  disabled:)
+    # The preset could not be read: decide on the next update.
+    ;;
+  disabled:*)
+    log "$unit was disabled although its preset says ${preset:-unknown}: left as the administrator set it"
+    done_mark "kept disabled"
+    ;;
+  :*)
+    # systemctl did not answer: decide on the next update.
+    ;;
+  *)
+    done_mark "left as it was (${now:-unknown})"
+    ;;
+esac
+exit 0

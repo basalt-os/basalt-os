@@ -100,9 +100,13 @@ step "AppStream: the metadata of the packages validates, the catalog step builds
 shellcheck -x -S warning scripts/release/tests/appstream-test.sh || fail=1
 scripts/release/tests/appstream-test.sh || fail=1
 
-step "basalt-release: ShellCheck, the dnf keys of a session without root"
-shellcheck -x -S warning packages/basalt-release/basalt-dnf-user-keys packages/basalt-release/tests/dnf-user-keys-test.sh || fail=1
+step "basalt-release: ShellCheck, the dnf keys of a session without root, the desktop's serial console and Bluetooth repairs"
+shellcheck -x -S warning packages/basalt-release/basalt-dnf-user-keys packages/basalt-release/tests/dnf-user-keys-test.sh \
+  packages/basalt-release/basalt-serial-console-repair packages/basalt-release/tests/serial-console-repair-test.sh \
+  packages/basalt-release/basalt-desktop-bluetooth packages/basalt-release/tests/desktop-bluetooth-test.sh || fail=1
 packages/basalt-release/tests/dnf-user-keys-test.sh || fail=1
+packages/basalt-release/tests/serial-console-repair-test.sh || fail=1
+packages/basalt-release/tests/desktop-bluetooth-test.sh || fail=1
 
 step "basalt-snapshots: ShellCheck, basalt-rollback tests (kernels, the switch, relabel, prepared updates, the shutdown check, the dnf hook)"
 shellcheck -x -S warning packages/basalt-snapshots/basalt-rollback packages/basalt-snapshots/basalt-rollback-pending \

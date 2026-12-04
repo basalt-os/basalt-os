@@ -50,6 +50,10 @@ type Resolved struct {
 	ProfileReason string     `json:"profile_reason"`
 	// EnrollTPM is true when the unlock method uses the TPM and one exists.
 	EnrollTPM bool `json:"enroll_tpm"`
+	// SerialConsole: the kernel and GRUB also use the first serial port
+	// (plan.SerialConsole, else the edition and the probed UART), and why.
+	SerialConsole       bool   `json:"serial_console"`
+	SerialConsoleReason string `json:"serial_console_reason"`
 
 	ESPDev    string `json:"esp_dev"`
 	BootDev   string `json:"boot_dev"`
@@ -89,6 +93,20 @@ type Resolved struct {
 	OtherESPs []probe.Partition `json:"other_esps,omitempty"`
 	// OtherDisks are the disks the installation leaves alone, as probed.
 	OtherDisks []probe.Disk `json:"other_disks,omitempty"`
+}
+
+// serialConsole decides whether the installed system uses the first
+// serial port as a console.
+func serialConsole(p plan.Plan, f probe.Facts) (bool, string) {
+	switch {
+	case p.SerialConsole != nil:
+		return *p.SerialConsole, "chosen in the plan"
+	case p.Edition != "desktop":
+		return true, "server: consoles over a BMC use the serial port"
+	case f.SerialConsole:
+		return true, "this machine has a serial port (ttyS0 is a UART)"
+	}
+	return false, "this machine has no serial port (ttyS0 is not a UART)"
 }
 
 // DualBoot reports whether other systems may be on the machine after the
@@ -207,6 +225,7 @@ func Resolve(p plan.Plan, f probe.Facts, opt Options) (Resolved, error) {
 		}
 	}
 	r.EnrollTPM = p.Encrypted() && strings.Contains(p.Encryption.Unlock, "tpm2") && f.TPM2
+	r.SerialConsole, r.SerialConsoleReason = serialConsole(p, f)
 	if err := r.layoutPartitions(f); err != nil {
 		return Resolved{}, err
 	}

@@ -42,6 +42,12 @@ type Facts struct {
 	SecureBootDB SecureBootDB `json:"secure_boot_db"`
 	// Live is the language, keyboard and time zone of the live system.
 	Live LiveSettings `json:"live"`
+	// SerialConsole is true when the first serial port (ttyS0) is a real
+	// UART: its sysfs type is not 0 (PORT_UNKNOWN). The 8250 driver
+	// registers ttyS0 to ttyS3 on every PC, with or without the hardware,
+	// so the device node alone says nothing; QEMU's port reports 4
+	// (16550A).
+	SerialConsole bool `json:"serial_console"`
 }
 
 // KeyMedium is a writable file system on a removable disk.
@@ -392,6 +398,7 @@ func (p Prober) Probe(ctx context.Context) (Facts, error) {
 	f.MemoryMiB = memoryMiB(p.path("/proc/meminfo"))
 	f.Release = osRelease(p.path("/etc/os-release"))
 	f.Interfaces = interfaces(p.path("/sys/class/net"))
+	f.SerialConsole = SerialUART(p.path("/sys/class/tty/ttyS0/type"))
 	out, err := p.Read(ctx, "lsblk", "--json", "--bytes", "--tree", "--output",
 		"NAME,PATH,SIZE,TYPE,RM,RO,ROTA,MODEL,SERIAL,WWN,TRAN,FSTYPE,MOUNTPOINTS,LABEL,UUID,PARTTYPE,PARTUUID,PARTN,START,LOG-SEC,PTTYPE,PTUUID")
 	if err != nil {
@@ -470,6 +477,18 @@ func secureBootState(efivars string) string {
 		return "enabled"
 	}
 	return "disabled"
+}
+
+// SerialUART reads a serial port's sysfs type file: a port with
+// hardware behind it has a UART type other than 0. A missing or
+// unreadable file means no serial port.
+func SerialUART(typeFile string) bool {
+	b, err := os.ReadFile(typeFile)
+	if err != nil {
+		return false
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	return err == nil && n != 0
 }
 
 func tpm2Present(class string) bool {
