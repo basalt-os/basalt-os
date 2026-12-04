@@ -131,6 +131,18 @@ func (s *Session) addESPStubs(ctx context.Context, p plan.Plan, f *probe.Facts) 
 	f.ESPStubs = stubs
 }
 
+// PickReplacedESP fills f.ESPStubs (read-only) and, when the plan reuses
+// the /boot of a system it replaces and names no ESP, points the plan at
+// that system's ESP (plan.ReplacedESP), as MakePreview does. The command
+// line's plan validate and plan preview use it on this machine.
+func PickReplacedESP(ctx context.Context, p *plan.Plan, f *probe.Facts) {
+	s := &Session{}
+	s.addESPStubs(ctx, *p, f)
+	if esp := plan.ReplacedESP(*p, f); esp != "" && p.Target.ESP == "" {
+		p.Target.ESP = esp
+	}
+}
+
 // Session is safe for concurrent use.
 type Session struct {
 	opt Options

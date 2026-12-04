@@ -390,6 +390,7 @@ func cmdPlan(args []string) error {
 				return err
 			}
 			f = &facts
+			session.PickReplacedESP(context.Background(), &p, f)
 		}
 		is := plan.Validate(p, f, "/usr/share/zoneinfo")
 		for _, i := range is {
@@ -423,6 +424,8 @@ func cmdPlan(args []string) error {
 			}
 		} else if f, err = (probe.Prober{}).Probe(context.Background()); err != nil {
 			return err
+		} else {
+			session.PickReplacedESP(context.Background(), &p, &f)
 		}
 		is := plan.Validate(p, &f, "")
 		for _, i := range is {
