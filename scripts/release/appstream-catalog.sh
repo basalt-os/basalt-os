@@ -87,8 +87,9 @@ while read -r name; do
     --hints-dir="$work/out/$name/hints" "$work/unit/$name" 2>&1 |
     sed 's/\x1b\[[0-9;]*m//g' >"$work/compose.log" || rc=$?
   # Warnings and errors are shown (an error means a component was left
-  # out); notes (I:) and progress lines are not.
-  if [[ $rc != 0 ]] || grep -qE '^ *[EW]: ' "$work/compose.log"; then
+  # out); notes (I:) and progress lines are not, nor the hyphen in the
+  # operating system's id, which AppStream derives from basalt-os.org.
+  if [[ $rc != 0 ]] || grep -E '^ *[EW]: ' "$work/compose.log" | grep -qv 'asv-cid-rdns-contains-hyphen'; then
     echo "appstream: $name: compose reported problems (exit $rc):" >&2
     grep -vE '^(Processing directory|Composing metadata|Success!|Overview of generated hints)' "$work/compose.log" |
       sed 's/^/  /' >&2
