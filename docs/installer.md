@@ -74,6 +74,7 @@ has one.
 | `encryption.recovery_key_media` | none | the label of a file system on a USB stick (removable or USB disk, FAT, exFAT, ext4, btrfs or XFS) that receives a copy of the key when the installation has succeeded; that counts as the acknowledgement, so nobody has to be there. The stick must be plugged in when the plan is validated |
 | `profile` | `auto` | `minimal` on a virtual machine, `standard` on bare metal (same rule as the kickstart) |
 | `hostname`, `timezone`, `locale`, `keymap` | `basalt`, `Etc/UTC`, `en_US.UTF-8`, `us` | the wizard starts from the live session (boot line `basalt.inst.locale`, `keymap`, `timezone`; the session's `LANG` and XKB layout; `/etc/locale.conf`, `vconsole.conf`, `00-keyboard.conf`, `localtime`), and a language suggests its keyboard and time zone (pt_BR: ABNT2, America/Sao_Paulo). `keymap` is a console keymap (`br`, `us-intl`, legacy names such as `br-abnt2` are accepted): `vconsole.conf` gets it with its XKB layout, so the initramfs uses it at the disk passphrase prompt, and `/etc/X11/xorg.conf.d/00-keyboard.conf` gets the XKB layout for the login screen. The locale's `glibc-langpack-<lang>` is installed |
+| `hardware_clock` | `auto` | how the installed system reads the hardware clock: `auto` is local time when Windows is on a disk the installation keeps, UTC otherwise; `utc`, `local` (see Time and the hardware clock) |
 | `lockdown` | `true` | `lockdown=integrity module.sig_enforce=1` on the kernel command line |
 | `accounts.root` | locked | `ssh_keys`, `password` or `password_hash` |
 | `accounts.user` | none | `name`, `password` or `password_hash`, `ssh_keys`, `admin` (wheel, default true), `home_dir` (default `/home/<name>`), `uid` and `gid` (the numbers of the files on an existing /home) |
@@ -190,6 +191,36 @@ boot); every frontend offers them and the plan records them.
   contents, owners, labels, attributes and change times. The relabel of
   the new system never walks that /home (see What an installation does).
 
+## Time and the hardware clock
+
+The installed system keeps its time with chrony (the NTP service a
+kickstart install gets from Anaconda), enabled from the first boot: with a
+network, the first boot sets the right time within seconds. Before 0.2.6
+the installer did not install it; `basalt-release-server` 44-13 requires
+it, so those systems get it with their next update.
+
+The hardware clock (RTC) is read as UTC, as on Fedora, except next to
+Windows. Windows keeps the hardware clock in local time, and a system
+that reads it as UTC is off by the time zone's offset (three hours behind
+in Brasilia time) until something sets the clock from the network. A
+clock behind the real time also makes dnf refuse repository signatures
+made in the last hours ("not live yet"). So, when Windows is on a disk the
+installation keeps (its boot entry, its partition types or BitLocker, the
+same detection as the disk page), the review says so and the installation:
+
+- writes `/etc/adjtime` with `LOCAL`, the file `timedatectl set-local-rtc
+  1` writes: the installed system reads and writes the hardware clock in
+  local time, so Windows and Basalt OS both show the right time;
+- sets the installer's own clock from the hardware clock read as local
+  time in the chosen time zone (`hwclock --hctosys --localtime`, which
+  only reads it), so the package step does not run three hours behind.
+
+`hardware_clock: utc` in the plan keeps UTC (for a Windows told to keep
+UTC, `RealTimeIsUniversal`), `local` forces local time. Afterwards,
+`timedatectl` shows the choice ("RTC in local TZ: yes") and `sudo
+timedatectl set-local-rtc 0` or `1` changes it. An erased disk does not
+count: the Windows that was on it is gone.
+
 ## What an installation does
 
 The default plan generates about 100 steps; the golden preview in
@@ -208,7 +239,8 @@ lists them all. In order:
    `tpm2-device=auto` when a TPM key is enrolled), `/etc/kernel/cmdline`
    (otherwise kernel-install would copy the live system's command line),
    `/etc/default/grub` (serial-first menu), machine ID, host name, locale,
-   keymap, time zone, the Basalt repository URL.
+   keymap, time zone, `/etc/adjtime` (see Time and the hardware clock),
+   the Basalt repository URL.
 5. Packages: `/dev`, `/proc`, `/sys` and a `/run` for the target, then one
    `dnf --installroot` transaction from the configured repositories:
    `@core`, the kernel, Fedora's signed shim and GRUB, the Basalt

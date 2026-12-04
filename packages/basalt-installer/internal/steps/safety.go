@@ -113,6 +113,12 @@ func CheckSafety(r Resolved, list []Step) error {
 					bad(s, "%s %s: %s", cmd, a, why)
 				}
 			}
+		case cmd == "hwclock":
+			// Only reads the hardware clock into the live system's clock;
+			// writing it (--systohc, -w) is refused.
+			if inTarget || len(argv) != 3 || argv[1] != "--hctosys" || argv[2] != "--localtime" {
+				bad(s, "hwclock %s: only \"hwclock --hctosys --localtime\" is used", strings.Join(argv[1:], " "))
+			}
 		case cmd == "btrfs":
 			// The generator only creates the subvolumes, under the
 			// top level it mounted in the installer's work directory.
@@ -224,6 +230,7 @@ var allowed = map[string]bool{
 	"plymouth-set-default-theme": true, "grub2-editenv": true, "grub2-mkconfig": true, "efibootmgr": true,
 	"basalt-snapshots-setup": true, "basalt-installer": true,
 	"usermod": true, "useradd": true, "groupadd": true, "chpasswd": true,
+	"hwclock": true,
 }
 
 var reDevPath = regexp.MustCompile(`^/dev/`)

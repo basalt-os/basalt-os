@@ -3,7 +3,7 @@
 # and a graphical frontend (Quickshell) in the -gui subpackage.
 
 Name:           basalt-installer
-Version:        0.2.5
+Version:        0.2.6
 Release:        1%{?dist}
 Summary:        Basalt OS installer: plan engine, text and graphical frontends
 
@@ -113,6 +113,17 @@ done
 %{_datadir}/basalt-installer/gui/
 
 %changelog
+* Fri Dec 04 2026 Basalt OS project <noreply@basalt-os.org> - 0.2.6-1
+- Time: the installed system gets chrony and chronyd is enabled (Anaconda
+  adds it to a kickstart install by itself; this installer did not, and
+  with no time synchronisation dnf refused repository signatures that
+  were "not live yet"). /etc/adjtime is written: LOCAL when Windows is
+  on a disk the installation keeps (Windows keeps the hardware clock in
+  local time; the review says so), UTC otherwise; plan field
+  hardware_clock (auto, utc, local). With a local hardware clock the
+  installer's own clock is set from it first (hwclock --hctosys
+  --localtime, read only).
+
 * Thu Dec 03 2026 Basalt OS project <noreply@basalt-os.org> - 0.2.5-1
 - The attribute scan before the SELinux relabel visits only what setfiles
   labels: its starting points, each on its own file system. It no longer

@@ -33,7 +33,7 @@
 
 Name:           basalt-release
 Version:        %{dist_version}
-Release:        12%{?dist}
+Release:        13%{?dist}
 Summary:        Basalt OS release files
 # Apache-2.0: Basalt OS files. MIT: systemd preset files taken from fedora-release.
 License:        Apache-2.0 AND MIT
@@ -100,12 +100,17 @@ Requires:       openssh-server
 Requires:       audit
 Requires:       selinux-policy-targeted
 Requires:       policycoreutils
+# Time synchronisation: Anaconda adds chrony to every kickstart install by
+# itself and basalt-installer before 0.2.6 did not, so systems it installed
+# had no NTP service. Required here, an upgrade brings it to them; the
+# presets of this package enable chronyd when it is installed.
+Requires:       chrony
 Requires(posttrans): coreutils
 
 %description server
 Server defaults for Basalt OS: SSH with public keys only, a firewalld zone
 that only lets SSH in (made the default zone on first install), LLMNR and
-multicast DNS off in systemd-resolved. SELinux is expected to be enforcing;
+multicast DNS off in systemd-resolved, time synchronisation with chrony. SELinux is expected to be enforcing;
 installing this package warns when it is not.
 
 %prep
@@ -341,6 +346,14 @@ fi
 %{_prefix}/lib/systemd/resolved.conf.d/10-basalt.conf
 
 %changelog
+* Fri Dec 04 2026 Basalt OS project <noreply@basalt-os.org> - 44-13
+- basalt-release-server requires chrony. Systems installed by
+  basalt-installer up to 0.2.5 had no time synchronisation service
+  (Anaconda adds chrony by itself, that installer did not); with a
+  hardware clock behind the real time, dnf refused repository signatures
+  that were "not live yet". The upgrade installs chrony and this
+  package's presets enable chronyd.
+
 * Fri Nov 13 2026 Basalt OS project <noreply@basalt-os.org> - 44-12
 - The tui-tools third-party repository only provides its own package
   names: /usr/share/dnf5/repos.override.d/30-tui-tools-filter.repo sets

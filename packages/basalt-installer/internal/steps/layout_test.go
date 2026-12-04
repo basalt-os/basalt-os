@@ -1,6 +1,7 @@
 package steps
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -163,5 +164,60 @@ func TestAdoptExistingHome(t *testing.T) {
 	}
 	if strings.Contains(text, "subvolume create /run/basalt-installer/btrfs-top/home") {
 		t.Fatal("no home subvolume with an existing /home")
+	}
+}
+
+// The hardware clock: next to Windows (which keeps it in local time) the
+// installed system reads it as local time and the installer's clock is set
+// from it; on an erased disk, or when the plan says utc, it stays UTC.
+func TestHardwareClockNextToWindows(t *testing.T) {
+	f := facts("kvm", true)
+	d := windowsDisk()
+	probe.DescribeHolds(&d, nil)
+	f.Disks = []probe.Disk{d}
+	p := basePlan("/dev/nvme0n1")
+	p.Target.Wipe = false
+	p.Timezone = "America/Sao_Paulo"
+	p.ApplyDefaults()
+	if is := plan.Validate(p, &f, ""); !strings.Contains(fmt.Sprint(is), "hardware clock in local time") {
+		t.Fatalf("no warning about the hardware clock: %v", is)
+	}
+	r, list := generate(t, p, f)
+	if !r.RTCLocal || !strings.Contains(r.RTCReason, "Windows") {
+		t.Fatalf("rtc: %v %q", r.RTCLocal, r.RTCReason)
+	}
+	_, s := mustFind(t, list, "/etc/adjtime")
+	if s.Write == nil || s.Write.Content != "0.0 0 0.0\n0\nLOCAL\n" {
+		t.Fatalf("adjtime: %+v", s.Write)
+	}
+	i, s := mustFind(t, list, "hwclock --hctosys --localtime")
+	if len(s.Env) != 1 || s.Env[0].Name != "TZ" || s.Env[0].Value != "America/Sao_Paulo" || !s.Optional {
+		t.Fatalf("hwclock step: %+v", s)
+	}
+	if j, _ := find(list, "dnf --assumeyes"); j < i {
+		t.Fatal("the installer's clock is set after the packages are installed")
+	}
+	if err := CheckSafety(r, list); err != nil {
+		t.Fatal(err)
+	}
+	bad := append([]Step(nil), list...)
+	bad[i].Argv = []string{"hwclock", "--systohc"}
+	if err := CheckSafety(r, bad); err == nil {
+		t.Fatal("hwclock --systohc accepted")
+	}
+
+	p.HardwareClock = "utc"
+	r, list = generate(t, p, f)
+	if _, s := mustFind(t, list, "/etc/adjtime"); r.RTCLocal || s.Write.Content != "0.0 0 0.0\n0\nUTC\n" {
+		t.Fatalf("plan utc: %v %+v", r.RTCLocal, s.Write)
+	}
+	if i, _ := find(list, "hwclock"); i >= 0 {
+		t.Fatal("hwclock with a UTC hardware clock")
+	}
+
+	p.HardwareClock = "auto"
+	p.Target.Wipe = true
+	if r, _ = generate(t, p, f); r.RTCLocal {
+		t.Fatal("an erased Windows disk still counts")
 	}
 }

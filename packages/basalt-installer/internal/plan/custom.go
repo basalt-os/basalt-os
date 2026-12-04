@@ -87,19 +87,7 @@ func validateOtherSystems(p Plan, disk probe.Disk, f *probe.Facts, add func(Seve
 	if f == nil {
 		return
 	}
-	windows, linux := false, false
-	for _, d := range f.Disks {
-		if d.Path == disk.Path && p.Target.Wipe {
-			continue // erased: nothing on it boots afterwards
-		}
-		for _, s := range d.Systems {
-			if strings.Contains(strings.ToLower(s), "windows") {
-				windows = true
-			} else {
-				linux = true
-			}
-		}
-	}
+	windows, linux := keptSystems(p, f)
 	if p.Target.Wipe && disk.Caution != "" {
 		add(Warning, "target.disk", i18n.T("%s %s: erasing the disk deletes it"), describeDisk(disk), disk.Caution)
 	}
@@ -120,9 +108,55 @@ func validateOtherSystems(p Plan, disk probe.Disk, f *probe.Facts, add func(Seve
 			}
 		}
 	}
+	if windows && (p.HardwareClock == "" || p.HardwareClock == "auto") {
+		add(Warning, "hardware_clock", "%s", i18n.T("Windows is on this machine and keeps the hardware clock in local time: Basalt OS reads it as local time too (as timedatectl set-local-rtc 1 does), so both systems show the right time. Set hardware_clock to utc if Windows keeps it in UTC"))
+	}
 	if windows && p.Encrypted() && strings.Contains(p.Encryption.Unlock, "tpm2") {
 		add(Warning, "encryption.unlock", "%s", i18n.T("Windows is on this machine: a Windows or firmware update that changes the Secure Boot keys or revocations (PCR 7) makes the next Basalt OS start ask for the recovery key. Keep it at hand"))
 	}
+}
+
+// keptSystems reports whether Windows and another (non-Windows) system are
+// on the disks that the installation keeps: every disk but an erased target.
+func keptSystems(p Plan, f *probe.Facts) (windows, other bool) {
+	if f == nil {
+		return false, false
+	}
+	target := p.Target.Disk
+	if d, ok := f.Disk(target); ok {
+		target = d.Path
+	}
+	for _, d := range f.Disks {
+		if d.Path == target && p.Target.Wipe {
+			continue // erased: nothing on it boots afterwards
+		}
+		for _, s := range d.Systems {
+			if strings.Contains(strings.ToLower(s), "windows") {
+				windows = true
+			} else {
+				other = true
+			}
+		}
+	}
+	return windows, other
+}
+
+// RTCLocal reports whether the installed system reads the hardware clock
+// as local time, and why: the plan says so, or (auto) Windows is on a disk
+// the installation keeps. Windows keeps the hardware clock in local time
+// unless told otherwise (RealTimeIsUniversal), and a system that reads it
+// as UTC is then off by the time zone's offset.
+func RTCLocal(p Plan, f *probe.Facts) (bool, string) {
+	switch p.HardwareClock {
+	case "local":
+		return true, "hardware_clock: local in the plan"
+	case "utc":
+		return false, "hardware_clock: utc in the plan"
+	}
+	if w, _ := keptSystems(p, f); w {
+		return true, "Windows is on this machine and keeps the hardware clock in local time"
+	}
+	return false, "no Windows on the disks the installation keeps"
 }
 
 // describeDisk names a disk the way a person recognizes it: path, model,
