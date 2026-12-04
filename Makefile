@@ -148,7 +148,7 @@ ci-boot-test: ## Install a test ISO in QEMU/KVM (Secure Boot, swtpm) with throwa
 
 # --- system assistant (packages/basalt-assistant) -----------------------------------
 
-.PHONY: rpm-assistant assistant-test lab-assistant-test rpm-agent agent-test lab-agent-test rpm-llm rpm-swayfx rpm-voice rpm-voice-piper llm-test models-test eval-rules eval-check lab-eval-capture
+.PHONY: rpm-assistant assistant-test lab-assistant-test rpm-agent agent-test lab-agent-test rpm-llm rpm-scenefx rpm-swayfx rpm-voice rpm-voice-piper llm-test models-test eval-rules eval-check lab-eval-capture
 
 rpm-assistant: ## Build only basalt-assistant (+ -selinux, source) into the RPM directory
 	packages/basalt-assistant/build.sh
@@ -204,6 +204,9 @@ lab-gate-test: ## Approval gate on a lab VM: requests, rules, locked actions, cl
 
 rpm-llm: ## Build basalt-llm (+ -selinux): llama.cpp server for the CPU, unit without network, SELinux domain (not in CI)
 	packages/basalt-llm/build.sh
+
+rpm-scenefx: ## Build scenefx: Fedora's scenefx plus upstream fixes not released yet, for swayfx (not in CI)
+	packages/scenefx/build.sh
 
 rpm-swayfx: ## Build swayfx: SwayFX (sway with corners, shadows, blur) for the desktop session (not in CI)
 	packages/swayfx/build.sh

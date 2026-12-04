@@ -94,7 +94,8 @@ packages/basalt-resolver/    per-session default-deny egress: DNS-aware nftables
 packages/basalt-prompt/      the shell prompt: interactive bash (profile.d), zsh and fish; Basalt colors with fallbacks
 packages/basalt-ledger/      the audit ledger: append-only hash chain, collectors, plain-English views, TPM-signed exports (Go)
 packages/basalt-llm/         optional local model service: llama.cpp server for the CPU, no network, own SELinux domain
-packages/swayfx/              SwayFX (sway with rounded corners, shadows, blur, dimming) for the desktop session, on Fedora's wlroots and scenefx
+packages/scenefx/            scenefx (the effects renderer SwayFX uses): Fedora's package plus upstream fixes not released yet
+packages/swayfx/             SwayFX (sway with rounded corners, shadows, blur, dimming) for the desktop session, on Fedora's wlroots and our scenefx
 packages/basalt-shell/       desktop shell build, from github.com/basalt-os/basalt-shell at a pinned commit (basalt-testing)
 packages/basalt-voice/       push to talk speech to text (whisper.cpp for the CPU) and the pinned speech model manifest (basalt-testing)
 packages/basalt-voice-piper/ spoken answers: the Piper text-to-speech program (piper1-gpl, GPL-3.0-or-later) for the CPU (basalt-testing)

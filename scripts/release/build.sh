@@ -10,7 +10,7 @@
 #
 # Packages: scripts/build-rpms.sh (basalt-release, basalt-nonfree-release, -logos, -snapshots,
 # -security, -prompt, -models, -assistant, -agent, -resolver, -ledger, -gate, -installer),
-# basalt-llm, swayfx (the desktop session's compositor), and the data
+# basalt-llm, scenefx and swayfx (the desktop session's compositor), and the data
 # packages basalt-knowledge and basalt-vsm-planner (BASALT_ARTIFACTS_DIR or
 # BASALT_ARTIFACTS_URL, see scripts/data-package.sh).
 #
@@ -31,6 +31,7 @@ commit="$(git -C "$REPO_ROOT" rev-parse HEAD)" || die "not a git checkout"
 rm -rf "$RPM_DIR"
 "$REPO_ROOT/scripts/build-rpms.sh"
 "$REPO_ROOT/packages/basalt-llm/build.sh"
+"$REPO_ROOT/packages/scenefx/build.sh"
 "$REPO_ROOT/packages/swayfx/build.sh"
 "$REPO_ROOT/scripts/data-package.sh" basalt-knowledge
 "$REPO_ROOT/scripts/data-package.sh" basalt-vsm-planner
