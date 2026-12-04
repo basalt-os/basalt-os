@@ -141,7 +141,7 @@ type opts struct {
 // valueOpts are the options of basalt channels and basalt __source that
 // take a value (kept in opts.kv).
 var valueOpts = map[string]bool{"--consent": true, "--repo-url": true, "--baseurl": true, "--key-url": true, "--name": true,
-	"--expect": true, "--description-hex": true, "--until": true,
+	"--expect": true, "--description-hex": true, "--until": true, "--role": true, "--manual-below": true,
 	"--id": true, "--options": true, "--url-type": true, "--url": true, "--fingerprint": true, "--repo-gpgcheck": true, "--catalog": true, "--group": true}
 
 func parse(argv []string) (opts, error) {
@@ -397,6 +397,12 @@ func (a *app) keep(p *proposal.Proposal) *proposal.Proposal {
 	}
 	if old := a.store.FindOpen(p.Key); old != nil {
 		p.ID, p.Created, p.Seen = old.ID, old.Created, old.Seen+1
+	}
+	// Every snapshot rollback, delete and update undo, whatever diagnosis
+	// or request made it, takes the one path (prepareSnapshots).
+	if err := a.prepareProposal(context.Background(), p); err != nil {
+		a.saveErr = err
+		return p
 	}
 	for i := range p.Decisions {
 		p.Decisions[i] = a.layer.Record(p.Decisions[i], "propose "+p.ID+" (cli)")
@@ -705,6 +711,10 @@ func (a *app) confirm(ctx context.Context) error {
 		Report: p.Report + " Confirmed as root: " + hints[0].Reason + ".", Facts: confirmedFacts(p),
 		Evidence: append(append([]string{}, p.Evidence...), evidence...),
 		Extra:    map[string]string{"confirms": p.ID, "origin": p.Source}}
+	if err := a.prepareProposal(ctx, q); err != nil {
+		_, _ = a.audit.Append("refuse", "hint "+p.ID+" not confirmed: "+err.Error(), map[string]any{"proposal": p.ID})
+		return fmt.Errorf("hint of %s not confirmed: %w", p.ID, err)
+	}
 	if err := a.store.Save(q); err != nil {
 		return err
 	}
@@ -779,6 +789,10 @@ func (a *app) snapshots(ctx context.Context) error {
 		return a.snapshotsGuard(ctx)
 	case "keep-booted":
 		return a.snapshotsKeepBooted(ctx)
+	case "measure":
+		return a.snapshotsMeasure(ctx)
+	case "keep-migrate":
+		return a.snapshotsKeepMigrate(ctx)
 	case "list":
 		view := a.env.SnapshotsView(ctx)
 		if view.Unread != "" {
@@ -879,6 +893,9 @@ func (a *app) snapshots(ctx context.Context) error {
 		p := a.keep(report.FromRollback("cli", plan, why, before))
 		if !a.root {
 			return a.present(ctx, p)
+		}
+		if err := a.storeErr(); err != nil {
+			return err
 		}
 		if a.o.yes && a.o.confirm == "" {
 			// Non-interactive: store it and print the id and the code to

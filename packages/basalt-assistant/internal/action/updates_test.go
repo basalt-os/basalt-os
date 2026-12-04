@@ -124,7 +124,7 @@ func TestUpdateRollbackValidator(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmds, _ := a.Commands()
-	if len(cmds) != 1 || cmds[0].String() != "basalt-rollback --yes 42" {
+	if len(cmds) != 2 || cmds[0].String() != "basalt snapshots guard --idle" || cmds[1].String() != "basalt-rollback --yes 42" {
 		t.Errorf("%v", cmds)
 	}
 	if !NeedsRootView(UpdateRollback) {

@@ -28,6 +28,7 @@ type btrfsFake struct {
 	running, deflt string
 	subvols        string
 	uuid           map[string]string
+	snapperList    string // snapper --csvout list --columns number,cleanup,userdata
 }
 
 func (f *btrfsFake) Read(ctx context.Context, argv ...string) runner.Result {
@@ -40,6 +41,12 @@ func (f *btrfsFake) Read(ctx context.Context, argv ...string) runner.Result {
 		return runner.Result{Out: "ID " + f.deflt + " gen 1 top level 5 path x\n"}
 	case "btrfs inspect-internal rootid /":
 		return runner.Result{Out: f.running + "\n"}
+	}
+	if strings.HasPrefix(c, "snapper --no-dbus -c root --csvout list --columns number,cleanup,userdata") {
+		return runner.Result{Out: f.snapperList}
+	}
+	if strings.HasPrefix(c, "snapper -c root modify ") {
+		return runner.Result{}
 	}
 	if strings.HasPrefix(c, "btrfs subvolume show ") {
 		n := filepath.Base(filepath.Dir(strings.TrimPrefix(c, "btrfs subvolume show ")))
@@ -77,7 +84,7 @@ func snapApp(t *testing.T, argv []string, f *btrfsFake, n int) (*app, *bytes.Buf
 			t.Fatal(err)
 		}
 		// Every snapshot has the modules of kernel 6.0.0 (on the fake /boot).
-		_ = os.MkdirAll(filepath.Join(sd, fmt.Sprint(i), "snapshot/usr/lib/modules/6.0.0"), 0o755)
+		completeModules(t, filepath.Join(sd, fmt.Sprint(i), "snapshot"), "6.0.0")
 		fmt.Fprintf(&sub, "ID %d gen 1 top level 258 path .snapshots/%d/snapshot\n", 300+i, i)
 	}
 	f.subvols = sub.String()
@@ -105,9 +112,23 @@ const goodMountinfo = `22 1 0:30 /root / rw shared:1 - btrfs /dev/mapper/luks-a 
 23 22 252:2 / /boot rw shared:2 - ext4 /dev/vda2 rw
 24 22 0:30 /var_log /var/log rw shared:3 - btrfs /dev/mapper/luks-a rw,subvol=/var_log`
 
+// completeModules writes a complete modules tree for kernel k in root.
+func completeModules(t *testing.T, root, k string) {
+	t.Helper()
+	d := filepath.Join(root, "usr/lib/modules", k)
+	if err := os.MkdirAll(filepath.Join(d, "kernel"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(d, "modules.dep"), []byte("kernel/drivers/x.ko.xz:\n"), 0o644)
+}
+
 func withSnapSystem(t *testing.T) {
 	t.Helper()
 	oldFS, oldSnapper, oldShared, oldBusy, oldMI, oldCmd, oldLim, oldBoot := rootFSType, snapperConfigured, snapShared, transactionBusy, procMountinfo, procCmdline, snapperLimits, diag.SafetyPaths.Boot
+	oldPending, oldRelabel, oldNv := pendingChange, relabelMounts, nvidiaSnapshot
+	pendingChange = func(context.Context, *app) string { return "" }
+	relabelMounts = func(string) []string { return nil }
+	nvidiaSnapshot = func() string { return "" }
 	rootFSType = func() string { return "btrfs" }
 	snapperConfigured = func() bool { return true }
 	shared := t.TempDir()
@@ -123,6 +144,7 @@ func withSnapSystem(t *testing.T) {
 	diag.SafetyPaths.Boot = boot
 	t.Cleanup(func() {
 		rootFSType, snapperConfigured, snapShared, transactionBusy, procMountinfo, procCmdline, snapperLimits, diag.SafetyPaths.Boot = oldFS, oldSnapper, oldShared, oldBusy, oldMI, oldCmd, oldLim, oldBoot
+		pendingChange, relabelMounts, nvidiaSnapshot = oldPending, oldRelabel, oldNv
 	})
 }
 

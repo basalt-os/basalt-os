@@ -161,6 +161,9 @@ func (a *app) updates(ctx context.Context) error {
 		return ap.RunAfter(ctx, p)
 	case "rollback":
 		r := updates.Build(ctx, s)
+		if r.Undo == nil && r.UndoGone != "" {
+			return errors.New(r.UndoGone)
+		}
 		if r.Undo == nil {
 			return errors.New("no update with a snapshot from before it is known on this system: nothing to undo here (basalt snapshots lists every snapshot)")
 		}

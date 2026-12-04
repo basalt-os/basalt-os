@@ -15,7 +15,12 @@ func TestSnapshotCreate(t *testing.T) {
 			t.Errorf("%q refused: %v", d, err)
 			continue
 		}
-		argv := cmds[0].Argv
+		// The guard first (the limit of snapshots taken by hand, checked
+		// when it is applied), then snapper.
+		if g := cmds[0].Argv; len(cmds) != 2 || strings.Join(g[:3], " ") != "basalt snapshots guard" || !strings.Contains(strings.Join(g, " "), "--manual-below 10") {
+			t.Errorf("guard %q", g)
+		}
+		argv := cmds[len(cmds)-1].Argv
 		// The description is one argument, last, after -d: never parsed
 		// as an option or through a shell.
 		if argv[0] != "snapper" || argv[len(argv)-2] != "-d" || argv[len(argv)-1] != d {

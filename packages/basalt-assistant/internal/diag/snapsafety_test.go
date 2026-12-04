@@ -26,8 +26,10 @@ func TestPlanKernels(t *testing.T) {
 		t.Fatalf("refusal: %+v %q", kp, kp.Refusal())
 	}
 	// Two of them in the root: the newest (numerically: 7.10 after 7.2).
-	_ = os.MkdirAll(filepath.Join(root, "usr/lib/modules/7.2.8-200.fc44.x86_64"), 0o755)
-	_ = os.MkdirAll(filepath.Join(root, "usr/lib/modules/7.10.1-200.fc44.x86_64/kernel"), 0o755)
+	for _, k := range []string{"7.2.8-200.fc44.x86_64", "7.10.1-200.fc44.x86_64"} {
+		_ = os.MkdirAll(filepath.Join(root, "usr/lib/modules", k, "kernel"), 0o755)
+		_ = os.WriteFile(filepath.Join(root, "usr/lib/modules", k, "modules.dep"), []byte("kernel/x.ko.xz:\n"), 0o644)
+	}
 	if kp = PlanKernels(root, true); kp.Use != "7.10.1-200.fc44.x86_64" || !kp.NvidiaMissing {
 		t.Fatalf("use: %+v", kp)
 	}

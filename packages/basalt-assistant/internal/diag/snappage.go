@@ -88,6 +88,12 @@ type PageEntry struct {
 	// Exclusive is the space only this entry's snapshots hold, in bytes;
 	// -1 when it is not measured.
 	Exclusive int64 `json:"exclusive_bytes"`
+	// MeasuredBytes: what "measure space" found only this entry's
+	// snapshots hold (nil when not measured).
+	MeasuredBytes *int64 `json:"measured_bytes,omitempty"`
+	// OldRelease: the entry holds a whole older release of the system
+	// (its os-release VERSION_ID, e.g. "43"), kept after a release upgrade.
+	OldRelease string `json:"old_release,omitempty"`
 }
 
 // Space is what the snapshots hold.
@@ -98,6 +104,28 @@ type Space struct {
 	State string `json:"state"`
 	Total int64  `json:"total_bytes"`
 	Note  string `json:"note,omitempty"`
+	// FreeBytes and SizeBytes: the root file system's free space and size
+	// (statfs, readable by anyone), shown even when sizes are not.
+	FreeBytes int64 `json:"free_bytes,omitempty"`
+	SizeBytes int64 `json:"size_bytes,omitempty"`
+	// Measured: the last "measure space" (btrfs filesystem du of the kept
+	// snapshots, without quotas), when there was one.
+	Measured *SpaceMeasure `json:"measured,omitempty"`
+}
+
+// SpaceMeasure is one bounded measurement of what the kept snapshots hold
+// (basalt snapshots measure). Partial: it stopped at its time limit.
+type SpaceMeasure struct {
+	Time    time.Time     `json:"time"`
+	Partial bool          `json:"partial,omitempty"`
+	Bytes   map[int]int64 `json:"bytes"` // exclusive bytes by snapshot number
+}
+
+// Notice is a line of /var/log/basalt/snapshots.log (what basalt-rollback
+// and its units did on their own: a boot entry changed, a relabel failed).
+type Notice struct {
+	Time time.Time `json:"time"`
+	Text string    `json:"text"`
 }
 
 // Page is the page report.
@@ -147,8 +175,10 @@ type Page struct {
 	// false when the list changed since (sizes and summaries of new
 	// snapshots follow at the next refresh).
 	Cached bool `json:"cached,omitempty"`
-	Fresh  bool `json:"fresh"`
-	Keep   int  `json:"keep_newest"`
+	// Notices: recent lines of /var/log/basalt/snapshots.log.
+	Notices []Notice `json:"notices,omitempty"`
+	Fresh   bool     `json:"fresh"`
+	Keep    int      `json:"keep_newest"`
 }
 
 // CleanupPlan is what a cleanup deletes and frees.

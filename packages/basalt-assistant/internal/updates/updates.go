@@ -88,21 +88,24 @@ type Undo struct {
 
 // Report is `basalt updates --json`.
 type Report struct {
-	Checked     string         `json:"checked,omitempty"` // when the metadata was last refreshed (RFC 3339)
-	Updates     []Update       `json:"updates"`
-	Counts      map[string]int `json:"counts"`
-	Download    int64          `json:"download_size"`
-	Restart     Restart        `json:"restart"`
-	Running     *Running       `json:"running,omitempty"`
-	Pending     string         `json:"pending,omitempty"` // a stored update proposal waiting for a decision
-	History     []History      `json:"history"`
-	Undo        *Undo          `json:"undo,omitempty"`
-	AutoSecure  bool           `json:"auto_security"`
-	AutoNote    string         `json:"auto_security_note"`
-	Errors      []string       `json:"errors,omitempty"`
-	CacheOnly   bool           `json:"cache_only"`
-	Kernel      string         `json:"kernel,omitempty"`
-	CheckedNote string         `json:"checked_note,omitempty"`
+	Checked  string         `json:"checked,omitempty"` // when the metadata was last refreshed (RFC 3339)
+	Updates  []Update       `json:"updates"`
+	Counts   map[string]int `json:"counts"`
+	Download int64          `json:"download_size"`
+	Restart  Restart        `json:"restart"`
+	Running  *Running       `json:"running,omitempty"`
+	Pending  string         `json:"pending,omitempty"` // a stored update proposal waiting for a decision
+	History  []History      `json:"history"`
+	Undo     *Undo          `json:"undo,omitempty"`
+	// UndoGone says why the last update cannot be undone when its "pre"
+	// snapshot is gone (an older update is never offered in its place).
+	UndoGone    string   `json:"undo_gone,omitempty"`
+	AutoSecure  bool     `json:"auto_security"`
+	AutoNote    string   `json:"auto_security_note"`
+	Errors      []string `json:"errors,omitempty"`
+	CacheOnly   bool     `json:"cache_only"`
+	Kernel      string   `json:"kernel,omitempty"`
+	CheckedNote string   `json:"checked_note,omitempty"`
 	// Offline: installing all of them replaces core parts of the system,
 	// so they install at the next start (OfflineSecurity: the security
 	// ones only). Core names the core packages among them.
@@ -414,7 +417,7 @@ func fromAudit(path string) ([]applied, bool) {
 // else the stored proposals), newest first, the update being applied, a
 // stored update waiting for a decision, and the last update that can
 // still be undone.
-func history(s Sys) ([]History, *Running, string, *Undo) {
+func history(s Sys) ([]History, *Running, string, *Undo, string) {
 	ps, _ := s.Store.List("")
 	var run *Running
 	pending := ""
@@ -489,6 +492,10 @@ func history(s Sys) ([]History, *Running, string, *Undo) {
 	}
 	hs := scheduled
 	var undo *Undo
+	// Only the newest update that was not undone can be undone: when the
+	// snapshot taken before it is gone, an older update's snapshot would
+	// undo more than the person asked for (both updates), silently.
+	newest, gone := false, ""
 	for _, d := range done {
 		k, a, _ := IsUpdate(&proposal.Proposal{Actions: d.acts})
 		h := History{Proposal: d.id, Kind: k, OK: d.ok, Time: d.time.UTC().Format(time.RFC3339), Status: map[bool]string{true: proposal.Applied, false: proposal.Failed}[d.ok]}
@@ -503,8 +510,17 @@ func history(s Sys) ([]History, *Running, string, *Undo) {
 			h.Count, _ = strconv.Atoi(a.Params["count"])
 			if undone[strconv.Itoa(h.PreSnapshot)] {
 				h.Status = "undone"
-			} else if undo == nil && h.PreSnapshot > 0 && preExists(s, h.PreSnapshot) {
-				undo = &Undo{Proposal: d.id, Snapshot: h.PreSnapshot, Time: h.Time, Count: h.Count}
+			} else if !newest {
+				newest = true
+				switch {
+				case h.PreSnapshot > 0 && preExists(s, h.PreSnapshot):
+					undo = &Undo{Proposal: d.id, Snapshot: h.PreSnapshot, Time: h.Time, Count: h.Count}
+				case h.PreSnapshot > 0:
+					gone = fmt.Sprintf("the snapshot taken before the last update (%s, %s), number %d, no longer exists: that update can no longer be undone",
+						d.id, h.Time, h.PreSnapshot)
+				default:
+					gone = fmt.Sprintf("no snapshot was taken before the last update (%s, %s): it cannot be undone", d.id, h.Time)
+				}
 			}
 		} else {
 			h.Snapshot, _ = strconv.Atoi(a.Params["snapshot"])
@@ -515,7 +531,7 @@ func history(s Sys) ([]History, *Running, string, *Undo) {
 			break
 		}
 	}
-	return hs, run, pending, undo
+	return hs, run, pending, undo, gone
 }
 
 // ReadCache reads the last check's result (empty when there is none).
@@ -590,11 +606,11 @@ func Build(ctx context.Context, s Sys) Report {
 func Progress(ctx context.Context, s Sys) Report {
 	c := ReadCache(s)
 	r := Report{Counts: map[string]int{}, Updates: []Update{}, History: []History{}, Checked: c.Checked}
-	hs, run, pending, undo := history(s)
+	hs, run, pending, undo, gone := history(s)
 	if hs != nil {
 		r.History = hs
 	}
-	r.Running, r.Pending, r.Undo = run, pending, undo
+	r.Running, r.Pending, r.Undo, r.UndoGone = run, pending, undo, gone
 	for _, h := range r.History {
 		if h.Status == proposal.Scheduled {
 			r.Scheduled = h.Proposal

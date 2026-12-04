@@ -11,7 +11,9 @@ StartLimitBurst=6
 [Service]
 # Settings, Snapshots: %i is "list" (basalt snapshots refresh: sizes from
 # btrfs quota groups, the package summaries of each transaction, the
-# running and default snapshots), "packages-N" or "files-N" (what differs
+# running and default snapshots), "space" (basalt snapshots measure: what
+# the kept snapshots hold, btrfs filesystem du once, at most 8 minutes;
+# quotas stay off), "packages-N" or "files-N" (what differs
 # between snapshot N and the system now). Written for the desktop, so that
 # it never runs rpm, btrfs or snapper itself. Changes nothing.
 # SELinux: basalt_apply_t.

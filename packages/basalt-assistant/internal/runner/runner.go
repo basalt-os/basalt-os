@@ -30,6 +30,10 @@ const MutationGrace = 10 * time.Second
 type Command struct {
 	Argv        []string `json:"argv"`
 	Description string   `json:"description,omitempty"`
+	// Step names what the command is for, whatever its position among the
+	// action's commands ("guard", "rollback", "delete", ...): the desktop
+	// words each step by it. "" when the action does not name its steps.
+	Step string `json:"step,omitempty"`
 	// AfterRecord: run only once the apply's result is recorded (a
 	// restart that ends the apply itself). Shown like any other command.
 	AfterRecord bool `json:"-"`

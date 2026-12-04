@@ -146,7 +146,7 @@ type Action struct {
 // are hints until the root command line confirms the snapshot
 // (`basalt confirm ID`).
 func NeedsRootView(kind string) bool {
-	return kind == FileRestore || kind == SnapshotRollback || kind == UpdateRollback
+	return kind == FileRestore || kind == SnapshotRollback || kind == UpdateRollback || kind == SnapshotDelete
 }
 
 // AnyNeedsRootView reports a list with such an action.
@@ -368,6 +368,9 @@ func (a Action) Validate() error {
 		if err := CheckSnapshotDescription(p["description"]); err != nil {
 			return err
 		}
+		if u := p["until"]; u != "" && !reUnix.MatchString(u) {
+			return fmt.Errorf("until %q", u)
+		}
 	case JournalVacuum:
 		if !reSize.MatchString(p["size"]) {
 			return fmt.Errorf("size %q (use e.g. 200M)", p["size"])
@@ -425,6 +428,9 @@ func (a Action) Validate() error {
 		}
 	case UpdateRollback:
 		if _, err := snapNum(p["snapshot"]); err != nil {
+			return err
+		}
+		if err := snapGuardParams(SnapshotRollback, p); err != nil {
 			return err
 		}
 		if !reProp.MatchString(p["proposal"]) {
@@ -525,25 +531,25 @@ func (a Action) Commands() ([]runner.Command, error) {
 			argv = append(argv, "--kernel", p["kernel"])
 			desc += ", starting kernel " + p["kernel"]
 		}
-		if p["relabel"] == "yes" {
-			argv = append(argv, "--relabel")
+		if p["relabel"] != "" {
+			argv = append(argv, "--relabel", p["relabel"])
 		}
-		return append(snapGuard(p), runner.Command{Argv: append(argv, p["snapshot"]), Description: desc}), nil
+		return append(snapGuard(a.Kind, p), runner.Command{Argv: append(argv, p["snapshot"]), Description: desc, Step: "rollback"}), nil
 	case SnapshotDelete:
-		cmds := append(snapGuard(p), runner.Command{Argv: []string{"snapper", "-c", "root", "delete", p["snapshot"]},
-			Description: "delete snapshot " + p["snapshot"] + " and free the space only it holds"})
+		cmds := append(snapGuard(a.Kind, p), runner.Command{Argv: []string{"snapper", "-c", "root", "delete", p["snapshot"]},
+			Description: "delete snapshot " + p["snapshot"] + " and free the space only it holds", Step: "delete"})
 		if p["role"] == "driver" {
 			// basalt-nvidia remembers this snapshot as the way back from the
 			// driver: it forgets it, so nothing points at a missing snapshot.
 			cmds = append(cmds, runner.Command{Argv: []string{"basalt-nvidia", "forget-snapshot", p["snapshot"]},
-				Description: "the NVIDIA driver no longer offers a rollback to snapshot " + p["snapshot"]})
+				Description: "the NVIDIA driver no longer offers a rollback to snapshot " + p["snapshot"], Step: "forget"})
 		}
 		return cmds, nil
 	case SnapshotCreate:
 		// No cleanup algorithm: snapper never deletes it on its own; the
 		// person deletes it on the Snapshots page or with snapper.
-		return []runner.Command{{Argv: []string{"snapper", "-c", "root", "create", "-t", "single", "--userdata", "basalt=manual",
-			"-d", p["description"]}, Description: "take a snapshot of the system now: " + p["description"]}}, nil
+		return append(snapGuard(a.Kind, p), runner.Command{Argv: []string{"snapper", "-c", "root", "create", "-t", "single", "--userdata", "basalt=manual",
+			"-d", p["description"]}, Description: "take a snapshot of the system now: " + p["description"], Step: "create"}), nil
 	case JournalVacuum:
 		return []runner.Command{{Argv: []string{"journalctl", "--vacuum-size=" + p["size"]},
 			Description: "shrink archived journal files to " + p["size"]}}, nil
@@ -591,8 +597,16 @@ func (a Action) Commands() ([]runner.Command, error) {
 				Description: "install " + what + ", exactly the versions shown"},
 		}, nil
 	case UpdateRollback:
-		return []runner.Command{{Argv: []string{"basalt-rollback", "--yes", p["snapshot"]},
-			Description: "undo the update " + p["proposal"] + ": make snapshot " + p["snapshot"] + ", taken just before it, the root at the next boot (your files untouched)"}}, nil
+		argv := []string{"basalt-rollback", "--yes"}
+		if p["kernel"] != "" {
+			argv = append(argv, "--kernel", p["kernel"])
+		}
+		if p["relabel"] != "" {
+			argv = append(argv, "--relabel", p["relabel"])
+		}
+		return append(snapGuard(a.Kind, p), runner.Command{Argv: append(argv, p["snapshot"]),
+			Description: "undo the update " + p["proposal"] + ": make snapshot " + p["snapshot"] + ", taken just before it, the root at the next boot (your files untouched)",
+			Step:        "rollback"}), nil
 	case RepoEnable, RepoDisable:
 		var out []runner.Command
 		if p["definition"] == "install" {
@@ -1024,6 +1038,8 @@ var (
 	reKernelRel = regexp.MustCompile(`^[0-9][0-9A-Za-z._+-]{0,100}$`)
 )
 
+var reRelabel = regexp.MustCompile(`^/(var|srv)(/[A-Za-z0-9._+@-]+)*(:/(var|srv)(/[A-Za-z0-9._+@-]+)*)*$`)
+
 func snapGuardParams(kind string, p map[string]string) error {
 	if id := p["id"]; id != "" {
 		m := reSnapID.FindStringSubmatch(id)
@@ -1038,34 +1054,67 @@ func snapGuardParams(kind string, p map[string]string) error {
 		if k := p["kernel"]; k != "" && !reKernelRel.MatchString(k) {
 			return fmt.Errorf("kernel %q is not a kernel release", k)
 		}
-		if r := p["relabel"]; r != "" && r != "yes" {
-			return fmt.Errorf("relabel %q", r)
+		if r := p["relabel"]; r != "" && (!reRelabel.MatchString(r) || strings.Contains(r, "..")) {
+			return fmt.Errorf("relabel %q: data volumes under /var or /srv, separated by colons", r)
 		}
 	}
 	if kind == SnapshotDelete {
-		if r := p["role"]; r != "" && r != "undo" && r != "driver" {
+		if r := p["role"]; r != "" && r != "undo" && r != "driver" && r != "unfinished" {
 			return fmt.Errorf("role %q", r)
 		}
 	}
 	return nil
 }
 
-// snapGuard is the step before a rollback or delete the Snapshots page
-// stored: basalt snapshots guard checks, when the proposal is applied,
-// that nothing changes the installed system, that the proposal has not
-// expired and that the snapshot is still the one it names.
-func snapGuard(p map[string]string) []runner.Command {
-	if p["id"] == "" && p["until"] == "" {
-		return nil
-	}
+// ManualLimit is how many snapshots taken by hand may exist at a time.
+const ManualLimit = 10
+
+// IdentityRequired are the kinds a stored proposal must name by identity
+// and expiry: whatever made the proposal (Settings, the command line, a
+// diagnosis, an MCP client through basalt confirm), they pass the guard.
+func IdentityRequired(kind string) bool {
+	return kind == SnapshotRollback || kind == SnapshotDelete || kind == UpdateRollback
+}
+
+// ErrNoIdentity: a rollback or delete stored without the snapshot's
+// identity (an older version stored it): it is never applied.
+var ErrNoIdentity = errors.New("stored without the snapshot's identity and expiry (by an older version): nothing was changed; ask again")
+
+// snapGuard is the first step of every snapshot rollback, delete and
+// update undo, and of a snapshot taken by hand: basalt snapshots guard
+// checks, when the proposal is applied, that nothing changes the installed
+// system (a package transaction, an update prepared for the next start),
+// that the proposal has not expired, that the snapshot is still the one it
+// names and still has the role it had (a delete), and that fewer than
+// ManualLimit snapshots taken by hand exist (a create).
+func snapGuard(kind string, p map[string]string) []runner.Command {
 	argv := []string{"basalt", "snapshots", "guard", "--idle"}
 	if p["until"] != "" {
 		argv = append(argv, "--until", p["until"])
 	}
-	if p["id"] != "" {
-		argv = append(argv, "--id", p["id"])
+	desc := ""
+	switch kind {
+	case SnapshotCreate:
+		argv = append(argv, "--manual-below", strconv.Itoa(ManualLimit))
+		desc = fmt.Sprintf("check that the request has not expired, fewer than %d snapshots taken by hand exist, and no package change is running", ManualLimit)
+	case SnapshotDelete:
+		role := p["role"]
+		if role == "" {
+			role = "none"
+		}
+		// A preview (not stored yet) has no identity: proposal.Validate
+		// never stores or applies one without it.
+		if p["id"] != "" {
+			argv = append(argv, "--id", p["id"], "--role", role)
+		}
+		desc = "check that snapshot " + p["snapshot"] + " is still the one shown, with the same role, the request has not expired, and no package change is running"
+	default:
+		if p["id"] != "" {
+			argv = append(argv, "--id", p["id"])
+		}
+		desc = "check that snapshot " + p["snapshot"] + " is still the one shown, the request has not expired, and no package change is running"
 	}
-	return []runner.Command{{Argv: argv, Description: "check that snapshot " + p["snapshot"] + " is still the one shown, the request has not expired, and no package change is running"}}
+	return []runner.Command{{Argv: argv, Description: desc, Step: "guard"}}
 }
 
 // NewManualSnapshot finds, in `snapper --csvout list --columns

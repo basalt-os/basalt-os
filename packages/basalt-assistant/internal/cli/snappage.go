@@ -120,10 +120,33 @@ func (a *app) protectedSnapshots(snaps []diag.Snapshot) map[int]string {
 	if lastUpdate > 0 && !hasRole(out, "undo") {
 		out[lastUpdate] = "undo"
 	}
+	// basalt-nvidia records the snapshot its rollback returns to.
+	if n, err := strconv.Atoi(nvidiaSnapshot()); err == nil && n > 0 && !hasRole(out, "driver") {
+		for _, s := range snaps {
+			if s.Number == n {
+				out[n] = "driver"
+			}
+		}
+	}
 	if lastDriver > 0 && !hasRole(out, "driver") {
 		out[lastDriver] = "driver"
 	}
 	return out
+}
+
+// nvidiaSnapshot is the snapshot basalt-nvidia's state names as the way
+// back from the driver ("" when none; variable for tests).
+var nvidiaSnapshot = func() string {
+	b, err := os.ReadFile(diag.SafetyPaths.NvidiaState)
+	if err != nil {
+		return ""
+	}
+	for _, l := range strings.Split(string(b), "\n") {
+		if v, ok := strings.CutPrefix(l, "snapshot="); ok {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
 }
 
 func hasRole(m map[int]string, role string) bool {
@@ -176,6 +199,8 @@ func (a *app) buildPage(ctx context.Context) diag.Page {
 	p := diag.BuildPage(diag.PageInput{Snaps: snaps, Subvols: a.env.Subvols(ctx), Sizes: &q, Booted: diag.BootedSnapshot(procCmdline()),
 		Now: time.Now(), Summaries: sums, Protected: a.protectedSnapshots(snaps)})
 	decorate(&p)
+	a.markOldReleases(&p)
+	applyMeasure(&p, a.readMeasure())
 	return p
 }
 
@@ -227,6 +252,10 @@ func decorate(p *diag.Page) {
 	if n, i := snapperLimits(); n != "" {
 		p.NumberLimit, p.ImportantLimit = n, i
 	}
+	if size, free := statfsRoot(); size > 0 {
+		p.Space.SizeBytes, p.Space.FreeBytes = size, free
+	}
+	p.Notices = readNotices(time.Now())
 }
 
 // writePage caches the page for root and publishes the administrators'
@@ -348,6 +377,15 @@ func rebuildPage(snaps []diag.Snapshot, cached diag.Page, haveCache bool, protec
 	if haveCache {
 		p.Time = cached.Time
 		p.Space.Note = cached.Space.Note
+		// What root measured and read in the snapshots stays with them.
+		applyMeasure(&p, cached.Space.Measured)
+		old := map[int]string{}
+		for _, e := range cached.Entries {
+			old[e.Number] = e.OldRelease
+		}
+		for i := range p.Entries {
+			p.Entries[i].OldRelease = old[p.Entries[i].Number]
+		}
 		if !same {
 			// New snapshots have no size yet: the total and the cleanup's
 			// space are those of the measured ones.
@@ -478,11 +516,13 @@ var fileViewPrefixes = []string{"/usr/", "/etc/", "/opt/", "/boot/"}
 func FilterFiles(fc diag.FileChanges) diag.FileChanges {
 	out := diag.FileChanges{Total: fc.Total, Cap: fc.Cap, Error: fc.Error, Lines: []string{}}
 	for _, l := range fc.Lines {
-		f := strings.Fields(l)
-		if len(f) < 2 {
+		// The path is everything after the flags column, spaces included:
+		// "+..... /root/a /etc/x" is one file under /root.
+		_, path, ok := strings.Cut(strings.TrimSpace(l), " ")
+		if !ok {
 			continue
 		}
-		path := f[len(f)-1]
+		path = strings.TrimLeft(path, " \t")
 		for _, p := range fileViewPrefixes {
 			if strings.HasPrefix(path, p) {
 				out.Lines = append(out.Lines, l)
@@ -732,61 +772,13 @@ func (a *app) proposeRollback(ctx context.Context) (*proposal.Proposal, error) {
 	if err != nil || n <= 0 || strconv.Itoa(n) != a.o.args[3] {
 		return nil, fmt.Errorf("%q is not a snapshot number", a.o.args[3])
 	}
-	pg, err := a.currentPage(ctx)
+	acts, prep, err := a.prepareSnapshots(ctx, []action.Action{{Kind: action.SnapshotRollback, Params: map[string]string{"snapshot": strconv.Itoa(n)}}})
 	if err != nil {
 		return nil, err
 	}
-	if err := changeAllowed(pg, "roll back"); err != nil {
-		return nil, err
-	}
-	s, ok := a.snapshotExists(ctx, n)
-	if !ok {
-		return nil, fmt.Errorf("no snapshot %d", n)
-	}
-	if s.Type == "post" {
-		return nil, fmt.Errorf("snapshot %d is the state after a change: roll back to the state before it, its pair %d", n, s.Pre)
-	}
-	for _, e := range pg.Entries {
-		if e.Number == n && e.Unfinished {
-			return nil, fmt.Errorf("snapshot %d was taken before a software change that never finished: rolling back to it is not offered", n)
-		}
-	}
-	root := filepath.Join(a.env.SnapshotDir, strconv.Itoa(n), "snapshot")
-	kp := diag.PlanKernels(root, diag.NvidiaInUse())
-	if why := kp.Refusal(); why != "" {
-		return nil, fmt.Errorf("snapshot %d cannot be started: %s", n, why)
-	}
-	id, err := a.identity(ctx, n)
-	if err != nil {
-		return nil, err
-	}
-	params := map[string]string{"snapshot": strconv.Itoa(n), "id": id, "kernel": kp.Use,
-		"until": strconv.FormatInt(time.Now().Add(destructiveTTL).Unix(), 10)}
-	relabel := false
-	if now, then := diag.PolicyDigest("/"), diag.PolicyDigest(root); now != "" && then != "" && now != then {
-		params["relabel"] = "yes"
-		relabel = true
-	}
+	s := prep.Target
 	plan := &diag.RollbackPlan{Target: s, Files: diag.FileDiff{Skipped: "not compared (Settings, Snapshots, Details shows the system files on request)"},
-		Actions: []action.Action{{Kind: action.SnapshotRollback, Params: params}}}
-	plan.Notes = []string{
-		"the system restarts into the state of that snapshot: the rollback takes effect at the next start",
-		fmt.Sprintf("it starts kernel %s, the newest kernel on /boot whose modules are in that snapshot", kp.Use),
-		etcGoesBack,
-	}
-	if kp.NvidiaMissing {
-		plan.Notes = append(plan.Notes, "that snapshot has no NVIDIA module for kernel "+kp.Use+": the computer may start without graphics acceleration "+
-			"(the open driver or a basic display), and the NVIDIA driver may need to be installed again from Settings, Additional drivers")
-	}
-	if dv := diag.DataVolumes(procMountinfo()); len(dv) > 0 {
-		plan.Notes = append(plan.Notes, "not rolled back, they stay as they are now: "+strings.Join(dv, ", ")+
-			"; data written by newer software (a database, containers) may not work with the older software")
-	}
-	if relabel {
-		plan.Notes = append(plan.Notes, "that snapshot has another SELinux policy: at the next start the data volumes (/var, /srv) are relabeled for it, "+
-			"which can make that start slower")
-	}
-	plan.Notes = append(plan.Notes, "a snapshot of the current state is kept, so this can be undone by rolling back to it")
+		Actions: acts, Notes: prep.Notes}
 	// What the rollback changes in packages: only a report measured just
 	// now (the desktop runs basalt-snapshots-report@packages-N first); an
 	// older one could tell something that is no longer true.
@@ -900,24 +892,17 @@ func roleWords(e diag.PageEntry) string {
 	return "a snapshot"
 }
 
-func (a *app) deleteActions(ctx context.Context, nums []int, role string) ([]action.Action, error) {
-	// Newest first: a post goes before its pre.
+// deleteActions are the snapshot.delete actions of nums, newest first (a
+// post before its pre), prepared (identities, expiry, roles).
+func (a *app) deleteActions(ctx context.Context, nums []int) ([]action.Action, error) {
 	sorted := append([]int(nil), nums...)
 	sort.Sort(sort.Reverse(sort.IntSlice(sorted)))
-	until := strconv.FormatInt(time.Now().Add(destructiveTTL).Unix(), 10)
 	acts := make([]action.Action, 0, len(sorted))
 	for _, n := range sorted {
-		id, err := a.identity(ctx, n)
-		if err != nil {
-			return nil, err
-		}
-		params := map[string]string{"snapshot": strconv.Itoa(n), "id": id, "until": until}
-		if role != "" {
-			params["role"] = role
-		}
-		acts = append(acts, action.Action{Kind: action.SnapshotDelete, Params: params})
+		acts = append(acts, action.Action{Kind: action.SnapshotDelete, Params: map[string]string{"snapshot": strconv.Itoa(n)}})
 	}
-	return acts, nil
+	acts, _, err := a.prepareSnapshots(ctx, acts)
+	return acts, err
 }
 
 func (a *app) proposeDelete(ctx context.Context) (*proposal.Proposal, error) {
@@ -939,7 +924,7 @@ func (a *app) proposeDelete(ctx context.Context) (*proposal.Proposal, error) {
 	if err != nil {
 		return nil, err
 	}
-	acts, err := a.deleteActions(ctx, nums, role)
+	acts, err := a.deleteActions(ctx, nums)
 	if err != nil {
 		return nil, err
 	}
@@ -1028,7 +1013,7 @@ func (a *app) proposeCleanup(ctx context.Context) (*proposal.Proposal, error) {
 	}
 	// Each delete names its snapshot's identity: when the proposal is
 	// applied, a number that now names another snapshot stops it.
-	acts, err := a.deleteActions(ctx, plan.Snapshots, "")
+	acts, err := a.deleteActions(ctx, plan.Snapshots)
 	if err != nil {
 		return nil, err
 	}
@@ -1062,18 +1047,22 @@ func (a *app) proposeCreate(ctx context.Context) (*proposal.Proposal, error) {
 	if pg.ReadOnly {
 		return nil, changeAllowed(pg, "")
 	}
-	if pg.Manual >= diag.ManualLimit {
+	if pg.Manual >= action.ManualLimit {
 		return nil, fmt.Errorf("there are already %d snapshots taken by hand, the most this system keeps: delete one first", pg.Manual)
 	}
 	return newSnapProposal("create:"+hex.EncodeToString(raw), fmt.Sprintf("take a snapshot of the system now: %s", desc),
 		"Requested from Settings, Snapshots. The snapshot is kept until it is deleted on the Snapshots page; neither a cleanup nor snapper's own cleanup deletes it.",
-		[]action.Action{{Kind: action.SnapshotCreate, Params: map[string]string{"description": desc}}}, 1)
+		[]action.Action{{Kind: action.SnapshotCreate, Params: map[string]string{"description": desc,
+			"until": strconv.FormatInt(time.Now().Add(destructiveTTL).Unix(), 10)}}}, 1)
 }
 
 // snapshotsGuard is `basalt snapshots guard [--idle] [--until UNIX] [--id
-// IDENTITY]`, the first step of a rollback or delete the Snapshots page
-// stored (action.snapGuard): it fails when a package change runs, the
-// proposal expired, or the number now names another snapshot.
+// IDENTITY] [--role ROLE|none] [--manual-below N]`, the first step of
+// every snapshot rollback, delete, update undo and snapshot taken by hand
+// (action.snapGuard): it fails when a package change runs or an update is
+// prepared for the next start, the proposal expired, the number now names
+// another snapshot, the snapshot's role changed, or the snapshots taken by
+// hand reached the limit.
 func (a *app) snapshotsGuard(ctx context.Context) error {
 	if !a.root {
 		return errors.New("the guard reads the snapshots as root")
@@ -1082,11 +1071,14 @@ func (a *app) snapshotsGuard(ctx context.Context) error {
 		if why := transactionBusy(); why != "" {
 			return errors.New(why + ": nothing was changed; try again after it ends")
 		}
+		if why := pendingChange(ctx, a); why != "" {
+			return errors.New(why + "; nothing was changed")
+		}
 	}
 	if u := a.o.kv["--until"]; u != "" {
 		t, err := strconv.ParseInt(u, 10, 64)
 		if err != nil || time.Now().Unix() > t {
-			return errors.New("this request expired: nothing was changed; ask again from Settings, Snapshots")
+			return errors.New("this request expired: nothing was changed; ask again")
 		}
 	}
 	if s := a.o.kv["--id"]; s != "" {
@@ -1097,6 +1089,34 @@ func (a *app) snapshotsGuard(ctx context.Context) error {
 		got, err := a.env.Identity(ctx, want.Number)
 		if err != nil || got != want {
 			return fmt.Errorf("snapshot %d is no longer the snapshot this request named: nothing was changed", want.Number)
+		}
+		if role := a.o.kv["--role"]; role != "" {
+			pg, err := a.currentPage(ctx)
+			if err != nil {
+				return err
+			}
+			now, err := deleteRoles(pg, []int{want.Number})
+			if err != nil {
+				return errors.New(err.Error() + ": nothing was changed")
+			}
+			if r := now[want.Number]; r != strings.TrimSuffix(role, "none") && !(r == "" && role == "none") {
+				return fmt.Errorf("snapshot %d now has another role (%s): nothing was changed; ask again", want.Number, orDash(r))
+			}
+		}
+	}
+	if lim := a.o.kv["--manual-below"]; lim != "" {
+		max, err := strconv.Atoi(lim)
+		if err != nil {
+			return fmt.Errorf("--manual-below %q", lim)
+		}
+		n := 0
+		for _, s := range a.env.Snapshots(ctx) {
+			if s.Userdata["basalt"] == "manual" {
+				n++
+			}
+		}
+		if n >= max {
+			return fmt.Errorf("there are already %d snapshots taken by hand, the most this system keeps: nothing was changed; delete one first", n)
 		}
 	}
 	return nil

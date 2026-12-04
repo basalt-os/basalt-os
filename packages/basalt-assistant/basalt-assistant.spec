@@ -180,6 +180,15 @@ fi
 %posttrans selinux
 %selinux_relabel_post -s %{selinuxtype}
 
+%posttrans
+# Systems set up before the basalt-keep roles: the snapshot "Undo the last
+# update" needs and the NVIDIA driver's rollback snapshot get their role and
+# leave snapper's number cleanup (idempotent; nothing is deleted). Not in a
+# chroot or an image build.
+if [ -d /run/systemd/system ] && ! systemd-detect-virt -q --chroot 2>/dev/null; then
+    %{_bindir}/basalt snapshots keep-migrate >/dev/null 2>&1 || :
+fi
+
 %files -f %{name}.lang
 %license licenses/LICENSE licenses/tui-kit.LICENSE licenses/nvidia-gpus.LICENSE licenses/NVIDIA-Driver-License-Agreement.txt
 %{_bindir}/basalt

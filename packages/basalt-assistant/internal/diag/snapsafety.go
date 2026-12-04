@@ -18,8 +18,6 @@ package diag
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"io"
 	"io/fs"
@@ -30,6 +28,8 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/runner"
 )
 
 // SafetyPaths are the files the checks read (tests point them elsewhere).
@@ -39,8 +39,13 @@ var SafetyPaths = struct {
 
 // BootKernel is a kernel on /boot as a rollback target sees it.
 type BootKernel struct {
-	Release   string `json:"release"`
-	Modules   bool   `json:"modules"`   // the target root has /usr/lib/modules/RELEASE
+	Release string `json:"release"`
+	// Modules: the target root has a complete modules tree for it
+	// (modules.dep and kernel/) with every module its own mounts need.
+	Modules bool `json:"modules"`
+	// Missing says what is missing when Modules is false and the target
+	// has its directory ("" otherwise).
+	Missing   string `json:"missing,omitempty"`
 	Initramfs bool   `json:"initramfs"` // /boot has its initramfs
 	Nvidia    bool   `json:"nvidia"`    // the target root has an NVIDIA module for it
 }
@@ -100,7 +105,8 @@ func PlanKernels(root string, nvidiaInUse bool) KernelPlan {
 		}
 		k := BootKernel{Release: rel}
 		if st, err := os.Stat(filepath.Join(root, "usr/lib/modules", rel)); err == nil && st.IsDir() {
-			k.Modules = true
+			k.Missing = ModulesProblem(root, rel)
+			k.Modules = k.Missing == ""
 			k.Nvidia = hasNvidiaModule(filepath.Join(root, "usr/lib/modules", rel))
 		}
 		if _, err := os.Stat(filepath.Join(SafetyPaths.Boot, "initramfs-"+rel+".img")); err == nil {
@@ -131,6 +137,9 @@ func (kp KernelPlan) Refusal() string {
 		if k.Modules && !k.Initramfs {
 			s += " (its initramfs is missing)"
 		}
+		if k.Missing != "" {
+			s += " (" + k.Missing + ")"
+		}
 		onBoot = append(onBoot, s)
 	}
 	have := "none"
@@ -141,6 +150,92 @@ func (kp KernelPlan) Refusal() string {
 		"the rolled-back system could not load the drivers for /boot/efi, an encrypted /home and other disks, and would start in emergency mode. "+
 		"Going back to it would need one of its kernels (%s) installed on /boot again first",
 		strings.Join(onBoot, ", "), have, have)
+}
+
+// NeededModules are the kernel modules a start of root needs from its
+// kernel: the file systems its fstab mounts at boot, and dm_crypt when its
+// crypttab opens a volume (basalt-rollback's needed_modules).
+func NeededModules(root string) []string {
+	set := map[string]bool{}
+	b, _ := os.ReadFile(filepath.Join(root, "etc/fstab"))
+	for _, l := range strings.Split(string(b), "\n") {
+		f := strings.Fields(l)
+		if len(f) < 3 || strings.HasPrefix(f[0], "#") {
+			continue
+		}
+		if len(f) >= 4 && regexp.MustCompile(`(^|,)noauto(,|$)`).MatchString(f[3]) {
+			continue
+		}
+		switch f[2] {
+		case "vfat", "ext4", "xfs", "btrfs", "f2fs", "exfat", "ntfs3":
+			set[f[2]] = true
+		case "ext2", "ext3":
+			set["ext4"] = true
+		}
+	}
+	c, _ := os.ReadFile(filepath.Join(root, "etc/crypttab"))
+	for _, l := range strings.Split(string(c), "\n") {
+		if t := strings.TrimSpace(l); t != "" && !strings.HasPrefix(t, "#") {
+			set["dm_crypt"] = true
+		}
+	}
+	var out []string
+	for m := range set {
+		out = append(out, m)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// moduleName is a module file's name as modprobe knows it.
+func moduleName(path string) string {
+	b := filepath.Base(path)
+	for _, ext := range []string{".xz", ".zst", ".gz"} {
+		b = strings.TrimSuffix(b, ext)
+	}
+	return strings.ReplaceAll(strings.TrimSuffix(b, ".ko"), "-", "_")
+}
+
+// ModulesProblem says why root's modules tree for kernel rel cannot start
+// it ("" when it can): modules.dep and kernel/ must be there (an empty or
+// partial directory is not a kernel), and each module NeededModules names
+// must be built in or present with the files it depends on.
+func ModulesProblem(root, rel string) string {
+	dir := filepath.Join(root, "usr/lib/modules", rel)
+	dep, err := os.ReadFile(filepath.Join(dir, "modules.dep"))
+	if st, serr := os.Stat(filepath.Join(dir, "kernel")); err != nil || len(dep) == 0 || serr != nil || !st.IsDir() {
+		return "its modules there are missing or incomplete"
+	}
+	builtin, _ := os.ReadFile(filepath.Join(dir, "modules.builtin"))
+	for _, m := range NeededModules(root) {
+		ok := false
+		for _, l := range strings.Split(string(builtin), "\n") {
+			if l != "" && moduleName(l) == m {
+				ok = true
+				break
+			}
+		}
+		for _, l := range strings.Split(string(dep), "\n") {
+			if ok {
+				break
+			}
+			mod, deps, found := strings.Cut(l, ":")
+			if !found || moduleName(mod) != m {
+				continue
+			}
+			ok = true
+			for _, f := range append([]string{mod}, strings.Fields(deps)...) {
+				if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
+					ok = false
+				}
+			}
+			break
+		}
+		if !ok {
+			return "no " + m + " module there, which its mounts need"
+		}
+	}
+	return ""
 }
 
 func hasNvidiaModule(dir string) bool {
@@ -316,20 +411,116 @@ func LayoutProblem(cmdline, mountinfo string) string {
 	return ""
 }
 
-// PolicyDigest is the SHA-256 of the loaded SELinux policy file of a root
-// ("" when there is none).
-func PolicyDigest(root string) string {
-	ms, _ := filepath.Glob(filepath.Join(root, "etc/selinux/targeted/policy/policy.*"))
-	if len(ms) == 0 {
-		return ""
+// selinuxType is the policy a root uses (SELINUXTYPE in its config).
+func selinuxType(root string) string {
+	if t := readKVFile(filepath.Join(root, "etc/selinux/config"))["SELINUXTYPE"]; t != "" && !strings.ContainsAny(t, "/.") {
+		return strings.TrimSpace(t)
 	}
-	sort.Strings(ms)
-	b, err := os.ReadFile(ms[len(ms)-1])
-	if err != nil {
-		return ""
+	return "targeted"
+}
+
+// fileContexts are the file context lines of root's policy (file_contexts,
+// .local and the path equivalences), whitespace normalized; ok is false
+// when root has none.
+func fileContexts(root string) (lines []string, ok bool) {
+	dir := filepath.Join(root, "etc/selinux", selinuxType(root), "contexts/files")
+	for _, name := range []string{"file_contexts", "file_contexts.local", "file_contexts.subs", "file_contexts.subs_dist"} {
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			continue
+		}
+		if name == "file_contexts" {
+			ok = true
+		}
+		for _, l := range strings.Split(string(b), "\n") {
+			if f := strings.Fields(l); len(f) > 0 && !strings.HasPrefix(f[0], "#") {
+				lines = append(lines, name+" "+strings.Join(f, " "))
+			}
+		}
 	}
-	sum := sha256.Sum256(b)
-	return hex.EncodeToString(sum[:])
+	return lines, ok
+}
+
+// literalPrefix is the part of a file context's path expression before its
+// first regular expression character.
+func literalPrefix(expr string) string {
+	if i := strings.IndexAny(expr, `.^$*+?()[]{}|\`); i >= 0 {
+		return expr[:i]
+	}
+	return expr
+}
+
+// contextsFor are the lines that can label files under mount point m: an
+// expression whose literal part is inside m, or that m is inside of.
+func contextsFor(lines []string, m string) []string {
+	var out []string
+	for _, l := range lines {
+		f := strings.Fields(l)
+		if len(f) < 2 {
+			continue
+		}
+		relevant := false
+		for _, expr := range f[1:] {
+			if !strings.HasPrefix(expr, "/") {
+				break
+			}
+			lit := literalPrefix(expr)
+			if strings.HasPrefix(lit, m) || strings.HasPrefix(m, lit) {
+				relevant = true
+			}
+			if f[0] == "file_contexts" || f[0] == "file_contexts.local" {
+				break // only the path; the rest is the context
+			}
+		}
+		if relevant {
+			out = append(out, l)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// RelabelMounts are the data volumes (mount points under /var and /srv,
+// from mountinfo) whose files a rollback from the running root (cur) to
+// target must relabel: those whose file contexts differ between the two
+// policies. A policy change that does not touch their file contexts (a
+// plain semodule change elsewhere) relabels nothing. When a root's file
+// contexts cannot be read but both have a policy, every such volume is
+// named.
+func RelabelMounts(cur, target, mountinfo string) []string {
+	a, okA := fileContexts(cur)
+	b, okB := fileContexts(target)
+	var mounts []string
+	seen := map[string]bool{}
+	for _, l := range strings.Split(mountinfo, "\n") {
+		f := strings.Fields(l)
+		if len(f) < 5 || seen[f[4]] {
+			continue
+		}
+		m := f[4]
+		if (strings.HasPrefix(m, "/var/") || m == "/srv" || strings.HasPrefix(m, "/srv/")) && !strings.ContainsAny(m, " \\") {
+			seen[m] = true
+			mounts = append(mounts, m)
+		}
+	}
+	sort.Strings(mounts)
+	if !okA && !okB {
+		return nil
+	}
+	var out []string
+	for _, m := range mounts {
+		if !okA || !okB || strings.Join(contextsFor(a, m), "\n") != strings.Join(contextsFor(b, m), "\n") {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// OfflineUpdatePrepared: root has an update prepared for its next start
+// (the /system-update link that dnf offline and PackageKit write).
+func OfflineUpdatePrepared(root string) bool {
+	_, err := os.Lstat(filepath.Join(root, "system-update"))
+	return err == nil
 }
 
 // DataVolumes are the data volumes present that a rollback does not touch
@@ -339,7 +530,8 @@ func DataVolumes(mountinfo string) []string {
 	var out []string
 	watch := map[string]string{"/var/lib/containers": "containers (/var/lib/containers)", "/var/lib/pgsql": "PostgreSQL (/var/lib/pgsql)",
 		"/var/lib/mysql": "MySQL or MariaDB (/var/lib/mysql)", "/var/lib/libvirt": "virtual machines (/var/lib/libvirt)",
-		"/var/log": "logs (/var/log)", "/var/cache": "caches (/var/cache)", "/srv": "/srv", "/home": "your files (/home)"}
+		"/var/lib/libvirt/images": "virtual machine disks (/var/lib/libvirt/images)",
+		"/var/log":                "logs (/var/log)", "/var/cache": "caches (/var/cache)", "/srv": "/srv", "/home": "your files (/home)"}
 	seen := map[string]bool{}
 	for _, l := range strings.Split(mountinfo, "\n") {
 		f := strings.Fields(l)
@@ -362,4 +554,45 @@ func DataVolumes(mountinfo string) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// packageKitChangeRoles are the PackageKit transaction roles that change
+// the installed system (PkRoleEnum: install-files, install-packages,
+// remove-packages, update-packages, repair-system, upgrade-system).
+var packageKitChangeRoles = map[string]bool{"10": true, "11": true, "14": true, "21": true, "28": true, "32": true}
+
+var reBusctlPath = regexp.MustCompile(`"(/[0-9A-Za-z_/]+)"`)
+
+// PackageKitBusy says when PackageKit (GNOME Software's back end) runs a
+// transaction that changes software ("" otherwise, or when it is not
+// running: it is never started by this check). Its downloads and cache
+// refreshes do not count; its commit holds the rpm lock too.
+func PackageKitBusy(ctx context.Context, r runner.Reader) string {
+	own := r.Read(ctx, "busctl", "call", "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+		"NameHasOwner", "s", "org.freedesktop.PackageKit")
+	if own.Code != 0 || strings.TrimSpace(own.Out) != "b true" {
+		return ""
+	}
+	list := r.Read(ctx, "busctl", "--json=short", "call", "org.freedesktop.PackageKit", "/org/freedesktop/PackageKit",
+		"org.freedesktop.PackageKit", "GetTransactionList")
+	if list.Code != 0 {
+		return ""
+	}
+	for _, m := range reBusctlPath.FindAllStringSubmatch(list.Out, -1) {
+		role := r.Read(ctx, "busctl", "get-property", "org.freedesktop.PackageKit", m[1], "org.freedesktop.PackageKit.Transaction", "Role")
+		if f := strings.Fields(role.Out); role.Code == 0 && len(f) == 2 && packageKitChangeRoles[f[1]] {
+			return "GNOME Software (PackageKit) is installing, updating or removing software"
+		}
+	}
+	return ""
+}
+
+// PendingChange says what change of the installed system waits or runs
+// besides a package transaction ("" when none): an update prepared for the
+// next start of root, or a PackageKit transaction that changes software.
+func PendingChange(ctx context.Context, r runner.Reader, root string) string {
+	if OfflineUpdatePrepared(root) {
+		return "an update is prepared for the next start: restart to install it first, or cancel it (sudo dnf offline clean)"
+	}
+	return PackageKitBusy(ctx, r)
 }
