@@ -330,6 +330,10 @@ def main():
         check(state == "shutdown" or any("compromised" in x.lower() for x in msg),
               "reproduced: the pre-0.2.6 entry (the other system's shim) halts the machine")
         log("reset")
+        # The other system's own GRUB menu is still in the buffer: clear it,
+        # or the next wait matches at once and the keys go to the firmware.
+        con.pump(1)
+        con.buf = b""
         q.cmd("system_reset")
         if q.status() != "running":
             q.cmd("cont")
