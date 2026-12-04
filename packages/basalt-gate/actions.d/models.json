@@ -8,14 +8,15 @@
       "id": "model.download",
       "class": "C2",
       "system": true,
-      "description": "Download a pinned model (voice or local language model) and check its checksum.",
+      "description": "Download a pinned model (voice or local language model) and check its checksum; personal-voice: a voice of the public Piper catalog, for the person only, into their own data directory.",
       "args": {
         "kind": {
           "type": "string",
           "required": true,
           "enum": [
             "voice",
-            "llm"
+            "llm",
+            "personal-voice"
           ]
         },
         "what": {
