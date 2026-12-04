@@ -30,8 +30,11 @@
 #                                            copy the repository from the build host (as yourself)
 #   dev-repo.sh status                       repository file, key, local tree, installed dev builds
 #   dev-repo.sh disable [--apply]            turn the repository off and return the dev builds
-#                                            to the released versions (dnf distro-sync)
+#                                            to the released versions (dnf distro-sync); the
+#                                            key leaves rpm's keyring if an older setup put it there
 #   dev-repo.sh enable [--apply]             turn it on again
+#   dev-repo.sh remove [--apply]             disable, then remove the repository file, the key,
+#                                            dnf's copy of the repository and the local tree
 #
 # Environment: BASALT_DEV_HOST (the build host, as ssh reaches it),
 # BASALT_DEV_REMOTE_DIR (the repository on it, relative to the remote home
@@ -64,7 +67,7 @@ SYS_REPO="/etc/yum.repos.d/$DEV_REPO_ID.repo"
 BASALT_OS_URL=https://github.com/basalt-os/basalt-os.git
 RELEASE_FPRS="3601734842BD4E482D19DE4AE4EED5ECA395B302 302461D26520E077D07FFCA9AA27C62C36CCFC4B"
 
-usage() { sed -n '2,47p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,50p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 
 # fpr_of FILE: the fingerprint of the single public key in FILE.
 fpr_of() {
@@ -531,16 +534,26 @@ client_source() {
   printf '%s:%s' "$HOST" "${REMOTE_DIR%/}"
 }
 
+# The key is trusted for this repository only. rpm keeps one keyring for
+# every repository: a key imported there verifies packages from any of
+# them. So the packages of basalt-dev are not checked with rpm's keyring
+# (gpgcheck=0); dnf checks them against the repository metadata, whose
+# signature it verifies with this key in a keyring of this repository
+# alone (repo_gpgcheck=1, /var/cache/libdnf5/basalt-dev-*/pubring): the
+# metadata names each package's SHA-256, and dnf refuses a package that
+# does not match or metadata the key did not sign.
 repo_file() {
   cat <<EOF
 # basalt-dev: development builds from the developer's own build host,
 # signed with the basalt-dev key (docs/dev-repo.md). Only on the
 # developer's own machines. Turn it off: scripts/dev/dev-repo.sh disable
+# Packages are checked through the signed metadata (repo_gpgcheck), so the
+# key stays out of rpm's keyring, which every repository shares.
 [$DEV_REPO_ID]
 name=Basalt OS development builds \$releasever - \$basearch
 baseurl=file://$BASALT_DEV_DIR/\$releasever/\$basearch/
 enabled=1
-gpgcheck=1
+gpgcheck=0
 repo_gpgcheck=1
 gpgkey=file://$SYS_KEY
 metadata_expire=0
@@ -645,11 +658,44 @@ cmd_setup() {
   sed 's/^/#   /' "$tmp"
   run_step "4. write $SYS_REPO" sudo install -o root -g root -m 0644 "$tmp" "$SYS_REPO"
   rm -f "$tmp"
+  # An older setup (gpgcheck=1) let dnf import the key into rpm's keyring.
+  forget_rpm_keys
   if [[ $APPLY == 1 ]]; then
     printf '\nDone. Next: sudo dnf upgrade --refresh (takes the dev builds of what is installed),\nor sudo dnf install PACKAGE. Back to the released versions: %s disable --apply\n' "$0"
   else
     printf '\nNothing was changed. Run again with --apply to do it.\n'
   fi
+}
+
+# dev_rpm_keys: fingerprints (lower case) of development keys in rpm's
+# keyring: the one in SYS_KEY or the local tree, and any key named like
+# the basalt-dev key (an older setup let dnf import it there).
+dev_rpm_keys() {
+  local f k want=""
+  for f in "$SYS_KEY" "$BASALT_DEV_DIR/$DEV_KEY_NAME"; do
+    [[ -f "$f" ]] && k="$(fpr_of "$f" 2>/dev/null)" && want+=" ${k,,}"
+  done
+  rpmkeys --list 2>/dev/null | while read -r k rest; do
+    k="${k,,}"
+    [[ "$k" =~ ^[0-9a-f]{40}$ ]] || continue
+    if [[ " $want " == *" $k "* || "$rest" == *"basalt-dev key"* ]]; then
+      [[ " ${RELEASE_FPRS,,} " == *" $k "* ]] || printf '%s\n' "$k"
+    fi
+  done | sort -u
+}
+
+# forget_rpm_keys: remove the development key from rpm's keyring.
+forget_rpm_keys() {
+  local k keys
+  mapfile -t keys < <(dev_rpm_keys)
+  if [[ ${#keys[@]} == 0 ]]; then
+    printf '\n# the development key is not in rpm'"'"'s keyring\n'
+    return
+  fi
+  for k in "${keys[@]}"; do
+    run_step "remove the development key $k from rpm's keyring, where it would verify packages of every repository (root)" \
+      sudo rpmkeys --delete "$k"
+  done
 }
 
 # dev_installed: names of installed packages that are dev builds.
@@ -658,8 +704,25 @@ dev_installed() {
 }
 
 cmd_status() {
+  local t="$BASALT_DEV_DIR/$FEDORA_RELEASE/$ARCH" keys
   printf 'repository file: %s\n' "$( [[ -f "$SYS_REPO" ]] && grep -m1 '^enabled=' "$SYS_REPO" || echo missing)"
   if [[ -f "$SYS_KEY" ]]; then printf 'key:             %s\n' "$(fpr_of "$SYS_KEY")"; else printf 'key:             missing\n'; fi
+  keys="$(dev_rpm_keys | paste -sd ' ')"
+  if [[ -n "$keys" ]]; then
+    printf 'rpm keyring:     WARNING: the development key is in it (%s): it verifies packages of every repository.\n' "$keys"
+    printf '                 Take it out: %s disable --apply (or: sudo rpmkeys --delete FINGERPRINT)\n' "$0"
+  else
+    printf 'rpm keyring:     the development key is not in it (trusted for basalt-dev only)\n'
+  fi
+  if [[ -f "$SYS_REPO" ]] && grep -q '^gpgcheck=1' "$SYS_REPO"; then
+    printf 'WARNING: %s has gpgcheck=1, from an older setup: dnf imports the key into rpm'"'"'s keyring.\n         Run setup again (it rewrites the file) or remove and set up again.\n' "$SYS_REPO"
+  fi
+  if [[ -f "$SYS_REPO" ]] && grep -q '^enabled=1' "$SYS_REPO" && [[ -f "$SYS_KEY" ]] &&
+    ! (check_metadata "$SYS_KEY" "$t") >/dev/null 2>&1; then
+    printf 'WARNING: the local tree %s is missing or its metadata does not verify, and basalt-dev is on\n' "$t"
+    printf '         with skip_if_unavailable=False: every dnf transaction fails, security updates and the\n'
+    printf '         assistant'"'"'s update check included, until you pull again or run: %s disable --apply\n' "$0"
+  fi
   printf 'local tree:      %s (last pull %s)\n' "$BASALT_DEV_DIR" "$(cat "$BASALT_DEV_DIR/PULLED" 2>/dev/null || echo never)"
   find "$BASALT_DEV_DIR/$FEDORA_RELEASE/$ARCH" -maxdepth 1 -name '*.rpm' -printf '  %f\n' 2>/dev/null | sort
   printf 'installed dev builds:\n'
@@ -685,7 +748,11 @@ cmd_toggle() {
     set_enabled 1
     return
   fi
-  set_enabled 0
+  if [[ "$what" == remove && ! -f "$SYS_REPO" ]]; then
+    printf '\n# %s is already gone\n' "$SYS_REPO"
+  else
+    set_enabled 0
+  fi
   mapfile -t names < <(dev_installed)
   if [[ ${#names[@]} -gt 0 ]]; then
     # distro-sync moves each package to the newest version the enabled
@@ -694,6 +761,15 @@ cmd_toggle() {
       sudo dnf distro-sync --refresh "${names[@]}"
   else
     printf '\n# no dev builds installed\n'
+  fi
+  # A key an older setup let dnf import into rpm's keyring would keep
+  # verifying packages of every repository after the way back.
+  forget_rpm_keys
+  if [[ "$what" == remove ]]; then
+    run_step "dnf's copy of the repository, with its keyring (root)" \
+      sudo find /var/cache/libdnf5 -maxdepth 1 -name "$DEV_REPO_ID-*" -exec rm -rf {} +
+    run_step "the repository file and the key (root)" sudo rm -f "$SYS_REPO" "$SYS_KEY"
+    run_step "the local tree (root: it sits in a root-owned directory)" sudo rm -rf "$BASALT_DEV_DIR"
   fi
   [[ $APPLY == 1 ]] || printf '\nNothing was changed. Run again with --apply to do it.\n'
 }
@@ -717,7 +793,7 @@ case "${1:-}" in
     done
     cmd_pull ;;
   status) cmd_status ;;
-  disable | enable) w="$1"; shift; cmd_toggle "$w" "$@" ;;
+  disable | enable | remove) w="$1"; shift; cmd_toggle "$w" "$@" ;;
   -h | --help | help | "") usage ;;
   *) die "unknown command $1 (dev-repo.sh help)" ;;
 esac

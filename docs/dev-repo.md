@@ -7,7 +7,10 @@ It exists so that a fix can be tried on a real machine before it goes
 through the release signer and the public basalt-testing repository.
 
 It is not a release channel. Nothing in it is published, it is never
-mirrored, and no Basalt OS package or image refers to it.
+mirrored, and no Basalt OS package or image refers to it. The release
+signer (`scripts/release/sign.sh`) refuses a package whose version has
+`^dev`, and `scripts/repo.sh publish` refuses one for any repository but
+basalt-dev, so a dev build copied into a release directory stops there.
 
 ## Trust model
 
@@ -15,17 +18,29 @@ mirrored, and no Basalt OS package or image refers to it.
   key, created on the build host by `scripts/dev/dev-repo.sh key` and kept
   there (`$BASALT_DEV_HOME/gpg`, mode 0700). It is never the OpenBasalt
   release key; the script refuses the release key's fingerprints.
-- A machine that enables basalt-dev trusts that key for packages, and
+- A machine that enables basalt-dev trusts that key for its packages, and
   packages run their scripts as root. Whoever controls the development
   key, or the build host it lives on, can therefore run code as root on
   every machine that enabled the repository. Enable it only on your own
   machines, never on machines of other people, shared machines or servers
   you operate for someone else.
-- The client checks packages and metadata (`gpgcheck=1`,
-  `repo_gpgcheck=1`) against the key installed once in
-  `/etc/pki/rpm-gpg/RPM-GPG-KEY-basalt-dev`. The setup installs the key
-  only when its fingerprint matches the one you give it, the one `key`
-  printed on the build host.
+- The key is trusted for basalt-dev only. rpm keeps one keyring for every
+  repository: a key imported there verifies packages from any of them,
+  whatever repository they come from. So the development key never goes
+  into it. dnf checks the repository metadata of basalt-dev with the key
+  (`repo_gpgcheck=1`), in a keyring of that repository alone
+  (`/var/cache/libdnf5/basalt-dev-*/pubring`), and the packages through
+  that metadata (`gpgcheck=0`): the signed metadata names each package's
+  SHA-256, and dnf refuses a package that does not match it or metadata
+  the key did not sign. dnf says so on each install ("skipped OpenPGP
+  checks for N packages from repository: basalt-dev"). The key is
+  installed once in `/etc/pki/rpm-gpg/RPM-GPG-KEY-basalt-dev`, only when
+  its fingerprint matches the one you give setup, the one `key` printed
+  on the build host.
+- A setup made before this rule (`gpgcheck=1`) let dnf import the key into
+  rpm's keyring. Running `setup` again rewrites the repository file and
+  takes the key out of rpm's keyring; `disable` and `remove` take it out
+  too, and `status` warns while it is there.
 - The local copy (`/srv/basalt-dev`) belongs to your user. A program
   running as you can change it, but it cannot make dnf accept a package or
   metadata the development key did not sign; at most it can offer older
@@ -183,7 +198,7 @@ scripts/dev/dev-repo.sh setup --host BUILD_HOST --remote-dir basalt-dev/repo --f
 name=Basalt OS development builds $releasever - $basearch
 baseurl=file:///srv/basalt-dev/$releasever/$basearch/
 enabled=1
-gpgcheck=1
+gpgcheck=0
 repo_gpgcheck=1
 gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-basalt-dev
 metadata_expire=0
@@ -195,7 +210,9 @@ it set to true, dnf 5 reports the bad metadata signature, leaves basalt-dev
 out and goes on, so an install would quietly resolve against the released
 repositories instead (and may downgrade a dev build to satisfy a
 dependency). The cost: while `/srv/basalt-dev` is missing or broken, every
-dnf command fails until you pull again or disable the repository.
+dnf command fails, security updates and the assistant's update check
+included, until you pull again or disable the repository; `status` warns
+when the tree does not verify while the repository is on.
 
 After each new build:
 
@@ -204,8 +221,9 @@ scripts/dev/dev-repo.sh pull --host BUILD_HOST --remote-dir basalt-dev/repo
 sudo dnf upgrade --refresh
 ```
 
-The first time, dnf shows the basalt-dev key and asks before it imports
-it into the rpm database: the fingerprint must be the one you gave setup.
+The first time, dnf shows the basalt-dev key and asks before it adds it
+to the keyring of the basalt-dev repository (not to rpm's): the
+fingerprint must be the one you gave setup.
 `dnf upgrade` takes the dev build of every installed package that has one;
 `sudo dnf upgrade basalt-shell` limits it to one. `scripts/dev/dev-repo.sh
 status` shows the repository file, the key, the local tree and the dev
@@ -223,11 +241,22 @@ sets `enabled=0` in `basalt-dev.repo` and runs `sudo dnf distro-sync
 of them to the newest version the enabled repositories have (a downgrade to
 the released build; dnf asks first). `enable --apply` turns the repository
 on again. A package that exists only in basalt-dev has no released version
-to return to: remove it with `dnf remove`.
+to return to: remove it with `dnf remove`. `disable` also takes the
+development key out of rpm's keyring if an older setup put it there.
 
-To remove basalt-dev completely, after `disable --apply`:
+To remove basalt-dev completely:
 
 ```sh
+scripts/dev/dev-repo.sh remove --apply
+```
+
+does what `disable` does, then removes dnf's copy of the repository with
+its keyring (`/var/cache/libdnf5/basalt-dev-*`), the repository file, the
+key file and `/srv/basalt-dev`. By hand, the same is:
+
+```sh
+sudo rpmkeys --list                   # a basalt-dev key here: sudo rpmkeys --delete FINGERPRINT
+sudo find /var/cache/libdnf5 -maxdepth 1 -name 'basalt-dev-*' -exec rm -rf {} +
 sudo rm /etc/yum.repos.d/basalt-dev.repo /etc/pki/rpm-gpg/RPM-GPG-KEY-basalt-dev
 sudo rm -r /srv/basalt-dev
 ```
