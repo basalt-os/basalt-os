@@ -3,6 +3,9 @@
 # and keep the kernels on /boot in step with it.
 #
 #   basalt-rollback NUMBER          make snapshot NUMBER the new root
+#   --kernel K                      the kernel to start (its modules must be in
+#                                   the snapshot, its initramfs on /boot)
+#   --relabel                       relabel the data volumes at the next start
 #   basalt-rollback                 booted from a snapshot (boot menu): keep it
 #   basalt-rollback --kernels       kernels on /boot: package, root, snapshots
 #   basalt-rollback --clean-kernels remove orphaned kernels from /boot
@@ -132,10 +135,16 @@ clean_kernels() {
 
 # --- arguments ----------------------------------------------------------------------
 
-yes=0 num="" mode=rollback
+yes=0 num="" mode=rollback kernel="" relabel=0 want_kernel=0
 for a in "$@"; do
+  if [[ $want_kernel -eq 1 ]]; then
+    [[ "$a" =~ ^[0-9][0-9A-Za-z._+-]{0,100}$ ]] || usage
+    kernel="$a" want_kernel=0; continue
+  fi
   case "$a" in
     --yes|-y) yes=1 ;;
+    --kernel) want_kernel=1 ;;
+    --relabel) relabel=1 ;;
     --kernels) mode=kernels ;;
     --clean-kernels) mode=clean-kernels ;;
     --list-orphans) mode=list-orphans ;;
@@ -199,6 +208,31 @@ else
   snap --csvout list --columns number,type,date,description | awk -F, -v n="$num" '$1 == n'
 fi
 
+# Kernels live on /boot, outside the snapshots: the rolled-back root must
+# have the modules of a kernel still on /boot, and that kernel its
+# initramfs, else it cannot load the drivers for /boot/efi, an encrypted
+# /home or other disks and starts in emergency mode. Refuse before
+# changing anything.
+target_root="$SNAPDIR/${num:-$booted}/snapshot"
+usable=()
+for k in $(boot_kernels); do
+  [[ -d "$target_root/usr/lib/modules/$k" && -e "/boot/initramfs-$k.img" ]] && usable+=("$k")
+done
+if [[ -n "$kernel" ]]; then
+  if [[ ! -e "/boot/vmlinuz-$kernel" || ! -e "/boot/initramfs-$kernel.img" || ! -d "$target_root/usr/lib/modules/$kernel" ]]; then
+    echo "basalt-rollback: kernel $kernel is not usable for snapshot ${num:-$booted} (its file on /boot, its initramfs or its modules in the snapshot are missing); nothing was changed" >&2
+    exit 1
+  fi
+elif [[ ${#usable[@]} -eq 0 ]]; then
+  have="$(ls "$target_root/usr/lib/modules" 2>/dev/null | paste -sd, - || true)"
+  echo "basalt-rollback: none of the kernels on /boot ($(boot_kernels | paste -sd, -)) has its modules in snapshot ${num:-$booted} (it has modules for ${have:-none})." >&2
+  echo "Starting it would fail to mount /boot/efi, an encrypted /home and other disks. Install one of its kernels (${have:-none}) on /boot first. Nothing was changed." >&2
+  exit 1
+else
+  kernel="${usable[0]}"
+fi
+echo "The rolled-back system starts kernel $kernel."
+
 cmd=(snap --ambit classic rollback -d "basalt-rollback" ${num:+"$num"})
 echo "Command: ${cmd[*]}"
 if [[ $yes -eq 0 ]]; then
@@ -215,19 +249,56 @@ new_root="/.snapshots/$(sed -n 's|.*/\.snapshots/\([0-9]*\)/snapshot$|\1|p' <<<"
 if [[ -d "$new_root/usr/lib/modules" ]]; then
   newer=()
   for k in $(boot_kernels); do
-    if [[ ! -d "$new_root/usr/lib/modules/$k" ]]; then newer+=("$k"); continue; fi
-    for entry in /boot/loader/entries/*-"$k".conf; do
-      [[ -f "$entry" ]] || continue
-      grub2-set-default "$(basename "$entry" .conf)"
-      echo "Default boot entry: kernel $k (its modules are in the rolled-back root)."
-      break
-    done
+    [[ -d "$new_root/usr/lib/modules/$k" ]] || newer+=("$k")
+  done
+  set_ok=0
+  for entry in /boot/loader/entries/*-"$kernel".conf; do
+    [[ -f "$entry" ]] || continue
+    grub2-set-default "$(basename "$entry" .conf)" && set_ok=1
+    echo "Default boot entry: kernel $kernel (its modules are in the rolled-back root)."
     break
   done
+  [[ $set_ok -eq 1 ]] || echo "basalt-rollback: warning: no boot entry found for kernel $kernel; check the default entry (grubby --default-kernel)" >&2
   if [[ ${#newer[@]} -gt 0 ]]; then
     echo "Kernel(s) ${newer[*]} stay on /boot: the rolled-back root has no modules for them."
     echo "They are kept while a snapshot holds their modules; see basalt-rollback --kernels."
   fi
+fi
+# Across SELinux policies: files created since on the data volumes carry
+# labels of the newer policy; basalt-rollback-relabel.service relabels them
+# at the next start (the root itself comes with the snapshot's labels).
+# The unit is written into the rolled-back root itself, so it runs whatever
+# that snapshot has installed; it removes its marker and runs once.
+if [[ $relabel -eq 1 && -d "$new_root/etc" ]]; then
+  mkdir -p "$new_root/etc/basalt" "$new_root/etc/systemd/system/sysinit.target.wants"
+  : >"$new_root/etc/basalt/relabel-after-rollback"
+  cat >"$new_root/etc/systemd/system/basalt-rollback-relabel.service" <<'UNIT'
+[Unit]
+Description=Relabel the data volumes after a rollback across SELinux policies
+# Written by basalt-rollback --relabel: files created since on the data
+# volumes (/var, /srv) carry labels of the newer policy. /home is not
+# relabeled (restorecon -R /home does it by hand when needed).
+ConditionPathExists=/etc/basalt/relabel-after-rollback
+DefaultDependencies=no
+After=local-fs.target
+Before=sysinit.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/restorecon -R -T 0 /var /srv
+ExecStartPost=/usr/bin/rm -f /etc/basalt/relabel-after-rollback
+
+[Install]
+WantedBy=sysinit.target
+UNIT
+  ln -sf ../basalt-rollback-relabel.service "$new_root/etc/systemd/system/sysinit.target.wants/basalt-rollback-relabel.service"
+  # Written through /.snapshots, they would carry the snapshots' label; give
+  # each the label of the path it has in the rolled-back system.
+  for rel in /etc/basalt /etc/basalt/relabel-after-rollback /etc/systemd/system/basalt-rollback-relabel.service \
+      /etc/systemd/system/sysinit.target.wants /etc/systemd/system/sysinit.target.wants/basalt-rollback-relabel.service; do
+    ctx="$(matchpathcon -n "$rel" 2>/dev/null)" && chcon -h "$ctx" "$new_root$rel" 2>/dev/null || true
+  done
+  echo "The data volumes are relabeled for that snapshot's SELinux policy at the next start."
 fi
 /usr/bin/basalt-snapshot-boot update || true
 echo "New default subvolume: $(btrfs subvolume get-default / | awk '{print $NF}')"

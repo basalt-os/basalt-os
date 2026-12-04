@@ -2532,3 +2532,6 @@ msgstr "um snapshot novo ocupa espaço à medida que o sistema muda depois dele;
 
 msgid "no extra snapshot: taking one is the change itself"
 msgstr "sem snapshot extra: tirar um é a própria mudança"
+
+msgid "Warning: %s: %s"
+msgstr "Aviso: %s: %s"

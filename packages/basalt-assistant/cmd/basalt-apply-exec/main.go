@@ -42,7 +42,7 @@ var instRe = regexp.MustCompile(`^(p-[0-9a-f]{6})_([0-9a-f]{8})$`)
 var snapRe = regexp.MustCompile(`^(?:list|(packages|files)-([1-9][0-9]{0,6}))$`)
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: basalt-apply-exec apply ID_CODE | check | offline-finish | offline-reboot | drivers-refresh | snapshots-report INSTANCE (from the assistant units)")
+	fmt.Fprintln(os.Stderr, "usage: basalt-apply-exec apply ID_CODE | check | offline-finish | offline-reboot | drivers-refresh | snapshots-report INSTANCE | keep-booted (from the assistant units)")
 	os.Exit(2)
 }
 
@@ -78,6 +78,11 @@ func main() {
 			usage()
 		}
 		os.Exit(cli.Main([]string{"drivers", "refresh"}, version))
+	case "keep-booted":
+		if len(os.Args) != 2 {
+			usage()
+		}
+		os.Exit(cli.Main([]string{"snapshots", "keep-booted"}, version))
 	case "snapshots-report":
 		if len(os.Args) != 3 {
 			usage()

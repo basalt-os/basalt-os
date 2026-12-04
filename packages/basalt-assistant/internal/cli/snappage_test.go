@@ -27,6 +27,7 @@ type btrfsFake struct {
 	ran            []string
 	running, deflt string
 	subvols        string
+	uuid           map[string]string
 }
 
 func (f *btrfsFake) Read(ctx context.Context, argv ...string) runner.Result {
@@ -39,6 +40,14 @@ func (f *btrfsFake) Read(ctx context.Context, argv ...string) runner.Result {
 		return runner.Result{Out: "ID " + f.deflt + " gen 1 top level 5 path x\n"}
 	case "btrfs inspect-internal rootid /":
 		return runner.Result{Out: f.running + "\n"}
+	}
+	if strings.HasPrefix(c, "btrfs subvolume show ") {
+		n := filepath.Base(filepath.Dir(strings.TrimPrefix(c, "btrfs subvolume show ")))
+		u := f.uuid[n]
+		if u == "" {
+			u = fmt.Sprintf("00000000-0000-0000-0000-%012s", n)
+		}
+		return runner.Result{Out: "\tName: snapshot\n\tUUID: " + u + "\n"}
 	}
 	return runner.Result{Code: 1}
 }
@@ -67,6 +76,8 @@ func snapApp(t *testing.T, argv []string, f *btrfsFake, n int) (*app, *bytes.Buf
 		if err := os.WriteFile(filepath.Join(sd, fmt.Sprint(i), "info.xml"), []byte(x), 0o600); err != nil {
 			t.Fatal(err)
 		}
+		// Every snapshot has the modules of kernel 6.0.0 (on the fake /boot).
+		_ = os.MkdirAll(filepath.Join(sd, fmt.Sprint(i), "snapshot/usr/lib/modules/6.0.0"), 0o755)
 		fmt.Fprintf(&sub, "ID %d gen 1 top level 258 path .snapshots/%d/snapshot\n", 300+i, i)
 	}
 	f.subvols = sub.String()
@@ -88,14 +99,31 @@ func snapApp(t *testing.T, argv []string, f *btrfsFake, n int) (*app, *bytes.Buf
 	return a, out, d
 }
 
+// A mountinfo of the supported layout: / on a btrfs subvolume, /boot on
+// its own ext4 partition.
+const goodMountinfo = `22 1 0:30 /root / rw shared:1 - btrfs /dev/mapper/luks-a rw,subvol=/root
+23 22 252:2 / /boot rw shared:2 - ext4 /dev/vda2 rw
+24 22 0:30 /var_log /var/log rw shared:3 - btrfs /dev/mapper/luks-a rw,subvol=/var_log`
+
 func withSnapSystem(t *testing.T) {
 	t.Helper()
-	oldFS, oldSnapper, oldShared := rootFSType, snapperConfigured, snapShared
+	oldFS, oldSnapper, oldShared, oldBusy, oldMI, oldCmd, oldLim, oldBoot := rootFSType, snapperConfigured, snapShared, transactionBusy, procMountinfo, procCmdline, snapperLimits, diag.SafetyPaths.Boot
 	rootFSType = func() string { return "btrfs" }
 	snapperConfigured = func() bool { return true }
 	shared := t.TempDir()
 	snapShared = func(name string) string { return filepath.Join(shared, name) }
-	t.Cleanup(func() { rootFSType, snapperConfigured, snapShared = oldFS, oldSnapper, oldShared })
+	transactionBusy = func() string { return "" }
+	procMountinfo = func() string { return goodMountinfo }
+	procCmdline = func() string { return "BOOT_IMAGE=/vmlinuz-6.0.0 root=UUID=x ro" }
+	snapperLimits = func() (string, string) { return "20", "5" }
+	boot := t.TempDir()
+	for _, f := range []string{"vmlinuz-6.0.0", "initramfs-6.0.0.img"} {
+		_ = os.WriteFile(filepath.Join(boot, f), nil, 0o644)
+	}
+	diag.SafetyPaths.Boot = boot
+	t.Cleanup(func() {
+		rootFSType, snapperConfigured, snapShared, transactionBusy, procMountinfo, procCmdline, snapperLimits, diag.SafetyPaths.Boot = oldFS, oldSnapper, oldShared, oldBusy, oldMI, oldCmd, oldLim, oldBoot
+	})
 }
 
 // The forms the desktop's read helper allows run no rpm, dnf, snapper or
@@ -117,7 +145,8 @@ func TestSnapshotsReadHelperForms(t *testing.T) {
 		_ = a.dispatch(context.Background())
 		for _, r := range f.ran {
 			p := strings.Fields(r)[0]
-			allowed := r == "btrfs subvolume list /" || r == "btrfs subvolume get-default /" || r == "btrfs inspect-internal rootid /"
+			allowed := r == "btrfs subvolume list /" || r == "btrfs subvolume get-default /" || r == "btrfs inspect-internal rootid /" ||
+				strings.HasPrefix(r, "btrfs subvolume show ")
 			if p == "rpm" || p == "dnf" || p == "dnf5" || p == "snapper" || (p == "btrfs" && !allowed) || p == "basalt-rollback" {
 				t.Errorf("basalt %s ran %q", strings.Join(argv, " "), r)
 			}
@@ -155,7 +184,7 @@ func TestSnapshotsProposals(t *testing.T) {
 	if _, err := run("snapshots", "propose", "rollback", "5"); err == nil || !strings.Contains(err.Error(), "pair 4") {
 		t.Errorf("rollback to a post: %v", err)
 	}
-	if out, err := run("snapshots", "propose", "rollback", "4"); err != nil || !strings.Contains(out, "basalt-rollback --yes 4") {
+	if out, err := run("snapshots", "propose", "rollback", "4"); err != nil || !strings.Contains(out, "basalt-rollback --yes --kernel 6.0.0 4") {
 		t.Errorf("rollback: %v %s", err, out)
 	}
 	// Cleanup: 9 snapshots = 1 (initial) + pairs 2-3, 4-5, 6-7, 8-9: the

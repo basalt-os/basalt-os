@@ -283,6 +283,15 @@ func (a *Applier) run(ctx context.Context, p *proposal.Proposal, cmds []runner.C
 				_ = sources.Stamp(action.SourcePaths, act.Params["id"], p.ID, a.decidedBy+actorSuffix())
 			}
 		}
+		// The snapshot "Undo the last update" or the NVIDIA driver's
+		// rollback returns to is kept out of snapper's number cleanup
+		// while it is needed (KeepRole).
+		if role := KeepRoleOf(p.Actions); role != "" && res.PreSnapshot > 0 {
+			a.keepSnapshot(ctx, role, res.PreSnapshot)
+		}
+		if releasesDriver(p.Actions) {
+			a.keepSnapshot(ctx, "driver", 0)
+		}
 	}
 	typ := "apply"
 	switch {
@@ -500,4 +509,61 @@ func isUpdate(as []action.Action) bool {
 		}
 	}
 	return false
+}
+
+// KeepRoleOf is the role the pre snapshot of a proposal takes: "undo" for
+// an update (the newest one is what "Undo the last update" returns to),
+// "driver" for the NVIDIA driver's install.
+func KeepRoleOf(as []action.Action) string {
+	for _, a := range as {
+		switch a.Kind {
+		case action.UpdateInstall:
+			return "undo"
+		case action.DriverInstall:
+			return "driver"
+		}
+	}
+	return ""
+}
+
+func releasesDriver(as []action.Action) bool {
+	for _, a := range as {
+		if a.Kind == "driver.remove" {
+			return true
+		}
+	}
+	return false
+}
+
+// keepSnapshot gives snapshot n the role (no cleanup algorithm, userdata
+// basalt-keep=ROLE, so snapper's number cleanup never deletes it) and
+// releases the snapshots that held the role before (back to the number
+// cleanup). n == 0 only releases. Failures are reported, never fatal: the
+// change itself is done.
+func (a *Applier) keepSnapshot(ctx context.Context, role string, n int) {
+	for _, argv := range KeepCommands(a.Exec.Read(ctx, "snapper", "--no-dbus", "-c", "root", "--csvout", "list", "--columns", "number,userdata").Out, role, n) {
+		if r := a.Exec.Read(ctx, argv...); !r.OK() {
+			a.printf(a.Tr.T("Warning: %s: %s")+"\n", strings.Join(argv, " "), strings.TrimSpace(r.Out))
+		}
+	}
+}
+
+// KeepCommands are the snapper commands that move role to snapshot n,
+// given `snapper --csvout list --columns number,userdata`.
+func KeepCommands(list, role string, n int) [][]string {
+	var out [][]string
+	for _, l := range strings.Split(list, "\n") {
+		num, ud, ok := strings.Cut(l, ",")
+		if !ok || num == strconv.Itoa(n) || !strings.Contains(ud, "basalt-keep="+role) {
+			continue
+		}
+		if _, err := strconv.Atoi(num); err != nil {
+			continue
+		}
+		out = append(out, []string{"snapper", "-c", "root", "modify", "--cleanup-algorithm", "number", "--userdata", "basalt-keep=", num})
+	}
+	if n > 0 {
+		out = append(out, []string{"snapper", "-c", "root", "modify", "--cleanup-algorithm", "", "--userdata", "basalt-keep=" + role, strconv.Itoa(n)})
+	}
+	return out
 }

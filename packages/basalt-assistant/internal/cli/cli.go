@@ -133,13 +133,15 @@ type opts struct {
 	cached bool
 	// --files: basalt snapshots changes N --files (the file view).
 	files bool
-	kv    map[string]string
+	// --idle: basalt snapshots guard checks that no package change runs.
+	idle bool
+	kv   map[string]string
 }
 
 // valueOpts are the options of basalt channels and basalt __source that
 // take a value (kept in opts.kv).
 var valueOpts = map[string]bool{"--consent": true, "--repo-url": true, "--baseurl": true, "--key-url": true, "--name": true,
-	"--expect": true, "--description-hex": true,
+	"--expect": true, "--description-hex": true, "--until": true,
 	"--id": true, "--options": true, "--url-type": true, "--url": true, "--fingerprint": true, "--repo-gpgcheck": true, "--catalog": true, "--group": true}
 
 func parse(argv []string) (opts, error) {
@@ -205,6 +207,8 @@ func parse(argv []string) (opts, error) {
 			o.cached = true
 		case "--files":
 			o.files = true
+		case "--idle":
+			o.idle = true
 		case "--source":
 			o.source, err = val()
 		case "-h", "--help":
@@ -239,6 +243,9 @@ type app struct {
 	tty   bool // stdout is a terminal
 
 	version string
+	// saveErr: a proposal could not be stored (a read-only root, a full
+	// disk). Never reported as stored; the command fails.
+	saveErr error
 }
 
 // Main runs the CLI and returns the exit code.
@@ -277,6 +284,9 @@ func Main(argv []string, version string) int {
 
 	ctx := context.Background()
 	err = a.dispatch(ctx)
+	if err == nil && a.saveErr != nil {
+		err = fmt.Errorf("the proposal could not be stored: %v", a.saveErr)
+	}
 	if err != nil {
 		if errors.Is(err, errNotSent) {
 			return 1 // the reason was already shown
@@ -371,6 +381,14 @@ func (a *app) applier() *apply.Applier {
 	return ap
 }
 
+// storeErr is the error of the last keep ("could not be stored").
+func (a *app) storeErr() error {
+	if a.saveErr != nil {
+		return fmt.Errorf("the proposal could not be stored: %v", a.saveErr)
+	}
+	return nil
+}
+
 // keep stores a proposal (root only), reusing an open one with the same
 // key so repeated diagnoses do not pile up. Decisions are logged here.
 func (a *app) keep(p *proposal.Proposal) *proposal.Proposal {
@@ -384,7 +402,7 @@ func (a *app) keep(p *proposal.Proposal) *proposal.Proposal {
 		p.Decisions[i] = a.layer.Record(p.Decisions[i], "propose "+p.ID+" (cli)")
 	}
 	if err := a.store.Save(p); err != nil {
-		fmt.Fprintln(os.Stderr, "basalt: cannot store the proposal:", err)
+		a.saveErr = err
 		return p
 	}
 	cmds, _ := p.Commands()
@@ -757,6 +775,10 @@ func (a *app) snapshots(ctx context.Context) error {
 		return a.snapshotsChanges(ctx)
 	case "propose":
 		return a.snapshotsPropose(ctx)
+	case "guard":
+		return a.snapshotsGuard(ctx)
+	case "keep-booted":
+		return a.snapshotsKeepBooted(ctx)
 	case "list":
 		view := a.env.SnapshotsView(ctx)
 		if view.Unread != "" {

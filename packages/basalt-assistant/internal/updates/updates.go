@@ -503,7 +503,7 @@ func history(s Sys) ([]History, *Running, string, *Undo) {
 			h.Count, _ = strconv.Atoi(a.Params["count"])
 			if undone[strconv.Itoa(h.PreSnapshot)] {
 				h.Status = "undone"
-			} else if undo == nil && h.PreSnapshot > 0 {
+			} else if undo == nil && h.PreSnapshot > 0 && preExists(s, h.PreSnapshot) {
 				undo = &Undo{Proposal: d.id, Snapshot: h.PreSnapshot, Time: h.Time, Count: h.Count}
 			}
 		} else {
@@ -750,6 +750,21 @@ func uniq(xs []string, max int) []string {
 func MetadataNotVerified(out string) bool {
 	for _, m := range []string{"GPG signature verification error", "Signing key not found", "signature verification failed"} {
 		if strings.Contains(out, m) {
+			return true
+		}
+	}
+	return false
+}
+
+// preExists: the "pre" snapshot an update's undo returns to is still there
+// (deleted on the Snapshots page, or by hand, there is nothing to undo
+// to). Without a way to list the snapshots, it is taken as there.
+func preExists(s Sys, n int) bool {
+	if s.PreSnapshots == nil {
+		return true
+	}
+	for _, m := range s.PreSnapshots() {
+		if m == n {
 			return true
 		}
 	}

@@ -181,6 +181,9 @@ func (a *app) updates(ctx context.Context) error {
 // reference with --json (the desktop's read helper asks for that).
 func (a *app) storeAndPresent(ctx context.Context, p *proposal.Proposal) error {
 	p = a.keep(p)
+	if err := a.storeErr(); err != nil {
+		return err
+	}
 	if a.o.json {
 		return a.printJSON(storedRef(p, a.root))
 	}

@@ -7,6 +7,8 @@
 //   nothing), basalt-drivers-refresh.service the drivers report and
 //   basalt-snapshots-report@INSTANCE.service the Snapshots page's reports
 //   (read only): no password for an administrator at the computer;
+// - basalt-snapshot-keep.service keeps the snapshot started from the boot
+//   menu (the proposal store is read-only then): an administrator's password;
 // - basalt-offline-reboot.service restarts into an offline update the
 //   person already confirmed with a password (it refuses without one):
 //   no second password, like Restart in the power menu.
@@ -20,7 +22,7 @@ polkit.addRule(function(action, subject) {
     if ((quiet.indexOf(unit) >= 0 || snapshots) && subject.local && subject.active && subject.isInGroup("wheel")) {
         return polkit.Result.YES;
     }
-    if (unit.indexOf("basalt-apply@") == 0) {
+    if (unit.indexOf("basalt-apply@") == 0 || unit == "basalt-snapshot-keep.service") {
         return polkit.Result.AUTH_ADMIN;
     }
     return polkit.Result.NOT_HANDLED;

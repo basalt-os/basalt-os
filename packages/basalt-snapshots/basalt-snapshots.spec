@@ -87,6 +87,9 @@ if [ $1 -gt 1 ] && [ -d /.snapshots ] && [ -d /boot/grub2 ]; then
 fi
 
 %posttrans
+# The first snapshot is kept out of snapper's number cleanup (older
+# versions created it with it).
+%{_bindir}/basalt-snapshots-setup --keep-initial || :
 # Installed on a running system that has no snapshots (a Fedora install
 # that got the Basalt packages afterwards): say so now, not only in the
 # journal at the next boot. The installer and the kickstart set snapshots

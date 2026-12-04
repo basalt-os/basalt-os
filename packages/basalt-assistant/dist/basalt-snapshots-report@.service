@@ -1,6 +1,12 @@
 [Unit]
 Description=Write the Snapshots page report (%i)
 Documentation=https://github.com/basalt-os/basalt-os/blob/main/docs/snapshots.md
+# Any local administrator may start it without a password: at most 6
+# starts a minute per instance, and the reports run one at a time
+# (basalt snapshots changes takes a lock; a report younger than 10 minutes
+# is reused).
+StartLimitIntervalSec=60
+StartLimitBurst=6
 
 [Service]
 # Settings, Snapshots: %i is "list" (basalt snapshots refresh: sizes from

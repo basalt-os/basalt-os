@@ -75,55 +75,60 @@ msgstr ""
 msgid "Checking that it worked"
 msgstr ""
 
-#: internal/apply/apply.go:292
+#: internal/apply/apply.go:301
 #, c-format
 msgid "Warning: the boot will not finish the record: %v"
 msgstr ""
 
-#: internal/apply/apply.go:303 internal/apply/offline.go:133
+#: internal/apply/apply.go:312 internal/apply/offline.go:133
 #, c-format
 msgid "Warning: could not update the proposal: %v"
 msgstr ""
 
-#: internal/apply/apply.go:306
+#: internal/apply/apply.go:315
 #, c-format
 msgid "Ready: %s installs at the next start (audit record #%d)."
 msgstr ""
 
-#: internal/apply/apply.go:307
+#: internal/apply/apply.go:316
 msgid "Restart to install it: Settings, Updates and channels, or sudo basalt updates restart"
 msgstr ""
 
-#: internal/apply/apply.go:309
+#: internal/apply/apply.go:318
 #, c-format
 msgid "Done: %s is applied and every check passed (audit record #%d)."
 msgstr ""
 
-#: internal/apply/apply.go:314
+#: internal/apply/apply.go:323
 #, c-format
 msgid "%s did not work as expected: see the failed step or check above (audit record #%d)."
 msgstr ""
 
-#: internal/apply/apply.go:345
+#: internal/apply/apply.go:354
 #, c-format
 msgid "warning: audit log: %v"
 msgstr ""
 
-#: internal/apply/apply.go:448
+#: internal/apply/apply.go:457
 #, c-format
 msgid "To undo it: %s   (back to snapshot %d, at the next boot)"
 msgstr ""
 
-#: internal/apply/apply.go:478
+#: internal/apply/apply.go:487
 #, c-format
 msgid "That command failed (exit code %d). The update stays prepared."
+msgstr ""
+
+#: internal/apply/apply.go:546
+#, c-format
+msgid "Warning: %s: %s"
 msgstr ""
 
 #: internal/apply/apply.go:83 internal/cli/feedback.go:447
 msgid "yes"
 msgstr ""
 
-#: internal/apply/apply.go:89 internal/cli/cli.go:1171
+#: internal/apply/apply.go:89 internal/cli/cli.go:1193
 msgid "ok"
 msgstr ""
 
@@ -181,327 +186,327 @@ msgstr ""
 msgid "%s is still staged: it installs when the computer restarts into it."
 msgstr ""
 
-#: internal/cli/cli.go:1084
+#: internal/cli/cli.go:1017
+msgid "it worked and every check passed"
+msgstr ""
+
+#: internal/cli/cli.go:1019
+msgid "it did NOT verify"
+msgstr ""
+
+#: internal/cli/cli.go:1021
+#, c-format
+msgid "Applied on %s UTC: %s (snapshots %d before, %d after; audit record #%d)"
+msgstr ""
+
+#: internal/cli/cli.go:1106
 #, c-format
 msgid "%s is closed without changing anything (recorded in the audit log)."
 msgstr ""
 
-#: internal/cli/cli.go:1173
+#: internal/cli/cli.go:1195
 msgid "FAILED"
 msgstr ""
 
-#: internal/cli/cli.go:1183
+#: internal/cli/cli.go:1205
 #, c-format
 msgid "%d hour"
 msgid_plural "%d hours"
 msgstr[0] ""
 msgstr[1] ""
 
-#: internal/cli/cli.go:1186
+#: internal/cli/cli.go:1208
 #, c-format
 msgid "%d minute"
 msgid_plural "%d minutes"
 msgstr[0] ""
 msgstr[1] ""
 
-#: internal/cli/cli.go:400
+#: internal/cli/cli.go:418
 msgid "This is a preview. Run the same command with sudo to store the proposal and apply it."
 msgstr ""
 
-#: internal/cli/cli.go:443
+#: internal/cli/cli.go:461
 msgid "Everything looks fine."
 msgstr ""
 
-#: internal/cli/cli.go:445
+#: internal/cli/cli.go:463
 #, c-format
 msgid "%d thing needs your attention:"
 msgid_plural "%d things need your attention:"
 msgstr[0] ""
 msgstr[1] ""
 
-#: internal/cli/cli.go:466
+#: internal/cli/cli.go:484
 msgid "System"
 msgstr ""
 
-#: internal/cli/cli.go:469
+#: internal/cli/cli.go:487
 #, c-format
 msgid "%s (protecting the system)"
 msgstr ""
 
-#: internal/cli/cli.go:473
+#: internal/cli/cli.go:491
 msgid "could not be read here (sudo basalt status)"
 msgstr ""
 
-#: internal/cli/cli.go:475 internal/cli/cli.go:477 internal/cli/cli.go:479
+#: internal/cli/cli.go:493 internal/cli/cli.go:495 internal/cli/cli.go:497
 msgid "Services"
 msgstr ""
 
-#: internal/cli/cli.go:477
+#: internal/cli/cli.go:495
 msgid "none failed"
 msgstr ""
 
-#: internal/cli/cli.go:479
+#: internal/cli/cli.go:497
 #, c-format
 msgid "failed: %s"
 msgstr ""
 
-#: internal/cli/cli.go:482 internal/cli/cli.go:484 internal/cli/cli.go:486
+#: internal/cli/cli.go:500 internal/cli/cli.go:502 internal/cli/cli.go:504
 msgid "Denials"
 msgstr ""
 
-#: internal/cli/cli.go:484
+#: internal/cli/cli.go:502
 msgid "none in the last 24 hours"
 msgstr ""
 
-#: internal/cli/cli.go:486
+#: internal/cli/cli.go:504
 #, c-format
 msgid "%d in the last 24 hours"
 msgstr ""
 
-#: internal/cli/cli.go:488
+#: internal/cli/cli.go:506
 #, c-format
 msgid "%.1f %% used, %s free"
 msgstr ""
 
-#: internal/cli/cli.go:488
+#: internal/cli/cli.go:506
 msgid "Disk /"
 msgstr ""
 
-#: internal/cli/cli.go:491 internal/cli/cli.go:493 internal/cli/cli.go:495
+#: internal/cli/cli.go:509 internal/cli/cli.go:511 internal/cli/cli.go:513
 msgid "Snapshots"
 msgstr ""
 
-#: internal/cli/cli.go:491
+#: internal/cli/cli.go:509
 msgid "only root can list them (sudo basalt status)"
 msgstr ""
 
-#: internal/cli/cli.go:493 internal/cli/cli.go:560
+#: internal/cli/cli.go:511 internal/cli/cli.go:578
 msgid "none"
 msgstr ""
 
-#: internal/cli/cli.go:495
+#: internal/cli/cli.go:513
 #, c-format
 msgid "%d, newest %s"
 msgstr ""
 
-#: internal/cli/cli.go:500
+#: internal/cli/cli.go:518
 msgid "none waiting"
 msgstr ""
 
-#: internal/cli/cli.go:502
+#: internal/cli/cli.go:520
 msgid "only root can check (sudo basalt status)"
 msgstr ""
 
-#: internal/cli/cli.go:504
+#: internal/cli/cli.go:522
 msgid "pending: reboot to use the rolled-back root"
 msgstr ""
 
-#: internal/cli/cli.go:506
+#: internal/cli/cli.go:524
 msgid "Rollback"
 msgstr ""
 
-#: internal/cli/cli.go:510
+#: internal/cli/cli.go:528
 msgid "active"
 msgstr ""
 
-#: internal/cli/cli.go:512
+#: internal/cli/cli.go:530
 msgid "inactive"
 msgstr ""
 
-#: internal/cli/cli.go:514 internal/report/render.go:148
+#: internal/cli/cli.go:532 internal/report/render.go:148
 msgid "failed"
 msgstr ""
 
-#: internal/cli/cli.go:519 internal/cli/cli.go:521
+#: internal/cli/cli.go:537 internal/cli/cli.go:539
 msgid "Assistant"
 msgstr ""
 
-#: internal/cli/cli.go:519
+#: internal/cli/cli.go:537
 #, c-format
 msgid "background service %s, proposals readable by root only (sudo basalt pending)"
 msgstr ""
 
-#: internal/cli/cli.go:521
+#: internal/cli/cli.go:539
 #, c-format
 msgid "background service %s, %d proposal waiting"
 msgid_plural "background service %s, %d proposals waiting"
 msgstr[0] ""
 msgstr[1] ""
 
-#: internal/cli/cli.go:525 internal/cli/cli.go:527
+#: internal/cli/cli.go:543 internal/cli/cli.go:545
 msgid "Audit log"
 msgstr ""
 
-#: internal/cli/cli.go:525
+#: internal/cli/cli.go:543
 #, c-format
 msgid "CHAIN BROKEN: %v (basalt audit verify)"
 msgstr ""
 
-#: internal/cli/cli.go:527
+#: internal/cli/cli.go:545
 #, c-format
 msgid "%d record, chain intact"
 msgid_plural "%d records, chain intact"
 msgstr[0] ""
 msgstr[1] ""
 
-#: internal/cli/cli.go:625
+#: internal/cli/cli.go:643
 #, c-format
 msgid "SELinux blocked nothing in the last %s. Nothing to do."
 msgstr ""
 
-#: internal/cli/cli.go:628
+#: internal/cli/cli.go:646
 #, c-format
 msgid "SELinux blocked %d kind of access in the last %s. Each one is explained below."
 msgid_plural "SELinux blocked %d kinds of access in the last %s. Each one is explained below."
 msgstr[0] ""
 msgstr[1] ""
 
-#: internal/cli/cli.go:704
+#: internal/cli/cli.go:722
 #, c-format
 msgid "Checked as root. The hint %s is closed and stored as proposal %s, which you can apply."
 msgstr ""
 
-#: internal/cli/cli.go:896
+#: internal/cli/cli.go:918
 msgid "There are no proposals."
 msgstr ""
 
-#: internal/cli/cli.go:898
+#: internal/cli/cli.go:920
 msgid "Nothing is waiting for your decision."
 msgstr ""
 
-#: internal/cli/cli.go:906
+#: internal/cli/cli.go:928
 msgid "[review]: the assistant is not sure, read it first. [hint]: confirm it as root first. [report]: nothing to apply."
 msgstr ""
 
-#: internal/cli/cli.go:907
+#: internal/cli/cli.go:929
 msgid "Details: basalt show ID.   Then: sudo basalt apply ID, or sudo basalt ignore ID."
 msgstr ""
 
-#: internal/cli/cli.go:995
-msgid "it worked and every check passed"
+#: internal/cli/drivers.go:102
+msgid "No snapshot from before the NVIDIA driver install is known on this system."
 msgstr ""
 
-#: internal/cli/cli.go:997
-msgid "it did NOT verify"
-msgstr ""
-
-#: internal/cli/cli.go:999
-#, c-format
-msgid "Applied on %s UTC: %s (snapshots %d before, %d after; audit record #%d)"
-msgstr ""
-
-#: internal/cli/drivers.go:136
+#: internal/cli/drivers.go:142
 msgid "Graphics hardware"
 msgstr ""
 
-#: internal/cli/drivers.go:138
+#: internal/cli/drivers.go:144
 msgid "No display controller was found."
 msgstr ""
 
-#: internal/cli/drivers.go:146
+#: internal/cli/drivers.go:152
 #, c-format
 msgid "driver now: %s"
 msgstr ""
 
-#: internal/cli/drivers.go:148
+#: internal/cli/drivers.go:154
 msgid "shows the boot screen"
 msgstr ""
 
-#: internal/cli/drivers.go:156
+#: internal/cli/drivers.go:162
 #, c-format
 msgid "Recommended: the NVIDIA driver %s (proprietary) for %s."
 msgstr ""
 
-#: internal/cli/drivers.go:157
+#: internal/cli/drivers.go:163
 msgid "What changes if you install it:"
 msgstr ""
 
-#: internal/cli/drivers.go:161
+#: internal/cli/drivers.go:167
 #, c-format
 msgid "Packages: %s"
 msgstr ""
 
-#: internal/cli/drivers.go:163
+#: internal/cli/drivers.go:169
 #, c-format
 msgid "The NVIDIA driver %s is installed (%s)."
 msgstr ""
 
-#: internal/cli/drivers.go:165
+#: internal/cli/drivers.go:171
 #, c-format
 msgid "The NVIDIA driver %s is installed but switched off since %s: %s. nouveau is used."
 msgstr ""
 
-#: internal/cli/drivers.go:167
+#: internal/cli/drivers.go:173
 msgid "Driver installation is coming soon: the basalt-nonfree repository is not published yet."
 msgstr ""
 
-#: internal/cli/drivers.go:169
+#: internal/cli/drivers.go:175
 msgid "No NVIDIA GPU: the drivers already installed are the right ones."
 msgstr ""
 
-#: internal/cli/drivers.go:175
+#: internal/cli/drivers.go:181
 msgid "Before installing:"
 msgstr ""
 
-#: internal/cli/drivers.go:181
+#: internal/cli/drivers.go:187
 msgid "waiting for the first start to check it"
 msgstr ""
 
-#: internal/cli/drivers.go:183
+#: internal/cli/drivers.go:189
 msgid "in use"
 msgstr ""
 
-#: internal/cli/drivers.go:185
+#: internal/cli/drivers.go:191
 msgid "off, nouveau is used"
 msgstr ""
 
-#: internal/cli/drivers.go:187
+#: internal/cli/drivers.go:193
 msgid "not set up"
 msgstr ""
 
-#: internal/cli/drivers.go:189
+#: internal/cli/drivers.go:195
 #, c-format
 msgid "State: %s."
 msgstr ""
 
-#: internal/cli/drivers.go:191
+#: internal/cli/drivers.go:197
 #, c-format
 msgid "This start uses: %s %s"
 msgstr ""
 
-#: internal/cli/drivers.go:194
+#: internal/cli/drivers.go:200
 #, c-format
 msgid "Kernel %s waits for its NVIDIA module; the computer keeps starting an older kernel."
 msgstr ""
 
-#: internal/cli/drivers.go:197
+#: internal/cli/drivers.go:203
 #, c-format
 msgid "Secure Boot: %s."
 msgstr ""
 
-#: internal/cli/drivers.go:205
+#: internal/cli/drivers.go:211
 msgid "Read the license: basalt drivers license nvidia"
 msgstr ""
 
-#: internal/cli/drivers.go:206
+#: internal/cli/drivers.go:212
 msgid "Install it: sudo basalt drivers install nvidia --apply"
 msgstr ""
 
-#: internal/cli/drivers.go:209
+#: internal/cli/drivers.go:215
 msgid "Return to the snapshot taken before the install: sudo basalt drivers rollback --apply"
 msgstr ""
 
-#: internal/cli/drivers.go:210
+#: internal/cli/drivers.go:216
 msgid "Try the NVIDIA driver again at the next start: sudo basalt-nvidia retry"
 msgstr ""
 
-#: internal/cli/drivers.go:212
+#: internal/cli/drivers.go:218
 #, c-format
 msgid "More: %s"
-msgstr ""
-
-#: internal/cli/drivers.go:99
-msgid "No snapshot from before the NVIDIA driver install is known on this system."
 msgstr ""
 
 #: internal/cli/fallback.go:39

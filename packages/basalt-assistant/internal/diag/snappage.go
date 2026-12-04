@@ -28,6 +28,10 @@ const PageVersion = 1
 // KeepNewest is how many of the newest entries a cleanup never deletes.
 const KeepNewest = 5
 
+// ManualLimit is how many snapshots taken by hand may exist: they are
+// never deleted automatically, so they cannot pile up silently.
+const ManualLimit = 10
+
 // MaxSummaries bounds the package summaries one refresh computes (each
 // reads two package databases); the rest follow in the next refresh.
 const MaxSummaries = 12
@@ -70,6 +74,13 @@ type PageEntry struct {
 	// Unfinished: a pre snapshot without its post (a transaction still
 	// running, or one that was interrupted).
 	Unfinished bool `json:"unfinished,omitempty"`
+	// AutoCleanup is snapper's own cleanup algorithm for the entry's
+	// snapshots ("number", "timeline"; "" when snapper never deletes them
+	// by itself): the page's keep rules do not stop snapper's cleanup.
+	AutoCleanup string `json:"auto_cleanup,omitempty"`
+	// Role: what still needs this snapshot ("undo", "driver"), from its
+	// userdata basalt-keep.
+	Role string `json:"role,omitempty"`
 	// Keep says why a cleanup never deletes this entry ("" when it may):
 	// running, default, booted, newest, important, initial, undo, driver,
 	// manual, running-transaction.
@@ -106,10 +117,27 @@ type Page struct {
 	RollbackPending bool `json:"rollback_pending"`
 	// BootedNumber: started read-only from the boot menu (0: no).
 	BootedNumber int `json:"booted_number,omitempty"`
-	// Busy: a package transaction is running; changes wait.
-	Busy    bool        `json:"busy"`
-	Entries []PageEntry `json:"entries"`
-	Space   Space       `json:"space"`
+	// Busy: a package transaction is running; changes wait. BusyReason
+	// says what (the rpm lock, dnf, dracut); empty when only guessed from
+	// a young unfinished snapshot.
+	Busy       bool   `json:"busy"`
+	BusyReason string `json:"busy_reason,omitempty"`
+	// ReadOnly: started read-only from the boot menu's snapshot
+	// BootedNumber: nothing can be stored; only keeping this state works.
+	ReadOnly bool `json:"read_only,omitempty"`
+	// Unsupported says why rollbacks cannot work on this layout (the list
+	// is shown, no change is offered).
+	Unsupported string `json:"unsupported,omitempty"`
+	// NumberLimit and ImportantLimit: snapper's number cleanup keeps this
+	// many snapshots (and important ones) and deletes older ones by itself.
+	NumberLimit    string `json:"number_limit,omitempty"`
+	ImportantLimit string `json:"important_limit,omitempty"`
+	// Manual counts the snapshots taken by hand; ManualLimit is how many
+	// may exist before one has to be deleted.
+	Manual      int         `json:"manual"`
+	ManualLimit int         `json:"manual_limit"`
+	Entries     []PageEntry `json:"entries"`
+	Space       Space       `json:"space"`
 	// Cleanup is what a cleanup would delete now.
 	Cleanup CleanupPlan `json:"cleanup"`
 	// SummariesPending: package summaries not computed yet (the next
@@ -280,7 +308,7 @@ func GroupEntries(snaps []Snapshot) []PageEntry {
 		}
 		e := PageEntry{Number: s.Number, Numbers: []int{s.Number}, Time: s.Time, Kind: entryKind(s),
 			Description: s.Description, Proposal: s.Userdata["proposal"], Exclusive: -1,
-			Important: s.Userdata["important"] == "yes"}
+			Important: s.Userdata["important"] == "yes", AutoCleanup: s.Cleanup, Role: s.Userdata["basalt-keep"]}
 		if s.Type == "pre" {
 			if p, ok := postOf[s.Number]; ok {
 				e.Post = p.Number
@@ -389,6 +417,12 @@ func BuildPage(in PageInput) Page {
 			p.Busy = true
 		}
 	}
+	for _, e := range p.Entries {
+		if e.Kind == "manual" {
+			p.Manual++
+		}
+	}
+	p.ManualLimit = ManualLimit
 	keepRules(&p, in)
 	p.Cleanup = planCleanup(p)
 	return p
@@ -409,6 +443,12 @@ func keepRules(p *Page, in PageInput) {
 			why = "booted"
 		case e.Unfinished && !e.Time.IsZero() && in.Now.Sub(e.Time) < in.MinAge:
 			why = "running-transaction"
+		case e.Unfinished:
+			// A change that never got its "after" snapshot: never deleted
+			// by a cleanup, only on its own, with the sheet saying so.
+			why = "unfinished"
+		case e.Role == "undo" || e.Role == "driver":
+			why = e.Role
 		case e.Kind == "initial":
 			why = "initial"
 		case e.Important:
@@ -420,6 +460,9 @@ func keepRules(p *Page, in PageInput) {
 			for _, n := range e.Numbers {
 				if w := in.Protected[n]; w != "" {
 					why = w
+					if w == "undo" || w == "driver" {
+						e.Role = w
+					}
 					break
 				}
 			}

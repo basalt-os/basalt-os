@@ -42,6 +42,7 @@ initial=1
 only_initial=0
 auto=0
 check=0
+keep_initial=0
 for a in "$@"; do
   case "$a" in
     --no-grub-mkconfig) mkconfig=0 ;;
@@ -49,9 +50,28 @@ for a in "$@"; do
     --initial-snapshot) only_initial=1 ;;
     --auto) auto=1 ;;
     --check) check=1 ;;
-    *) echo "usage: basalt-snapshots-setup [--no-grub-mkconfig] [--no-initial-snapshot] | --initial-snapshot | --auto [--check]" >&2; exit 2 ;;
+    --keep-initial) keep_initial=1 ;;
+    *) echo "usage: basalt-snapshots-setup [--no-grub-mkconfig] [--no-initial-snapshot] | --initial-snapshot | --auto [--check] | --keep-initial" >&2; exit 2 ;;
   esac
 done
+
+# --keep-initial: the first snapshot of a system set up by an older
+# version was created with snapper's number cleanup, which deletes it once
+# enough important snapshots exist. Take it out of that cleanup (the
+# Snapshots page keeps it, and says so).
+if [[ ${keep_initial:-0} == 1 ]]; then
+  [[ -e "/etc/snapper/configs/$SNAPPER_CONFIG" ]] || exit 0
+  # Through snapperd when it runs, so its cached list (which its cleanup
+  # reads) sees the change.
+  sn=(snapper --no-dbus)
+  [[ -S /run/dbus/system_bus_socket ]] && snapper -c "$SNAPPER_CONFIG" get-config >/dev/null 2>&1 && sn=(snapper)
+  "${sn[@]}" -c "$SNAPPER_CONFIG" --csvout list --columns number,cleanup,description 2>/dev/null |
+    awk -F, '$2 == "number" && $3 == "initial state" {print $1}' | while read -r n; do
+      "${sn[@]}" -c "$SNAPPER_CONFIG" modify --cleanup-algorithm "" "$n" &&
+        printf 'basalt-snapshots-setup: the first snapshot (%s) is no longer removed by the number cleanup\n' "$n" >&2
+    done
+  exit 0
+fi
 
 log() { printf 'basalt-snapshots-setup: %s\n' "$*" >&2; }
 die() { log "error: $*"; exit 1; }
@@ -104,9 +124,9 @@ mountpoint -q /boot || log "warning: /boot is not a separate file system; snapsh
 initial_snapshot() {
   if [[ -z "$(snapper --no-dbus -c "$SNAPPER_CONFIG" --csvout list --columns number 2>/dev/null | sed 1d | grep -vx 0 || true)" ]]; then
     local n
-    n="$(snapper -c "$SNAPPER_CONFIG" create -t single -p -c number \
+    n="$(snapper -c "$SNAPPER_CONFIG" create -t single -p \
         -d "initial state" --userdata "important=yes" 2>/dev/null ||
-      snapper --no-dbus -c "$SNAPPER_CONFIG" create -t single -p -c number \
+      snapper --no-dbus -c "$SNAPPER_CONFIG" create -t single -p \
         -d "initial state" --userdata "important=yes")"
     log "created snapshot $n (initial state)"
     /usr/bin/basalt-snapshot-boot update
