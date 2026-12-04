@@ -42,6 +42,9 @@ Look (no changes, no confirmation):
   basalt fix selinux [--since 1h]     recent SELinux denials and the known fix for each
   basalt snapshots [list]             snapshots of the system
   basalt snapshots diff A [B]         packages and files that differ (B: 0 or left out = now)
+  basalt snapshots page [--cached]    Settings, Snapshots: entries, sizes, keep rules, cleanup
+  basalt snapshots changes N [--files] what differs between snapshot N and now (root, or --cached)
+  basalt snapshots propose rollback N | delete N,M | cleanup --expect N,M | create --description-hex HEX
   basalt disk                         what uses the disk, and when it will be full
   basalt pending [--all]              proposals waiting for your decision
   basalt show ID                      one proposal in full
@@ -128,12 +131,17 @@ type opts struct {
 	// --cached: from the report root's executor keeps (drivers): no rpm
 	// or dnf runs (the desktop's read helper asks this way).
 	cached bool
-	kv     map[string]string
+	// --files: basalt snapshots changes N --files (the file view).
+	files bool
+	// --idle: basalt snapshots guard checks that no package change runs.
+	idle bool
+	kv   map[string]string
 }
 
 // valueOpts are the options of basalt channels and basalt __source that
 // take a value (kept in opts.kv).
 var valueOpts = map[string]bool{"--consent": true, "--repo-url": true, "--baseurl": true, "--key-url": true, "--name": true,
+	"--expect": true, "--description-hex": true, "--until": true, "--role": true, "--manual-below": true,
 	"--id": true, "--options": true, "--url-type": true, "--url": true, "--fingerprint": true, "--repo-gpgcheck": true, "--catalog": true, "--group": true}
 
 func parse(argv []string) (opts, error) {
@@ -197,6 +205,10 @@ func parse(argv []string) (opts, error) {
 			o.security = true
 		case "--cached":
 			o.cached = true
+		case "--files":
+			o.files = true
+		case "--idle":
+			o.idle = true
 		case "--source":
 			o.source, err = val()
 		case "-h", "--help":
@@ -231,6 +243,9 @@ type app struct {
 	tty   bool // stdout is a terminal
 
 	version string
+	// saveErr: a proposal could not be stored (a read-only root, a full
+	// disk). Never reported as stored; the command fails.
+	saveErr error
 }
 
 // Main runs the CLI and returns the exit code.
@@ -269,6 +284,9 @@ func Main(argv []string, version string) int {
 
 	ctx := context.Background()
 	err = a.dispatch(ctx)
+	if err == nil && a.saveErr != nil {
+		err = fmt.Errorf("the proposal could not be stored: %v", a.saveErr)
+	}
 	if err != nil {
 		if errors.Is(err, errNotSent) {
 			return 1 // the reason was already shown
@@ -363,6 +381,14 @@ func (a *app) applier() *apply.Applier {
 	return ap
 }
 
+// storeErr is the error of the last keep ("could not be stored").
+func (a *app) storeErr() error {
+	if a.saveErr != nil {
+		return fmt.Errorf("the proposal could not be stored: %v", a.saveErr)
+	}
+	return nil
+}
+
 // keep stores a proposal (root only), reusing an open one with the same
 // key so repeated diagnoses do not pile up. Decisions are logged here.
 func (a *app) keep(p *proposal.Proposal) *proposal.Proposal {
@@ -372,11 +398,17 @@ func (a *app) keep(p *proposal.Proposal) *proposal.Proposal {
 	if old := a.store.FindOpen(p.Key); old != nil {
 		p.ID, p.Created, p.Seen = old.ID, old.Created, old.Seen+1
 	}
+	// Every snapshot rollback, delete and update undo, whatever diagnosis
+	// or request made it, takes the one path (prepareSnapshots).
+	if err := a.prepareProposal(context.Background(), p); err != nil {
+		a.saveErr = err
+		return p
+	}
 	for i := range p.Decisions {
 		p.Decisions[i] = a.layer.Record(p.Decisions[i], "propose "+p.ID+" (cli)")
 	}
 	if err := a.store.Save(p); err != nil {
-		fmt.Fprintln(os.Stderr, "basalt: cannot store the proposal:", err)
+		a.saveErr = err
 		return p
 	}
 	cmds, _ := p.Commands()
@@ -679,6 +711,10 @@ func (a *app) confirm(ctx context.Context) error {
 		Report: p.Report + " Confirmed as root: " + hints[0].Reason + ".", Facts: confirmedFacts(p),
 		Evidence: append(append([]string{}, p.Evidence...), evidence...),
 		Extra:    map[string]string{"confirms": p.ID, "origin": p.Source}}
+	if err := a.prepareProposal(ctx, q); err != nil {
+		_, _ = a.audit.Append("refuse", "hint "+p.ID+" not confirmed: "+err.Error(), map[string]any{"proposal": p.ID})
+		return fmt.Errorf("hint of %s not confirmed: %w", p.ID, err)
+	}
 	if err := a.store.Save(q); err != nil {
 		return err
 	}
@@ -743,6 +779,20 @@ func (a *app) snapshots(ctx context.Context) error {
 		sub = a.o.args[1]
 	}
 	switch sub {
+	case "page", "refresh":
+		return a.snapshotsPage(ctx, sub == "refresh")
+	case "changes":
+		return a.snapshotsChanges(ctx)
+	case "propose":
+		return a.snapshotsPropose(ctx)
+	case "guard":
+		return a.snapshotsGuard(ctx)
+	case "keep-booted":
+		return a.snapshotsKeepBooted(ctx)
+	case "measure":
+		return a.snapshotsMeasure(ctx)
+	case "keep-migrate":
+		return a.snapshotsKeepMigrate(ctx)
 	case "list":
 		view := a.env.SnapshotsView(ctx)
 		if view.Unread != "" {
@@ -843,6 +893,9 @@ func (a *app) snapshots(ctx context.Context) error {
 		p := a.keep(report.FromRollback("cli", plan, why, before))
 		if !a.root {
 			return a.present(ctx, p)
+		}
+		if err := a.storeErr(); err != nil {
+			return err
 		}
 		if a.o.yes && a.o.confirm == "" {
 			// Non-interactive: store it and print the id and the code to

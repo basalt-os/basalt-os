@@ -1,0 +1,24 @@
+[Unit]
+Description=Write the Snapshots page report (%i)
+Documentation=https://github.com/basalt-os/basalt-os/blob/main/docs/snapshots.md
+# Any local administrator may start it without a password: at most 6
+# starts a minute per instance, and the reports run one at a time
+# (basalt snapshots changes takes a lock; a report younger than 10 minutes
+# is reused).
+StartLimitIntervalSec=60
+StartLimitBurst=6
+
+[Service]
+# Settings, Snapshots: %i is "list" (basalt snapshots refresh: sizes from
+# btrfs quota groups, the package summaries of each transaction, the
+# running and default snapshots), "space" (basalt snapshots measure: what
+# the kept snapshots hold, btrfs filesystem du once, at most 8 minutes;
+# quotas stay off), "packages-N" or "files-N" (what differs
+# between snapshot N and the system now). Written for the desktop, so that
+# it never runs rpm, btrfs or snapper itself. Changes nothing.
+# SELinux: basalt_apply_t.
+Type=oneshot
+ExecStart=/usr/libexec/basalt-assistant/basalt-apply-exec snapshots-report %i
+TimeoutStartSec=10min
+Nice=10
+IOSchedulingClass=idle

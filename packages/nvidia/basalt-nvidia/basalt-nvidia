@@ -218,6 +218,22 @@ apply_snapshot() {
   [[ $best -gt 0 ]] && echo "$best $prop"
 }
 
+# forget-snapshot N: the snapshot taken before the install was deleted
+# (Settings, Snapshots): stop offering a rollback to it.
+cmd_forget_snapshot() {
+  need_root
+  [[ "$1" =~ ^[1-9][0-9]{0,6}$ ]] || { echo "usage: basalt-nvidia forget-snapshot N" >&2; exit 2; }
+  load_state || { echo "no driver state: nothing to forget"; return 0; }
+  if [[ "${S[snapshot]:-}" == "$1" ]]; then
+    S[snapshot]=""
+    save_state
+    ledger driver.snapshot.forget ok driver nvidia snapshot "$1"
+    say "Snapshot $1 is gone: the driver's rollback is no longer offered."
+  else
+    say "The driver's rollback does not use snapshot $1: nothing to forget."
+  fi
+}
+
 cmd_arm() {
   need_root
   load_state || true
@@ -461,6 +477,7 @@ case "$cmd" in
   check) cmd_check ;;
   fallback) cmd_fallback "${1:-}" ;;
   retry) cmd_retry ;;
+  forget-snapshot) cmd_forget_snapshot "${1:-}" ;;
   select-default) cmd_select_default ;;
   run) cmd_run "$@" ;;
   -h | --help | help) sed -n '2,19p' "$0" ;;

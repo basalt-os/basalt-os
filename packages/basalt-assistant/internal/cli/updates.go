@@ -161,6 +161,9 @@ func (a *app) updates(ctx context.Context) error {
 		return ap.RunAfter(ctx, p)
 	case "rollback":
 		r := updates.Build(ctx, s)
+		if r.Undo == nil && r.UndoGone != "" {
+			return errors.New(r.UndoGone)
+		}
 		if r.Undo == nil {
 			return errors.New("no update with a snapshot from before it is known on this system: nothing to undo here (basalt snapshots lists every snapshot)")
 		}
@@ -181,6 +184,9 @@ func (a *app) updates(ctx context.Context) error {
 // reference with --json (the desktop's read helper asks for that).
 func (a *app) storeAndPresent(ctx context.Context, p *proposal.Proposal) error {
 	p = a.keep(p)
+	if err := a.storeErr(); err != nil {
+		return err
+	}
 	if a.o.json {
 		return a.printJSON(storedRef(p, a.root))
 	}

@@ -21,6 +21,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/keymap"
 	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/risks"
@@ -38,6 +40,7 @@ const (
 	FileRestore       = "file.restore"       // copy one file back from a snapshot
 	SnapshotRollback  = "snapshot.rollback"  // basalt-rollback N
 	SnapshotDelete    = "snapshot.delete"    // snapper delete N
+	SnapshotCreate    = "snapshot.create"    // snapper create: a snapshot taken by hand, with its description
 	JournalVacuum     = "journal.vacuum"     // journalctl --vacuum-size
 	DnfClean          = "dnf.clean"          // dnf clean packages
 	DriverInstall     = "driver.install"     // basalt-nonfree on, NVIDIA driver installed, trial boot armed
@@ -143,7 +146,7 @@ type Action struct {
 // are hints until the root command line confirms the snapshot
 // (`basalt confirm ID`).
 func NeedsRootView(kind string) bool {
-	return kind == FileRestore || kind == SnapshotRollback || kind == UpdateRollback
+	return kind == FileRestore || kind == SnapshotRollback || kind == UpdateRollback || kind == SnapshotDelete
 }
 
 // AnyNeedsRootView reports a list with such an action.
@@ -358,6 +361,16 @@ func (a Action) Validate() error {
 		if _, err := snapNum(p["snapshot"]); err != nil {
 			return err
 		}
+		if err := snapGuardParams(a.Kind, p); err != nil {
+			return err
+		}
+	case SnapshotCreate:
+		if err := CheckSnapshotDescription(p["description"]); err != nil {
+			return err
+		}
+		if u := p["until"]; u != "" && !reUnix.MatchString(u) {
+			return fmt.Errorf("until %q", u)
+		}
 	case JournalVacuum:
 		if !reSize.MatchString(p["size"]) {
 			return fmt.Errorf("size %q (use e.g. 200M)", p["size"])
@@ -415,6 +428,9 @@ func (a Action) Validate() error {
 		}
 	case UpdateRollback:
 		if _, err := snapNum(p["snapshot"]); err != nil {
+			return err
+		}
+		if err := snapGuardParams(SnapshotRollback, p); err != nil {
 			return err
 		}
 		if !reProp.MatchString(p["proposal"]) {
@@ -509,11 +525,31 @@ func (a Action) Commands() ([]runner.Command, error) {
 			{Argv: []string{"restorecon", "-v", p["path"]}, Description: "label the restored file"},
 		}, nil
 	case SnapshotRollback:
-		return []runner.Command{{Argv: []string{"basalt-rollback", "--yes", p["snapshot"]},
-			Description: "make snapshot " + p["snapshot"] + " the root at the next boot (data subvolumes untouched)"}}, nil
+		argv := []string{"basalt-rollback", "--yes"}
+		desc := "make snapshot " + p["snapshot"] + " the root at the next boot (data subvolumes untouched)"
+		if p["kernel"] != "" {
+			argv = append(argv, "--kernel", p["kernel"])
+			desc += ", starting kernel " + p["kernel"]
+		}
+		if p["relabel"] != "" {
+			argv = append(argv, "--relabel", p["relabel"])
+		}
+		return append(snapGuard(a.Kind, p), runner.Command{Argv: append(argv, p["snapshot"]), Description: desc, Step: "rollback"}), nil
 	case SnapshotDelete:
-		return []runner.Command{{Argv: []string{"snapper", "-c", "root", "delete", p["snapshot"]},
-			Description: "delete snapshot " + p["snapshot"] + " and free the space only it holds"}}, nil
+		cmds := append(snapGuard(a.Kind, p), runner.Command{Argv: []string{"snapper", "-c", "root", "delete", p["snapshot"]},
+			Description: "delete snapshot " + p["snapshot"] + " and free the space only it holds", Step: "delete"})
+		if p["role"] == "driver" {
+			// basalt-nvidia remembers this snapshot as the way back from the
+			// driver: it forgets it, so nothing points at a missing snapshot.
+			cmds = append(cmds, runner.Command{Argv: []string{"basalt-nvidia", "forget-snapshot", p["snapshot"]},
+				Description: "the NVIDIA driver no longer offers a rollback to snapshot " + p["snapshot"], Step: "forget"})
+		}
+		return cmds, nil
+	case SnapshotCreate:
+		// No cleanup algorithm: snapper never deletes it on its own; the
+		// person deletes it on the Snapshots page or with snapper.
+		return append(snapGuard(a.Kind, p), runner.Command{Argv: []string{"snapper", "-c", "root", "create", "-t", "single", "--userdata", "basalt=manual",
+			"-d", p["description"]}, Description: "take a snapshot of the system now: " + p["description"], Step: "create"}), nil
 	case JournalVacuum:
 		return []runner.Command{{Argv: []string{"journalctl", "--vacuum-size=" + p["size"]},
 			Description: "shrink archived journal files to " + p["size"]}}, nil
@@ -561,8 +597,16 @@ func (a Action) Commands() ([]runner.Command, error) {
 				Description: "install " + what + ", exactly the versions shown"},
 		}, nil
 	case UpdateRollback:
-		return []runner.Command{{Argv: []string{"basalt-rollback", "--yes", p["snapshot"]},
-			Description: "undo the update " + p["proposal"] + ": make snapshot " + p["snapshot"] + ", taken just before it, the root at the next boot (your files untouched)"}}, nil
+		argv := []string{"basalt-rollback", "--yes"}
+		if p["kernel"] != "" {
+			argv = append(argv, "--kernel", p["kernel"])
+		}
+		if p["relabel"] != "" {
+			argv = append(argv, "--relabel", p["relabel"])
+		}
+		return append(snapGuard(a.Kind, p), runner.Command{Argv: append(argv, p["snapshot"]),
+			Description: "undo the update " + p["proposal"] + ": make snapshot " + p["snapshot"] + ", taken just before it, the root at the next boot (your files untouched)",
+			Step:        "rollback"}), nil
 	case RepoEnable, RepoDisable:
 		var out []runner.Command
 		if p["definition"] == "install" {
@@ -723,6 +767,15 @@ func (a Action) Verify(since time.Time) []Check {
 					return true, "default subvolume " + strings.TrimSpace(def) + ", running root id " + root
 				}
 				return false, "default subvolume is still the running root"
+			}}}
+	case SnapshotCreate:
+		return []Check{{Description: "a snapshot taken by hand is listed: " + p["description"],
+			Func: func(ctx context.Context, r runner.Reader) (bool, string) {
+				res := r.Read(ctx, "snapper", "--no-dbus", "--iso", "-c", "root", "--csvout", "list", "--columns", "number,date,userdata,description")
+				if n, ok := NewManualSnapshot(res.Out, p["description"], since); ok {
+					return true, "snapshot " + strconv.Itoa(n)
+				}
+				return false, "no snapshot with this description was taken by this request"
 			}}}
 	case SnapshotDelete:
 		return []Check{{Description: "deleted subvolumes cleaned up (space released)", Argv: []string{"btrfs", "subvolume", "sync", "/"}},
@@ -943,9 +996,159 @@ func (a Action) Describe() string {
 	if err != nil {
 		return a.Kind + " (invalid: " + err.Error() + ")"
 	}
-	parts := make([]string, len(cmds))
-	for i, c := range cmds {
-		parts[i] = c.Description
+	// The guard step checks, it changes nothing: titles say the change.
+	parts := make([]string, 0, len(cmds))
+	for _, c := range cmds {
+		if c.Step != "guard" {
+			parts = append(parts, c.Description)
+		}
 	}
 	return strings.Join(parts, "; ")
+}
+
+// CheckSnapshotDescription validates the description of a snapshot taken
+// by hand (snapshot.create): letters, digits, spaces and common
+// punctuation, 1 to 80 characters, not starting with a dash. It reaches
+// snapper as one argument, never through a shell.
+func CheckSnapshotDescription(d string) error {
+	if !utf8.ValidString(d) || d == "" || strings.TrimSpace(d) != d {
+		return errors.New("description: empty, not valid text, or starts or ends with a space")
+	}
+	if utf8.RuneCountInString(d) > 80 {
+		return errors.New("description: longer than 80 characters")
+	}
+	if strings.HasPrefix(d, "-") {
+		return errors.New("description: may not start with a dash")
+	}
+	for _, r := range d {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == ' ' || strings.ContainsRune(".,:;()'!?-_/+#&@", r) {
+			continue
+		}
+		return fmt.Errorf("description: %q is not allowed", r)
+	}
+	return nil
+}
+
+// Parameters of snapshot.rollback and snapshot.delete as the Snapshots
+// page stores them: id (the snapshot's identity, N@YYYYMMDDhhmmss@UUID:
+// snapper reuses numbers), until (the proposal's expiry, Unix seconds),
+// kernel (the kernel a rollback starts), relabel (a rollback across SELinux
+// policies relabels the data volumes at the next start), role (the
+// snapshot the update's undo or the NVIDIA driver's rollback needs).
+var (
+	reSnapID    = regexp.MustCompile(`^([1-9][0-9]{0,6})@[0-9]{14}@[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	reUnix      = regexp.MustCompile(`^[1-9][0-9]{9,11}$`)
+	reKernelRel = regexp.MustCompile(`^[0-9][0-9A-Za-z._+-]{0,100}$`)
+)
+
+var reRelabel = regexp.MustCompile(`^/(var|srv)(/[A-Za-z0-9._+@-]+)*(:/(var|srv)(/[A-Za-z0-9._+@-]+)*)*$`)
+
+func snapGuardParams(kind string, p map[string]string) error {
+	if id := p["id"]; id != "" {
+		m := reSnapID.FindStringSubmatch(id)
+		if m == nil || m[1] != p["snapshot"] {
+			return fmt.Errorf("snapshot identity %q does not name snapshot %s", id, p["snapshot"])
+		}
+	}
+	if u := p["until"]; u != "" && !reUnix.MatchString(u) {
+		return fmt.Errorf("until %q", u)
+	}
+	if kind == SnapshotRollback {
+		if k := p["kernel"]; k != "" && !reKernelRel.MatchString(k) {
+			return fmt.Errorf("kernel %q is not a kernel release", k)
+		}
+		if r := p["relabel"]; r != "" && (!reRelabel.MatchString(r) || strings.Contains(r, "..")) {
+			return fmt.Errorf("relabel %q: data volumes under /var or /srv, separated by colons", r)
+		}
+	}
+	if kind == SnapshotDelete {
+		if r := p["role"]; r != "" && r != "undo" && r != "driver" && r != "unfinished" {
+			return fmt.Errorf("role %q", r)
+		}
+	}
+	return nil
+}
+
+// ManualLimit is how many snapshots taken by hand may exist at a time.
+const ManualLimit = 10
+
+// IdentityRequired are the kinds a stored proposal must name by identity
+// and expiry: whatever made the proposal (Settings, the command line, a
+// diagnosis, an MCP client through basalt confirm), they pass the guard.
+func IdentityRequired(kind string) bool {
+	return kind == SnapshotRollback || kind == SnapshotDelete || kind == UpdateRollback
+}
+
+// ErrNoIdentity: a rollback or delete stored without the snapshot's
+// identity (an older version stored it): it is never applied.
+var ErrNoIdentity = errors.New("stored without the snapshot's identity and expiry (by an older version): nothing was changed; ask again")
+
+// snapGuard is the first step of every snapshot rollback, delete and
+// update undo, and of a snapshot taken by hand: basalt snapshots guard
+// checks, when the proposal is applied, that nothing changes the installed
+// system (a package transaction, an update prepared for the next start),
+// that the proposal has not expired, that the snapshot is still the one it
+// names and still has the role it had (a delete), and that fewer than
+// ManualLimit snapshots taken by hand exist (a create).
+func snapGuard(kind string, p map[string]string) []runner.Command {
+	argv := []string{"basalt", "snapshots", "guard", "--idle"}
+	if p["until"] != "" {
+		argv = append(argv, "--until", p["until"])
+	}
+	desc := ""
+	switch kind {
+	case SnapshotCreate:
+		argv = append(argv, "--manual-below", strconv.Itoa(ManualLimit))
+		desc = fmt.Sprintf("check that the request has not expired, fewer than %d snapshots taken by hand exist, and no package change is running", ManualLimit)
+	case SnapshotDelete:
+		role := p["role"]
+		if role == "" {
+			role = "none"
+		}
+		// A preview (not stored yet) has no identity: proposal.Validate
+		// never stores or applies one without it.
+		if p["id"] != "" {
+			argv = append(argv, "--id", p["id"], "--role", role)
+		}
+		desc = "check that snapshot " + p["snapshot"] + " is still the one shown, with the same role, the request has not expired, and no package change is running"
+	default:
+		if p["id"] != "" {
+			argv = append(argv, "--id", p["id"])
+		}
+		desc = "check that snapshot " + p["snapshot"] + " is still the one shown, the request has not expired, and no package change is running"
+	}
+	return []runner.Command{{Argv: argv, Description: desc, Step: "guard"}}
+}
+
+// NewManualSnapshot finds, in `snapper --csvout list --columns
+// number,date,userdata,description`, the snapshot taken by hand with this
+// description at or after since (snapper's dates are local time, to the
+// second): an older one with the same description is not this request's.
+func NewManualSnapshot(csv, desc string, since time.Time) (int, bool) {
+	for _, l := range strings.Split(csv, "\n") {
+		f := strings.SplitN(l, ",", 4)
+		if len(f) < 4 || !strings.Contains(f[2], "basalt=manual") || strings.Trim(f[3], `"`) != desc {
+			continue
+		}
+		n, err := strconv.Atoi(f[0])
+		if err != nil {
+			continue
+		}
+		t, err := parseSnapperDate(f[1])
+		if err != nil || t.Before(since.Truncate(time.Second)) {
+			continue
+		}
+		return n, true
+	}
+	return 0, false
+}
+
+func parseSnapperDate(s string) (time.Time, error) {
+	s = strings.Trim(s, `"`)
+	for _, layout := range []string{"2006-01-02 15:04:05", "Mon 02 Jan 2006 03:04:05 PM MST", "Mon Jan  2 15:04:05 2006", time.RFC3339} {
+		if t, err := time.ParseInLocation(layout, s, time.Local); err == nil {
+			return t, nil
+		}
+	}
+	return time.Time{}, fmt.Errorf("date %q", s)
 }

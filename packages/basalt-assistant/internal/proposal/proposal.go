@@ -108,6 +108,7 @@ var ErrNeedsRootView = errors.New("a file restore or a snapshot rollback from th
 // passes its validator, and the confined view proposes no change that rests
 // on a snapshot it could not check.
 func (p *Proposal) Validate() error {
+	deletes, lone, others := 0, "", 0
 	for _, a := range p.Actions {
 		if err := a.Validate(); err != nil {
 			return fmt.Errorf("action %s: %w", a.Kind, err)
@@ -115,6 +116,24 @@ func (p *Proposal) Validate() error {
 		if p.FromConfinedView() && action.NeedsRootView(a.Kind) {
 			return fmt.Errorf("%s from %s: %w", a.Kind, p.Source, ErrNeedsRootView)
 		}
+		// Every snapshot rollback, delete and update undo names its
+		// snapshot by identity and expires, whatever made the proposal.
+		if action.IdentityRequired(a.Kind) && (a.Params["id"] == "" || a.Params["until"] == "") {
+			return fmt.Errorf("%s of snapshot %s: %w", a.Kind, a.Params["snapshot"], action.ErrNoIdentity)
+		}
+		if a.Kind == action.SnapshotDelete {
+			deletes++
+			if r := a.Params["role"]; r != "" && (lone == "" || lone == r) {
+				lone = r
+			} else {
+				others++
+			}
+		}
+	}
+	// The undo's and the driver's snapshots and an unfinished change are
+	// deleted on their own (one pair at most), never with others.
+	if lone != "" && (deletes > 2 || others > 0) {
+		return fmt.Errorf("snapshot.delete: a snapshot with the role %q is deleted on its own, not with others", lone)
 	}
 	for _, h := range p.Hints {
 		for _, a := range h.Actions {

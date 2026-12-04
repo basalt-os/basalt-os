@@ -1,0 +1,15 @@
+[Unit]
+Description=Keep the snapshot this computer started from
+Documentation=https://github.com/basalt-os/basalt-os/blob/main/docs/snapshots.md
+# Settings, Snapshots, started read-only from the boot menu's "Basalt OS
+# snapshots": "Keep this state" makes this snapshot the system from the
+# next start (basalt-rollback without a number). The proposal store is in
+# the read-only root, so this is its own unit: starting it asks for an
+# administrator's password (polkit), in the shell's own dialog after the
+# person confirmed on the shell's sheet. It refuses on a normal start.
+ConditionKernelCommandLine=basalt.snapshot
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/basalt-assistant/basalt-apply-exec keep-booted
+TimeoutStartSec=10min

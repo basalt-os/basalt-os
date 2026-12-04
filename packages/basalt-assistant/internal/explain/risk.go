@@ -67,6 +67,8 @@ func riskOf(tr i18n.Tr, a action.Action) (int, string) {
 		return RiskHigh, tr.T("the whole system, but not your data, goes back to an earlier state at the next boot")
 	case action.SnapshotDelete:
 		return RiskHigh, fmt.Sprintf(tr.T("snapshot %s is gone for good and can no longer be rolled back to"), p["snapshot"])
+	case action.SnapshotCreate:
+		return RiskLow, tr.T("a new snapshot holds space as the system changes after it; delete it when it is no longer needed")
 	case action.DriverInstall:
 		return RiskHigh, tr.T("the graphics driver changes at the next start; if it does not work there, the start after it uses nouveau again")
 	case action.UpdateCheck:

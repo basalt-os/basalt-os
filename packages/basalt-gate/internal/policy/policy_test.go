@@ -284,7 +284,7 @@ expires = "30d"
 		r    req
 		call proposal.Call
 	}{
-		{req{kind: "system-assistant", uid: 0}, proposal.Call{Action: "snapshot.delete", Args: map[string]any{"snapshot": "12"}}},
+		{req{kind: "system-assistant", uid: 0}, proposal.Call{Action: "snapshot.delete", Args: map[string]any{"snapshot": "12", "id": "12@20261201100000@0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0", "until": "1800000000"}}},
 		{assistant, proposal.Call{Action: "files.trash.empty", Args: map[string]any{}}},
 		{agentReq, proposal.Call{Action: "screen.capture", Args: map[string]any{}}},
 		{agentReq, proposal.Call{Action: "agent.control", Args: map[string]any{"reason": "click the button"}}},

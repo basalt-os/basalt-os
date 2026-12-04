@@ -568,6 +568,8 @@ func EffectIn(tr i18n.Tr, a action.Action) string {
 		return fmt.Sprintf(tr.T("make snapshot %s the root from the next boot"), p["snapshot"])
 	case action.SnapshotDelete:
 		return fmt.Sprintf(tr.T("delete snapshot %s, which frees the space only it holds"), p["snapshot"])
+	case action.SnapshotCreate:
+		return fmt.Sprintf(tr.T("take a snapshot of the system now: %s"), p["description"])
 	case action.JournalVacuum:
 		return fmt.Sprintf(tr.T("shrink the archived journal files to %s"), p["size"])
 	case action.DnfClean:
