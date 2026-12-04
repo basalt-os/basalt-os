@@ -12,6 +12,12 @@
 # instead, for test fixtures that must never reach the release repository
 # or the installer media.
 #
+# Before repomd.xml of the binary tree is signed, the AppStream catalog of
+# its packages is added (scripts/release/appstream-catalog.sh, the same step
+# as a release; docs/appstream.md). Its origin is REPO_APPSTREAM_ORIGIN,
+# default basalt; clients install the catalog under their own repository
+# id whatever it says.
+#
 # Signing uses the key in $GNUPGHOME_LAB (scripts/lab/keys.sh): the key
 # fingerprint in keyid, its passphrase in passphrase (0600). The private key
 # never leaves that directory and nothing here prints key material.
@@ -23,15 +29,17 @@ if [[ "${1:-}" == --lab ]]; then
   mkdir -p "$REPO_DIR"
 fi
 bin="$REPO_DIR/$FEDORA_RELEASE/$ARCH"
+: "${REPO_APPSTREAM_ORIGIN:=basalt}"
 src="$REPO_DIR/$FEDORA_RELEASE/source"
 
 # Run the signing and metadata tools in a Fedora container, with the key
 # directory and the repository mounted.
 tools() {
   in_fedora -v "$GNUPGHOME_LAB:/gnupg" -v "$REPO_DIR:/repo" -v "$BUILD_DIR:/build:ro" \
+    -v "$REPO_ROOT/scripts/release/appstream-catalog.sh:/appstream-catalog.sh:ro" \
     -e GNUPGHOME=/gnupg -e FPR="$(cat "$GNUPGHOME_LAB/keyid")" -e OWNER="$(id -u):$(id -g)" \
-    "$FEDORA_IMAGE" bash -euc '
-    dnf -q -y install rpm-sign createrepo_c gnupg2 >/dev/null 2>&1 || { echo "dnf install failed" >&2; exit 1; }
+    -e ORIGIN="$REPO_APPSTREAM_ORIGIN" "$FEDORA_IMAGE" bash -euc '
+    dnf -q -y install rpm-sign createrepo_c gnupg2 appstream-compose python3 cpio >/dev/null 2>&1 || { echo "dnf install failed" >&2; exit 1; }
     '"$1"'
     gpgconf --kill gpg-agent 2>/dev/null || true
     # Files written in the container belong to the user who runs the script.
@@ -55,6 +63,8 @@ sign_and_index() {
     for d in /repo/$FEDORA_RELEASE/$ARCH /repo/$FEDORA_RELEASE/source; do
       [ -d \"\$d\" ] || continue
       createrepo_c -q --update \"\$d\"
+      # The AppStream catalog is part of repomd.xml: add it before signing.
+      [ \"\$d\" = /repo/$FEDORA_RELEASE/$ARCH ] && bash /appstream-catalog.sh \"\$d\" \"\$ORIGIN\"
       rm -f \"\$d/repodata/repomd.xml.asc\"
       gpg --batch --yes --pinentry-mode loopback --passphrase-file /gnupg/passphrase \
         --local-user \"\$FPR\" --detach-sign --armor \"\$d/repodata/repomd.xml\"
