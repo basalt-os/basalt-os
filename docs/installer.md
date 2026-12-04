@@ -337,6 +337,10 @@ Hardware and the boot menu:
   `mt7xxx-firmware`, `nxpwireless-firmware` and `qed-firmware`, with
   NetworkManager's Wi-Fi support. `n` on the text installer's welcome
   screen opens `nmtui` to join a Wi-Fi network or set an address.
+- GPU firmware is not on the installer image: its graphical installer
+  draws in software (pixman) on whatever display the kernel brings up,
+  with or without a GPU driver. The live desktop image carries it (see
+  below).
 - The GRUB menu reads keys from the firmware console only: UEFI firmware
   that copies its console to a serial port (OVMF, BMC serial over LAN)
   passes the port's keys there, and GRUB reading the port as well garbled
@@ -426,6 +430,29 @@ the files in `packages/basalt-installer/live/desktop/`.
   ("Install Basalt OS"): the engine's API service allows that user. The
   serial console still gets the text installer, tty2 a login prompt (no
   root shell).
+- GPU firmware: `intel-gpu-firmware`, `amd-gpu-firmware` and
+  `nvidia-gpu-firmware`, which `linux-firmware` only recommends and the
+  image installs no weak dependencies. Without them the session cannot
+  start on real hardware: i915 declares recent Intel GPUs wedged when the
+  GuC firmware is missing, amdgpu does not probe, and nouveau has no GSP
+  firmware for NVIDIA RTX 20 and later (a machine whose only GPU is NVIDIA
+  would have no driver at all). Virtual GPUs need no firmware, so a VM
+  never shows the problem; the build fails instead when the image lacks
+  the Intel GuC and Alder/Raptor Lake-S DMC files, an amdgpu file or the
+  nouveau GSP files for Turing, Ampere and Ada. The NVIDIA firmware is
+  the largest part (about 100 MiB of the ISO, two GSP releases for two
+  GPU families; Intel about 14 MiB, AMD about 30 MiB). An installed
+  system on the standard profile gets the same three packages from
+  `linux-firmware`'s weak dependencies, which the installer installs; the
+  minimal profile has no firmware.
+- The boot menu has three entries: the live desktop (the default), the
+  graphical installer with software rendering (`basalt.inst.ui=gui`) and
+  the text installer (`basalt.inst.ui=tui`). The installer entries start
+  the installer on the screen instead of the login screen
+  (`greetd.service` and `basalt-installer-ui.service` carry kernel
+  command line conditions), so a machine whose GPU the live session
+  cannot drive can still be installed. The graphical installer runs there
+  as the live user, the one the engine's API allows on this image.
 - It runs from the medium (no `rd.live.ram`, a desktop image is too large
   to copy to memory on modest machines), boots `quiet`, and keeps SELinux
   enforcing and Fedora's signed boot chain like the installer image.

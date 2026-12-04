@@ -1,7 +1,10 @@
 # Live desktop image: the login screen owns tty1 instead of the installer;
-# the graphical installer runs as an app of the session.
+# the graphical installer runs as an app of the session. The boot menu's
+# installer entries (basalt.inst.ui=gui or tui) swap them: greetd and
+# basalt-installer-ui carry kernel command line conditions
+# (greetd.service.d, basalt-installer-ui.service.d), so both are enabled.
 enable greetd.service
-disable basalt-installer-ui.service
+enable basalt-installer-ui.service
 enable basalt-live-owners.service
 # A login prompt on tty2 for the live user (no automatic root shell).
 enable getty@.service tty2
