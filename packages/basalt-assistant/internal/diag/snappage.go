@@ -562,15 +562,29 @@ func (e *Env) ListFiles(ctx context.Context, n int) FileChanges {
 		fc.Error = "snapper status: " + firstLine(res.Out)
 		return fc
 	}
-	for _, l := range strings.Split(res.Out, "\n") {
+	fc.Total, fc.Lines = ParseSnapperStatus(res.Out, MaxFileLines)
+	return fc
+}
+
+// reStatusLine is one changed file of `snapper status`: six flag
+// characters (created, deleted, content, type, permissions, owner, group,
+// extended attributes, ACL) and the path. snapper's own log lines (it
+// prints them on the same output when btrfs send cannot be used) are not
+// files.
+var reStatusLine = regexp.MustCompile(`^[+\-ct.][.pugxa]{5}\s+/`)
+
+// ParseSnapperStatus counts the changed files and keeps the first max lines.
+func ParseSnapperStatus(out string, max int) (int, []string) {
+	total, lines := 0, []string{}
+	for _, l := range strings.Split(out, "\n") {
 		l = strings.TrimSpace(l)
-		if len(strings.Fields(l)) < 2 {
+		if !reStatusLine.MatchString(l) {
 			continue
 		}
-		fc.Total++
-		if len(fc.Lines) < MaxFileLines {
-			fc.Lines = append(fc.Lines, l)
+		total++
+		if len(lines) < max {
+			lines = append(lines, l)
 		}
 	}
-	return fc
+	return total, lines
 }

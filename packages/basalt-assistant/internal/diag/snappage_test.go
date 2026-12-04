@@ -196,3 +196,17 @@ func TestBootedSnapshot(t *testing.T) {
 		t.Errorf("%d", n)
 	}
 }
+
+func TestParseSnapperStatus(t *testing.T) {
+	out := `Fri Dec  4 08:22:13 2026 <3> Btrfs.cc(process):1341 not read-only snapshots
+Fri Dec  4 08:22:13 2026 <3> Btrfs.cc(cmpDirs):1382 special btrfs cmpDirs failed, btrfs send/receive error
+c..... /etc/ld.so.cache
++..... /usr/bin/jq
+-..... /usr/bin/tree
+.p.... /etc/shadow
+`
+	n, lines := ParseSnapperStatus(out, 2)
+	if n != 4 || len(lines) != 2 || lines[0] != "c..... /etc/ld.so.cache" {
+		t.Errorf("%d %q", n, lines)
+	}
+}
