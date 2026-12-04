@@ -205,7 +205,7 @@ if [[ -f "$src" ]]; then
   echo "$sb/data" >"$sb/etc/basalt/relabel-after-rollback"
   : >"$sb/etc/systemd/system/basalt-rollback-relabel.service"
   printf '#!/usr/bin/bash\nexit 1\n' >"$T/bin/restorecon"
-  for i in 1 2 3; do bash "$sb/relabel.sh" >/dev/null 2>&1; done
+  for _ in 1 2 3; do bash "$sb/relabel.sh" >/dev/null 2>&1; done
   bash "$sb/relabel.sh" >/dev/null 2>&1; rc=$?
   check "after 3 failed starts it gives up, removes itself and leaves a notice" \
     '[[ $rc == 0 && ! -e "$sb/etc/basalt/relabel-after-rollback" && ! -e "$sb/etc/systemd/system/basalt-rollback-relabel.service" ]] && grep -q "gave up" "$sb/var/log/basalt/snapshots.log"'
@@ -269,6 +269,7 @@ new_case
 echo "BOOT_IMAGE=x basalt.snapshot=7 ro" >"$FAKE/cmdline"
 out="$(bash "$pending" 2>&1)"; rc=$?
 check "dnf hook: started read-only from a snapshot stops the transaction" '[[ $rc != 0 ]] && grep -q "^error=" <<<"$out"' "$out"
+: "$rc"
 
 echo "passed $pass, failed $fail"
 exit "$fail"
