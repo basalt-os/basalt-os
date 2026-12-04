@@ -87,19 +87,7 @@ func validateOtherSystems(p Plan, disk probe.Disk, f *probe.Facts, add func(Seve
 	if f == nil {
 		return
 	}
-	windows, linux := false, false
-	for _, d := range f.Disks {
-		if d.Path == disk.Path && p.Target.Wipe {
-			continue // erased: nothing on it boots afterwards
-		}
-		for _, s := range d.Systems {
-			if strings.Contains(strings.ToLower(s), "windows") {
-				windows = true
-			} else {
-				linux = true
-			}
-		}
-	}
+	windows, linux := keptSystems(p, f)
 	if p.Target.Wipe && disk.Caution != "" {
 		add(Warning, "target.disk", i18n.T("%s %s: erasing the disk deletes it"), describeDisk(disk), disk.Caution)
 	}
@@ -111,7 +99,7 @@ func validateOtherSystems(p Plan, disk probe.Disk, f *probe.Facts, add func(Seve
 			add(Warning, "secure_boot", "%s", i18n.T("the firmware's Secure Boot db has no Microsoft UEFI CA (custom keys): other Linux systems booted through their own shim will be refused while Secure Boot is on"))
 		}
 	}
-	if p.Target.ESP != "" {
+	if p.Target.ESP != "" && !replacesESP(p, f) {
 		for _, e := range f.BootEntries {
 			if esp, ok := f.Partition(p.Target.ESP); ok && e.PartUUID != "" && strings.EqualFold(e.PartUUID, esp.PartUUID) &&
 				strings.Contains(strings.ToLower(e.Loader), `\efi\fedora\`) {
@@ -120,10 +108,111 @@ func validateOtherSystems(p Plan, disk probe.Disk, f *probe.Facts, add func(Seve
 			}
 		}
 	}
+	if windows && (p.HardwareClock == "" || p.HardwareClock == "auto") {
+		add(Warning, "hardware_clock", "%s", i18n.T("Windows is on this machine and keeps the hardware clock in local time: Basalt OS reads it as local time too (as timedatectl set-local-rtc 1 does), so both systems show the right time. Set hardware_clock to utc if Windows keeps it in UTC"))
+	}
 	if windows && p.Encrypted() && strings.Contains(p.Encryption.Unlock, "tpm2") {
 		add(Warning, "encryption.unlock", "%s", i18n.T("Windows is on this machine: a Windows or firmware update that changes the Secure Boot keys or revocations (PCR 7) makes the next Basalt OS start ask for the recovery key. Keep it at hand"))
 	}
 }
+
+// keptSystems reports whether Windows and another (non-Windows) system are
+// on the disks that the installation keeps: every disk but an erased target.
+func keptSystems(p Plan, f *probe.Facts) (windows, other bool) {
+	if f == nil {
+		return false, false
+	}
+	target := p.Target.Disk
+	if d, ok := f.Disk(target); ok {
+		target = d.Path
+	}
+	for _, d := range f.Disks {
+		if d.Path == target && p.Target.Wipe {
+			continue // erased: nothing on it boots afterwards
+		}
+		for _, s := range d.Systems {
+			if strings.Contains(strings.ToLower(s), "windows") {
+				windows = true
+			} else {
+				other = true
+			}
+		}
+	}
+	return windows, other
+}
+
+// RTCLocal reports whether the installed system reads the hardware clock
+// as local time, and why: the plan says so, or (auto) Windows is on a disk
+// the installation keeps. Windows keeps the hardware clock in local time
+// unless told otherwise (RealTimeIsUniversal), and a system that reads it
+// as UTC is then off by the time zone's offset.
+func RTCLocal(p Plan, f *probe.Facts) (bool, string) {
+	switch p.HardwareClock {
+	case "local":
+		return true, "hardware_clock: local in the plan"
+	case "utc":
+		return false, "hardware_clock: utc in the plan"
+	}
+	if w, _ := keptSystems(p, f); w {
+		return true, "Windows is on this machine and keeps the hardware clock in local time"
+	}
+	return false, "no Windows on the disks the installation keeps"
+}
+
+// ReplacedESP returns the EFI system partition of the target disk that
+// belongs to the system this installation replaces, or "": the one whose
+// EFI/fedora stub boots from the /boot partition the plan reuses (and
+// formats), else the only ESP of the disk that holds no working boot
+// loader (an installation cut off before its boot loader step, which
+// leaves the ESP empty or with the shim package's files and no stub).
+// Such an installation leaves its partitions behind and often no free
+// space: its ESP is used again rather than a new one next to it. The
+// states come from Facts.ESPStubs and Facts.ESPUnfinished; nothing is
+// picked unless the plan reuses a /boot.
+func ReplacedESP(p Plan, f *probe.Facts) string {
+	if f == nil || p.Target.Wipe || p.Target.Boot == "" {
+		return ""
+	}
+	boot, ok := f.Partition(p.Target.Boot)
+	if !ok || boot.UUID == "" {
+		return ""
+	}
+	d, ok := f.Disk(p.Target.Disk)
+	if !ok {
+		return ""
+	}
+	var unfinished []string
+	for _, part := range d.Partitions {
+		if part.Type != probe.TypeESP || part.FSType != "vfat" {
+			continue
+		}
+		if f.ESPStubs[part.Path] != "" && strings.EqualFold(f.ESPStubs[part.Path], boot.UUID) {
+			return part.Path
+		}
+		if f.ESPUnfinished[part.Path] {
+			unfinished = append(unfinished, part.Path)
+		}
+	}
+	if len(unfinished) == 1 {
+		return unfinished[0]
+	}
+	return ""
+}
+
+// replacesESP reports whether the plan's shared ESP is the one of the
+// system it replaces (ReplacedESP): its EFI/fedora is that system's, not
+// another Fedora's, and may be overwritten.
+func replacesESP(p Plan, f *probe.Facts) bool {
+	if p.Target.ESP == "" {
+		return false
+	}
+	q := p
+	q.Target.ESP = ""
+	return ReplacedESP(q, f) == p.Target.ESP
+}
+
+// ReplacesESP is replacesESP for the session.
+func ReplacesESP(p Plan, f *probe.Facts) bool { return replacesESP(p, f) }
 
 // describeDisk names a disk the way a person recognizes it: path, model,
 // serial and size.

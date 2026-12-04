@@ -93,6 +93,10 @@ type Resolved struct {
 	OtherESPs []probe.Partition `json:"other_esps,omitempty"`
 	// OtherDisks are the disks the installation leaves alone, as probed.
 	OtherDisks []probe.Disk `json:"other_disks,omitempty"`
+	// RTCLocal is true when the installed system reads the hardware clock
+	// as local time (/etc/adjtime LOCAL), RTCReason says why.
+	RTCLocal  bool   `json:"rtc_local"`
+	RTCReason string `json:"rtc_reason"`
 }
 
 // serialConsole decides whether the installed system uses the first
@@ -224,6 +228,7 @@ func Resolve(p plan.Plan, f probe.Facts, opt Options) (Resolved, error) {
 			r.Profile, r.ProfileReason = "standard", "auto, bare metal"
 		}
 	}
+	r.RTCLocal, r.RTCReason = plan.RTCLocal(p, &f)
 	r.EnrollTPM = p.Encrypted() && strings.Contains(p.Encryption.Unlock, "tpm2") && f.TPM2
 	r.SerialConsole, r.SerialConsoleReason = serialConsole(p, f)
 	if err := r.layoutPartitions(f); err != nil {

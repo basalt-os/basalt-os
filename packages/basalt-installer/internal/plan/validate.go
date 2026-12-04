@@ -305,6 +305,11 @@ func Validate(p Plan, f *probe.Facts, zoneinfoDir string) Issues {
 			add(Error, "timezone", "unknown time zone %q", p.Timezone)
 		}
 	}
+	switch p.HardwareClock {
+	case "", "auto", "utc", "local":
+	default:
+		add(Error, "hardware_clock", "must be auto, utc or local, got %q", p.HardwareClock)
+	}
 	if !localeName.MatchString(p.Locale) {
 		add(Error, "locale", "invalid locale %q", p.Locale)
 	}

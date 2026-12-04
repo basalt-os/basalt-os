@@ -42,6 +42,18 @@ type Facts struct {
 	SecureBootDB SecureBootDB `json:"secure_boot_db"`
 	// Live is the language, keyboard and time zone of the live system.
 	Live LiveSettings `json:"live"`
+	// ESPStubs maps an EFI system partition of the target disk to the file
+	// system UUID of the /boot that its EFI/fedora/grub.cfg stub boots from
+	// ("" when it has none). The installer session reads them (read-only)
+	// when a plan reuses a /boot, to recognize the ESP of the system that
+	// plan replaces (an interrupted installation, for example).
+	ESPStubs map[string]string `json:"esp_stubs,omitempty"`
+	// ESPUnfinished lists the EFI system partitions of the target disk that
+	// hold no working boot loader (no EFI directory, an empty one, or only
+	// EFI/BOOT and EFI/fedora without the grub.cfg stub): what an
+	// installation cut off before its boot loader step leaves. Read with
+	// ESPStubs.
+	ESPUnfinished map[string]bool `json:"esp_unfinished,omitempty"`
 	// SerialConsole is true when the first serial port (ttyS0) is a real
 	// UART: its sysfs type is not 0 (PORT_UNKNOWN). The 8250 driver
 	// registers ttyS0 to ttyS3 on every PC, with or without the hardware,

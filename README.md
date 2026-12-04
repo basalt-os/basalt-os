@@ -29,7 +29,7 @@ Defaults from the first boot:
 | Egress and audit | `basalt-resolver` on: every confined agent session is default-deny in the kernel, with DNS-aware allowlists; `basalt-ledger` on: one append-only, hash-chained audit trail (agents, network decisions, SELinux denials, escalations, rollbacks, logins), plain-English views, exports signed with a TPM-held key, sealed files kept for a year |
 | Packages | minimal profile (no hardware firmware or microcode) on virtual machines, standard on bare metal, picked by the installer |
 | Shell | bash stays the default shell; `basalt-prompt` gives interactive shells a compact colored prompt (user@host over SSH and as root, directory, git branch and marks, failed exit status, jobs, agent session and container markers), `basalt-prompt off` turns it off for one user |
-| Other | auditd on; LLMNR and multicast DNS off; serial console first (GRUB and kernel) |
+| Other | auditd on; chrony keeps the time; LLMNR and multicast DNS off; Yama ptrace scope 1 (a process may only attach to its own children, so `gdb -p` and `strace -p` need root); serial console first (GRUB and kernel) |
 
 The desktop edition (experimental) is the same system plus `basalt-desktop`:
 the [Basalt shell](https://github.com/basalt-os/basalt-shell) in a Sway
