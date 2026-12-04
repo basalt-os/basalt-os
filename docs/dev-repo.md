@@ -44,10 +44,22 @@ A dev build of a component carries
 <released version>^dev<UTC build time>.g<commit>
 ```
 
-where the released version is what the commit pinned in
-`packages/<component>/source.conf` builds into (what basalt-testing
-ships). For example `basalt-shell-0.10.6^dev20261203170000.gceff82664586-1.fc44`
-or `cotty-0.1.0~git20261116193407.35c0accf85a9^dev20261203170000.gbd19206ffac0-1.fc44`.
+where the released version is, for basalt-shell and cotty, what the
+commit pinned in `packages/<component>/source.conf` builds into (what
+basalt-testing ships), and for a package of the basalt-os tree itself
+the newest Version that https://obpkg.org publishes (basalt and
+basalt-testing). For example
+`basalt-shell-0.10.6^dev20261203170000.gceff82664586-1.fc44`,
+`cotty-0.1.0~git20261116193407.35c0accf85a9^dev20261203170000.gbd19206ffac0-1.fc44`
+or `basalt-assistant-0.13.5^dev20261204002317.gbc142e8113eb-1.fc44`.
+
+For a package of the basalt-os tree the base is the published Version,
+not the Version in the spec at the built commit: a branch often raises
+the spec to the next release already, and `0.13.6^dev` would sort above
+the official `0.13.6`, so the release would never replace the dev build.
+A package that is not published yet (or a build with
+`--no-published-check`) falls back to the spec's Version, and the build
+says so. The Release field is the spec's.
 
 rpm sorts a caret version above the version before the caret and below any
 later version, so:
@@ -58,6 +70,12 @@ later version, so:
 | two dev builds | the later build time is newer |
 | the dev build and `0.10.7-1.fc44` or `0.11.0-1.fc44` | the release is newer: `dnf upgrade` takes it, no `--allowerasing` needed |
 | the dev build and `0.10.6-2.fc44` | the dev build is newer: a release that only bumps the Release field does not replace it (use the way back below) |
+
+The last row matters for packages of the basalt-os tree, whose fixes
+often ship as a new Release of the same Version (basalt-security
+`0.1.0-3` to `0.1.0-4`): after such a release, return to the released
+packages with `disable --apply` and `enable --apply` again, or build again
+from a later commit.
 
 `rpmdev-vercmp` shows each case. `build` also compares the dev version with
 the newest package of the same name in the published basalt and
@@ -78,23 +96,64 @@ scripts), rpm, gpg, git and openssl. Everything lives under
 | `repo/<releasever>/<arch>/` | signed packages, `repodata/`, `repodata/repomd.xml.asc` |
 | `repo/<releasever>/source/` | source packages |
 | `repo/RPM-GPG-KEY-basalt-dev` | the public key |
-| `git/<component>/` | a cache of each component's source repository |
+| `git/<component>/` | a cache of each component's source repository (`git/basalt-os/` for the packages of the basalt-os tree) |
 | `builds.tsv`, `logs/` | one line per build (time, component, version, commit, ref, source), build logs |
 
 ```sh
 scripts/dev/dev-repo.sh key                                         # once; prints the fingerprint
 scripts/dev/dev-repo.sh build basalt-shell --ref feat/some-branch   # a branch, tag or commit of the component's repository
 scripts/dev/dev-repo.sh build cotty --ref ~/src/cotty               # a local clone, at its HEAD (committed work only)
+scripts/dev/dev-repo.sh build basalt-assistant --ref feat/some-branch  # a package of the basalt-os tree, at a branch of basalt-os
+scripts/dev/dev-repo.sh build --changed --ref feat/some-branch      # every basalt-os package the branch changes
 scripts/dev/dev-repo.sh list
 scripts/dev/dev-repo.sh prune --keep 3
 scripts/dev/dev-repo.sh verify
 ```
 
-Components today: `basalt-shell` (with basalt-desktop, basalt-greeter and
-their subpackages) and `cotty` (with cotty-guard). The build uses the
-component's own `packages/<component>/build.sh` with the commit and the
-version passed in, so the pinned release commit in `source.conf` does not
-change; `scripts/release/build-testing.sh` refuses those overrides.
+Components from their own repositories: `basalt-shell` (with
+basalt-desktop, basalt-greeter and their subpackages) and `cotty` (with
+cotty-guard). The build uses the component's own
+`packages/<component>/build.sh` with the commit and the version passed
+in, so the pinned release commit in `source.conf` does not change;
+`scripts/release/build-testing.sh` refuses those overrides.
+
+Packages of the basalt-os tree itself are found, not listed: every
+`packages/NAME/` with a spec `NAME.spec` at the built commit is a
+component (basalt-assistant, basalt-gate, basalt-security,
+basalt-snapshots and the others), unless one of these holds, in which
+case `build` refuses it and says why:
+
+- it is built from another repository (`source.conf`): of those only
+  basalt-shell and cotty are components;
+- it ships dnf repository definitions or keys (`*.repo` files:
+  basalt-release, basalt-nonfree-release), since a dev build would change
+  what the machine trusts;
+- it builds kernel modules, or belongs to the non-free driver set or the
+  lab fixtures (`packages/nvidia`, `packages/lab`, `kmod-*`): modules need
+  the release module signing key, and those packages live in basalt-nonfree;
+- its Version is not a literal in the spec but comes from build time data
+  (basalt-knowledge, basalt-vsm-planner, basalt-audit-suite, swayfx), or
+  its Release is not a plain number with `%{?dist}`.
+
+`--ref` names a branch, tag or commit of basalt-os (fetched from
+`https://github.com/basalt-os/basalt-os.git`, or from `--src DIR|URL`),
+or a path to a local clone, built at its HEAD. The build checks the
+commit out in a throwaway tree under `BASALT_DEV_HOME/tmp`, writes the dev
+version into that tree's spec and runs the package's own
+`packages/NAME/build.sh` from the same tree (as `scripts/build-rpms.sh`
+does), or, for a package with no build script, rpmbuild on the spec with
+every file next to it as a source and `tree/` as the tarball (as
+`scripts/build-rpms.sh` builds basalt-logos and the other small
+packages). So the build scripts are those of the built commit, and the
+checkout that runs `dev-repo.sh` is not touched.
+
+`build --changed --ref REF` builds every package directory of the tree
+that REF changes since it left `--since` (default `main`; the comparison
+starts at their merge base, so later commits on main do not count). It
+lists each changed directory and why it skips the ones it refuses. Only
+files under `packages/NAME/` count: a change to a shared script such as
+`scripts/lib.sh` does not mark a package as changed.
+
 Signing and metadata are `scripts/repo.sh` with the development key.
 
 ## Developer's machine
