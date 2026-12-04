@@ -251,10 +251,17 @@ def main():
 
     def at_menu(name):
         # GRUB's menu: wait for it on the console, stop the countdown with a key.
-        if not con.wait(r"Use the .{0,3} and .{0,3} keys|Press enter to boot|GNU GRUB|GRUB version|choose", 300):
+        pat = r"Use the .{0,3} and .{0,3} keys|Press enter to boot|GNU GRUB|GRUB version|choose"
+        if not con.wait(pat, 180):
+            # The lab firmware sometimes hangs after the ISO is ejected:
+            # one reset, recorded.
             shots.take(name + "-no-menu")
-            finish()
-            raise SystemExit("no GRUB menu on the serial console")
+            note(f"no GRUB menu after 180 s ({name}), VM {q.status()}: reset once")
+            q.cmd("system_reset")
+            if not con.wait(pat, 180):
+                shots.take(name + "-no-menu-again")
+                finish()
+                raise SystemExit("no GRUB menu on the serial console")
         time.sleep(1)
         shots.take(name)
 

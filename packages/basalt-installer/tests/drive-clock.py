@@ -186,7 +186,7 @@ finish: none
         r = subprocess.run(ssh + [cmd], capture_output=True, text=True, timeout=timeout)
         return r.returncode, r.stdout + r.stderr
 
-    t0 = time.time()
+    t0, reset = time.time(), False
     while time.time() - t0 < 600:
         try:
             rc, _ = vm("true", timeout=15)
@@ -194,6 +194,13 @@ finish: none
             rc = -1
         if rc == 0:
             break
+        if not reset and time.time() - t0 > 240:
+            # The lab firmware sometimes hangs after the ISO is ejected:
+            # one reset, recorded.
+            shots.take("no-ssh-240s")
+            note(f"no SSH after 240 s, VM {q.status()}: reset once")
+            q.cmd("system_reset")
+            reset = True
         time.sleep(5)
     else:
         shots.take("no-ssh")
