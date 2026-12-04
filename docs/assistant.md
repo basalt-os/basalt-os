@@ -162,7 +162,11 @@ Changes (root):
 | `basalt snapshots rollback N` or `--before ID` | proposes and runs `basalt-rollback N`; `--before` uses the snapshot `basalt apply` took before proposal ID |
 | `basalt why UNIT --apply`, `basalt fix selinux --apply`, `basalt disk --apply` | store the proposal and go straight to the confirmation |
 | `basalt drivers install nvidia [display\|compute] [--apply]` | the `driver.install` proposal for the recommended driver (refused without a supported GPU, while the basalt-nonfree repository is not published, when it is installed already, or with Secure Boot on and the Basalt module CA not enrolled) |
+| `basalt drivers install nvidia ... --license SHA256` | the same, with the SHA-256 of the license text the person accepted (the desktop sends it); any other text is refused, and the acceptance is recorded in the proposal |
 | `basalt drivers rollback [--apply]` | the rollback to the snapshot `basalt apply` took before the NVIDIA driver install |
+| `basalt drivers remove nvidia [--apply]` | the `driver.remove` proposal |
+| `basalt drivers mok` | the `mok.enroll` proposal for the Basalt kernel module CA, with a new one-time password printed once (root only; the proposal keeps only its hash) |
+| `basalt drivers progress [--json]` | the step of a driver change being applied, for the desktop |
 | `basalt updates check` | update.check: refresh the package lists (`dnf makecache --refresh`), without a proposal: nothing is installed; recorded as a `check` audit record |
 | `basalt updates install [--security] [--apply]` | the `update.install` proposal for exactly the updates shown (all, or the security ones) |
 | `basalt updates rollback [--apply]` | the `update.rollback` proposal: back to the snapshot taken before the last update |
@@ -210,7 +214,9 @@ changes, with parameters that pass strict validators:
 | `snapshot.delete` | `snapper -c root delete N` |
 | `journal.vacuum` | `journalctl --vacuum-size=SIZE` |
 | `dnf.clean` | `dnf clean packages` |
-| `driver.install` | `dnf -y install basalt-nonfree-release`, `dnf config-manager setopt basalt-nonfree.enabled=1`, `dnf -y install --skip-unavailable nvidia-driver` (or `nvidia-driver-compute`) `kmod-nvidia-open-KERNEL`, `basalt-nvidia arm` (docs/nvidia.md) |
+| `driver.install` | `basalt __drivers check CHANNEL KERNEL VARIANT` (read only), `dnf -y install basalt-nonfree-release`, `dnf config-manager setopt CHANNEL.enabled=1`, `dnf -y install nvidia-driver` (or `nvidia-driver-compute`) `kmod-nvidia-open-KERNEL`, `basalt-nvidia arm` (docs/nvidia.md) |
+| `driver.remove` | `dnf -y remove nvidia-driver` (or `nvidia-driver-compute`) `basalt-nvidia 'kmod-nvidia-open*'`, `dnf config-manager setopt basalt-nonfree.enabled=0 basalt-nonfree-testing.enabled=0` (checked: the packages are gone, nouveau is no longer off) |
+| `mok.enroll` | `basalt-secureboot enroll-mok --yes --password-hash=HASH` (HASH: the SHA-512 crypt hash of a one-time password; mokutil --hash-file reads it; no snapshot: the request lives in a firmware variable until the next start; checked: the CA is in mokutil --list-new) |
 | `update.check` | `dnf makecache --refresh` (run by `basalt updates check` without a proposal) |
 | `update.install` | `dnf -y upgrade --downloadonly NEVRA...`, `dnf -y upgrade NEVRA...` (exactly the packages shown) |
 | `update.rollback` | `basalt-rollback --yes N` (N: the snapshot taken before an applied update.install) |
@@ -648,7 +654,8 @@ backend = rules
 |---|---|
 | `basalt_status`, `basalt_why_unit`, `basalt_selinux_denials`, `basalt_disk`, `basalt_snapshots`, `basalt_snapshot_diff`, `basalt_pending`, `basalt_proposal`, `basalt_audit_tail` | read (annotated read-only) |
 | `basalt_drivers` | read (annotated read-only): the Additional drivers report |
-| `basalt_propose_unit_fix`, `basalt_propose_selinux_fix`, `basalt_propose_rollback`, `basalt_propose_disk_cleanup`, `basalt_propose_driver_install`, `basalt_propose_action` | store a proposal and return its id and commands |
+| `basalt_propose_unit_fix`, `basalt_propose_selinux_fix`, `basalt_propose_rollback`, `basalt_propose_disk_cleanup`, `basalt_propose_action` | store a proposal and return its id and commands |
+| `basalt_propose_driver_install` | stores nothing: says whether the NVIDIA driver can be installed and that the person starts it in Settings, Additional drivers (or with `sudo basalt drivers install nvidia`), where they read and accept the license; `basalt_propose_action` refuses `driver.install`, `driver.remove` and `mok.enroll` the same way: an agent never accepts the license, enrolls a key or starts the install |
 
 No tool executes a change. The confirmation code is never returned to the
 client, by any tool (`basalt_proposal` included): the person reads it from

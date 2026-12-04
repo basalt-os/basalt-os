@@ -134,7 +134,8 @@ type opts struct {
 // valueOpts are the options of basalt channels and basalt __source that
 // take a value (kept in opts.kv).
 var valueOpts = map[string]bool{"--consent": true, "--repo-url": true, "--baseurl": true, "--key-url": true, "--name": true,
-	"--id": true, "--options": true, "--url-type": true, "--url": true, "--fingerprint": true, "--repo-gpgcheck": true, "--catalog": true, "--group": true}
+	"--id": true, "--options": true, "--url-type": true, "--url": true, "--fingerprint": true, "--repo-gpgcheck": true, "--catalog": true, "--group": true,
+	"--license": true}
 
 func parse(argv []string) (opts, error) {
 	o := opts{since: time.Hour, config: config.DefaultPath, kv: map[string]string{}}

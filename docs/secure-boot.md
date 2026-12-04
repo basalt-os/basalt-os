@@ -96,6 +96,19 @@ confirmation nothing changes; that physical presence step is the point of
 MOK. The lab drives it over the serial console
 (`scripts/lab/mok-console.py`).
 
+From the desktop, Settings, Additional drivers does the same without a
+terminal (the assistant's `mok.enroll`, `basalt drivers mok`): the
+assistant makes an 8 digit one-time password, digits only because
+MokManager reads the keyboard with the US layout, and keeps only its
+SHA-512 crypt hash, which `basalt-secureboot enroll-mok --password-hash`
+gives to `mokutil --import --hash-file` through a file under /run that it
+removes again. The password is shown once on the page and stored nowhere;
+the firmware keeps the same hash until the next start, as it does for
+`mokutil --import`. A new password replaces a request still waiting for
+the console. The page then walks the person through MokManager and, after
+the restart, says whether the CA was enrolled. The approval gate always
+asks for `mok.enroll` (hardlimits.json) and refuses it to agents.
+
 `basalt-secureboot unenroll-mok` queues the removal the same way.
 
 ### Effect on the TPM

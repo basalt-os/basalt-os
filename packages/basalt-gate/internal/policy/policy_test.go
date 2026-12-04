@@ -288,9 +288,14 @@ expires = "30d"
 		{assistant, proposal.Call{Action: "files.trash.empty", Args: map[string]any{}}},
 		{agentReq, proposal.Call{Action: "screen.capture", Args: map[string]any{}}},
 		{agentReq, proposal.Call{Action: "agent.control", Args: map[string]any{"reason": "click the button"}}},
+		// Settings, Additional drivers: enrolling the module CA always asks,
+		// whatever rule allows (the one-time password's hash, never the
+		// password, travels with it).
+		{req{kind: "system-assistant", uid: 0}, proposal.Call{Action: "mok.enroll", Args: map[string]any{"cert": "basalt-module-ca",
+			"hash": "$6$saltstring$svn8UoSVapNtMuq1ukKS4tPQd8iKwSMHWjl/O817G3uBnIFNjnQJuesI68u4OTLiBFdcbYEdFCoEOfaS35inz1"}}},
 		{req{kind: "tool", name: "tui-test", uid: 1000}, toolExec("rm", "-rf", "x")}, // destructive hint below
 	}
-	for _, c := range always[:4] {
+	for _, c := range always[:5] {
 		d := f.eng.Decide(f.input(c.r, c.call), nil)
 		if d.Outcome != Asked || !strings.HasPrefix(d.By, "hard-limit:always-ask:") {
 			t.Errorf("%s: got %s by %s, want asked by a hard limit", c.call.Action, d.Outcome, d.By)
