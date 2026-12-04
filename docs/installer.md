@@ -419,6 +419,15 @@ Hardware and the boot menu:
   draws in software (pixman) on whatever display the kernel brings up,
   with or without a GPU driver. The live desktop image carries it (see
   below).
+- Several displays: the graphical installer runs in the cage kiosk
+  compositor, which would stretch its one window across every display.
+  Before the installer starts, `gui-session` picks one (the internal
+  panel of a laptop when there is one, else the largest display), turns
+  the others off through `wlr-randr` (they stay dark until the installer
+  ends) and, on a high-density panel, scales it so text is readable: the
+  largest of 2, 1.75, 1.5 and 1.25 that is at most the panel's density
+  over 96 dpi and still leaves 1280x768 logical pixels. The choice is in
+  the journal (`journalctl -u basalt-installer-gui`).
 - The GRUB menu reads keys from the firmware console only: UEFI firmware
   that copies its console to a serial port (OVMF, BMC serial over LAN)
   passes the port's keys there, and GRUB reading the port as well garbled

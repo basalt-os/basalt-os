@@ -1,0 +1,16 @@
+#!/bin/bash
+# The graphical installer's session inside cage (basalt-installer-gui.service).
+# cage stretches its single window across every connected display, so with
+# two monitors the installer spanned both. Before Quickshell starts, the
+# display the installer uses is chosen (gui-display-plan: the internal
+# panel, else the largest display, scaled for a high-density panel) and
+# the other displays are turned off through wlr-randr (cage implements
+# wlr-output-management). Any failure leaves the displays as they are.
+plan="$(wlr-randr 2>/dev/null | /usr/libexec/basalt-installer/gui-display-plan)" || plan=""
+while read -r what name scale; do
+  case "$what" in
+    off) wlr-randr --output "$name" --off && echo "gui-session: display $name turned off" ;;
+    use) wlr-randr --output "$name" --scale "$scale" && echo "gui-session: the installer uses display $name, scale $scale" ;;
+  esac
+done <<<"$plan"
+exec /usr/bin/quickshell -p /usr/share/basalt-installer/gui

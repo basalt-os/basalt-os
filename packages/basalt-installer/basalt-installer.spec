@@ -134,6 +134,11 @@ done
   EFI/fedora stub boots from that /boot, read read-only), so it works
   with no free space left; the firmware boot entry step
   (basalt-installer boot-entry) keeps an identical existing entry.
+- Graphical installer on several displays: cage stretched its one window
+  across all of them. The live session (gui-session) now picks one, the
+  internal panel or else the largest, turns the others off through
+  wlr-randr and scales a high-density panel (at most its density over
+  96 dpi, at least 1280x768 logical pixels left) before Quickshell starts.
 
 * Thu Dec 03 2026 Basalt OS project <noreply@basalt-os.org> - 0.2.5-1
 - The attribute scan before the SELinux relabel visits only what setfiles
