@@ -117,8 +117,9 @@ Requires(posttrans): coreutils
 Server defaults for Basalt OS: SSH with public keys only, a firewalld zone
 that only lets SSH in (made the default zone on first install), LLMNR and
 multicast DNS off in systemd-resolved, time synchronisation with chrony,
-Yama ptrace scope 1 (a process may only attach to its own children). SELinux is expected to be enforcing;
-installing this package warns when it is not.
+Yama ptrace scope 1 (a process may only attach to its own children).
+SELinux is expected to be enforcing; installing this package warns when
+it is not.
 
 %prep
 %setup -q -c -T
