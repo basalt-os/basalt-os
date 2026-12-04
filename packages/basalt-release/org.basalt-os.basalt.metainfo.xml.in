@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- AppStream metadata of the operating system (docs/appstream.md).
+     The id is the one AppStream derives from os-release: HOME_URL
+     basalt-os.org and ID basalt give org.basalt-os.basalt, so it keeps the
+     hyphen of the domain. @VERSION@, @DATE@ and @TYPE@ are filled in by
+     basalt-release.spec. -->
+<component type="operating-system">
+  <id>org.basalt-os.basalt</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>Apache-2.0</project_license>
+
+  <name>Basalt OS</name>
+  <summary>A Linux system for servers and desktops, based on Fedora</summary>
+  <summary xml:lang="pt-BR">Um sistema Linux para servidores e desktops, baseado no Fedora</summary>
+
+  <description>
+    <p>
+      Basalt OS is a package-based Fedora install that you update with dnf,
+      with its own identity and secure defaults: SELinux enforcing, btrfs on
+      LUKS2, Secure Boot, and a snapshot before and after every package
+      transaction, so that any update can be rolled back from the running
+      system or from the boot menu. A system assistant diagnoses problems
+      and proposes fixes that run only after you confirm them.
+    </p>
+    <p xml:lang="pt-BR">
+      O Basalt OS é uma instalação do Fedora baseada em pacotes, que você
+      atualiza com o dnf, com identidade própria e padrões seguros: SELinux
+      em modo enforcing, btrfs sobre LUKS2, Secure Boot e um snapshot antes
+      e depois de cada transação de pacotes, para que qualquer atualização
+      possa ser desfeita no sistema em uso ou pelo menu de boot. Um
+      assistente do sistema diagnostica problemas e propõe correções que só
+      rodam depois que você confirma.
+    </p>
+    <p>
+      Pre-alpha: not for production use. Basalt OS is based on Fedora and is
+      not affiliated with or endorsed by the Fedora Project or Red Hat.
+    </p>
+    <p xml:lang="pt-BR">
+      Pré-alfa: não use em produção. O Basalt OS é baseado no Fedora e não é
+      afiliado ao Fedora Project nem à Red Hat, nem endossado por eles.
+    </p>
+  </description>
+
+  <url type="homepage">https://basalt-os.org/</url>
+  <url type="bugtracker">https://github.com/basalt-os/basalt-os/issues</url>
+  <url type="vcs-browser">https://github.com/basalt-os/basalt-os</url>
+  <developer id="org.basalt-os">
+    <name>Basalt OS</name>
+  </developer>
+
+  <releases>
+    <release version="@VERSION@" date="@DATE@" type="@TYPE@"/>
+  </releases>
+</component>

@@ -19,6 +19,10 @@ Source4:        basalt-prompt.fish
 Source5:        basalt-prompt.conf
 Source6:        basalt-prompt
 Source7:        basalt-prompt.1
+Source8:        org.basalt_os.Prompt.metainfo.xml.in
+
+# %%check validates the AppStream metadata.
+BuildRequires:  appstream
 
 Requires:       bash
 
@@ -49,12 +53,19 @@ install -Dpm 0644 basalt-prompt.zsh %{buildroot}%{_datadir}/basalt-prompt/basalt
 install -Dpm 0644 basalt-prompt.fish %{buildroot}%{_datadir}/fish/vendor_conf.d/basalt-prompt.fish
 install -Dpm 0755 basalt-prompt %{buildroot}%{_bindir}/basalt-prompt
 install -Dpm 0644 basalt-prompt.1 %{buildroot}%{_mandir}/man1/basalt-prompt.1
+# AppStream metadata for software centers (docs/appstream.md): this
+# version, dated by SOURCE_DATE_EPOCH (the newest changelog entry).
+appstream_date=$(date -u -d "@${SOURCE_DATE_EPOCH:-$(date +%%s)}" +%%Y-%%m-%%d)
+install -d %{buildroot}%{_metainfodir}
+sed -e "s/@VERSION@/%{version}/" -e "s/@DATE@/$appstream_date/" org.basalt_os.Prompt.metainfo.xml.in \
+    >%{buildroot}%{_metainfodir}/org.basalt_os.Prompt.metainfo.xml
 
 %check
 # Syntax only here; the behavior tests (tests/prompt-test.sh) run in CI.
 bash -n basalt-prompt.bash
 bash -n basalt-prompt
 sh -n basalt-prompt.sh
+appstreamcli validate --no-net %{buildroot}%{_metainfodir}/org.basalt_os.Prompt.metainfo.xml
 
 %files
 %license LICENSE
@@ -67,6 +78,7 @@ sh -n basalt-prompt.sh
 %{_datadir}/fish/vendor_conf.d/basalt-prompt.fish
 %{_bindir}/basalt-prompt
 %{_mandir}/man1/basalt-prompt.1*
+%{_metainfodir}/org.basalt_os.Prompt.metainfo.xml
 
 %changelog
 * Sun Oct 04 2026 Basalt OS project <noreply@basalt-os.org> - 0.1.0-1

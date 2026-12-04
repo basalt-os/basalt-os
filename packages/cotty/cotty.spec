@@ -28,12 +28,15 @@ ExclusiveArch:  x86_64 aarch64
 Source0:        cotty-%{version}.tar.gz
 Source1:        cotty-%{version}-vendor.tar.gz
 Source2:        third-party-licenses.sh
+Source3:        org.openbasalt.cotty.metainfo.xml.in
 
 # Go: built with the official Go release pinned in scripts/go-toolchain.conf,
 # not Fedora's golang, which can lag behind Go's security releases (cotty's
 # go.mod names go 1.27.4 since its 2026-11-16 commit). build.sh puts a
 # checksum-verified copy first in PATH; nothing is downloaded here.
 BuildRequires:  systemd-rpm-macros
+# %%check validates the AppStream metadata.
+BuildRequires:  appstream
 
 %description
 cotty runs one real terminal session that a person and an AI coding agent
@@ -75,6 +78,12 @@ bash %{SOURCE2} vendor >THIRD-PARTY-LICENSES
 %install
 install -Dpm 0755 bin/cotty %{buildroot}%{_bindir}/cotty
 install -Dpm 0755 bin/cotty-guard %{buildroot}%{_bindir}/cotty-guard
+# AppStream metadata for software centers (docs/appstream.md): this
+# version, dated by SOURCE_DATE_EPOCH (build.sh sets it to the time of the pinned commit).
+appstream_date=$(date -u -d "@${SOURCE_DATE_EPOCH:-$(date +%%s)}" +%%Y-%%m-%%d)
+install -d %{buildroot}%{_metainfodir}
+sed -e "s/@VERSION@/%{version}/" -e "s/@DATE@/$appstream_date/" %{SOURCE3} \
+    >%{buildroot}%{_metainfodir}/org.openbasalt.cotty.metainfo.xml
 install -Dpm 0644 dist/systemd/cotty-guard.service %{buildroot}%{_unitdir}/cotty-guard.service
 
 %check
@@ -82,6 +91,7 @@ install -Dpm 0644 dist/systemd/cotty-guard.service %{buildroot}%{_unitdir}/cotty
 # "test" target). Sessions and confinement are tested in VMs upstream.
 export CGO_ENABLED=0 GOFLAGS=-mod=vendor GOTOOLCHAIN=local GOPROXY=off
 go test ./internal/... ./cmd/...
+appstreamcli validate --no-net %{buildroot}%{_metainfodir}/org.openbasalt.cotty.metainfo.xml
 
 %post guard
 %systemd_post cotty-guard.service
@@ -112,6 +122,7 @@ fi
 %license LICENSE THIRD-PARTY-LICENSES
 %doc README.md SECURITY.md CHANGELOG.md docs
 %{_bindir}/cotty
+%{_metainfodir}/org.openbasalt.cotty.metainfo.xml
 
 %files guard
 %license LICENSE
