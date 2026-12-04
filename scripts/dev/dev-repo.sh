@@ -7,7 +7,7 @@
 #
 # On the build host (podman, rpm, gpg, git; BASALT_DEV_HOME, default ~/basalt-dev):
 #   dev-repo.sh key                          create the development key once, print its fingerprint
-#   dev-repo.sh build COMPONENT --ref REF [--src DIR|URL] [--base VERSION] [--no-published-check]
+#   dev-repo.sh build COMPONENT --ref REF [--src DIR|URL] [--base VERSION] [--no-published-check] [--wait[=SECONDS]]
 #                                            build COMPONENT at REF of its source repository (a
 #                                            branch, tag or commit; or a path to a local clone,
 #                                            built at its HEAD), sign the RPMs, refresh and sign
@@ -15,12 +15,17 @@
 #                                            cotty (their own repositories), or a package of the
 #                                            basalt-os tree itself (packages/NAME/NAME.spec, such
 #                                            as basalt-assistant or basalt-gate)
-#   dev-repo.sh build --changed --ref REF [--since REF] [--src DIR|URL] [--no-published-check]
+#   dev-repo.sh build --changed --ref REF [--since REF] [--src DIR|URL] [--no-published-check] [--wait[=SECONDS]]
 #                                            build every basalt-os package whose directory REF
 #                                            changes since it left --since (default main)
 #   dev-repo.sh list                         packages in the repository and the builds behind them
-#   dev-repo.sh prune [--keep N]             keep the N newest builds of each package (default 3)
+#   dev-repo.sh prune [--keep N] [--wait[=SECONDS]]
+#                                            keep the N newest builds of each package (default 3)
 #   dev-repo.sh verify                       check package and metadata signatures
+#
+# build and prune take a lock on BASALT_DEV_HOME: a second run fails at once
+# while another holds it, or with --wait waits for it (without a limit, or
+# up to SECONDS).
 #
 # On the developer's machine (rsync, ssh, gpg; BASALT_DEV_DIR, default /srv/basalt-dev):
 #   dev-repo.sh setup --host HOST --fingerprint FPR [--remote-dir DIR] [--apply]
@@ -46,11 +51,18 @@
 # for a package of the basalt-os tree, the newest Version obpkg.org publishes.
 # rpm sorts it above the released version and below any later release, so
 # a dev build upgrades over the installed package and the next release
-# upgrades over the dev build. The build refuses a version that does not
-# sort above what https://obpkg.org publishes (unless --no-published-check).
+# upgrades over the dev build. A package of the basalt-os tree that wraps a
+# pinned upstream release (its build.sh pins the spec's Version with the
+# archive's SHA-256: scenefx, swayfx, basalt-voice-piper) keeps its Version
+# and is marked in the Release instead: <release>.0.dev<UTC build
+# time>.g<commit>%{?dist}, above the same Version-Release (Fedora's or
+# ours) and below the next Release or Version. The build refuses a version
+# that does not sort above what https://obpkg.org publishes (and, for a
+# build marked in its Release, Fedora's repositories) unless
+# --no-published-check.
 ENV_FILE=/dev/null
 export ENV_FILE
-source "$(dirname "$0")/../lib.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 
 : "${BASALT_DEV_HOME:=$HOME/basalt-dev}"
 : "${BASALT_DEV_DIR:=/srv/basalt-dev}"
@@ -67,7 +79,17 @@ SYS_REPO="/etc/yum.repos.d/$DEV_REPO_ID.repo"
 BASALT_OS_URL=https://github.com/basalt-os/basalt-os.git
 RELEASE_FPRS="3601734842BD4E482D19DE4AE4EED5ECA395B302 302461D26520E077D07FFCA9AA27C62C36CCFC4B"
 
-usage() { sed -n '2,50p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,62p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+
+# The marks of a dev build. In the Version: <base>^dev<UTC>.g<commit>; in
+# the Release (a package that keeps its upstream Version):
+# <release>.0.dev<UTC>.g<commit>, then %{?dist}. The numeric 0 segment
+# matters: rpm sorts a number above letters, so 2.0.dev<time> sorts above
+# 2.fc44 (the same Release), where 2.dev<time> would sort below it ("dev" <
+# "fc").
+DEV_MARK_RE='(\^dev[0-9]+|\.0\.dev[0-9]{14}\.g[0-9a-f]{12})'
+dev_version() { printf '%s^dev%s.g%s' "$1" "$2" "${3:0:12}"; }
+dev_release() { printf '%s.0.dev%s.g%s' "$1" "$2" "${3:0:12}"; }
 
 # fpr_of FILE: the fingerprint of the single public key in FILE.
 fpr_of() {
@@ -84,10 +106,35 @@ not_release_key() {
   done
 }
 
+# lock_home: one build or prune at a time per BASALT_DEV_HOME. WAIT (from
+# --wait[=SECONDS]): 0 fails at once (the default), -1 waits without a
+# limit, N waits up to N seconds. The lock is released when the run exits.
+WAIT=0
 lock_home() {
+  local l="$BASALT_DEV_HOME/.lock"
   mkdir -p "$BASALT_DEV_HOME"
-  exec 9>"$BASALT_DEV_HOME/.lock"
-  flock -n 9 || die "another dev-repo.sh run holds $BASALT_DEV_HOME/.lock"
+  exec 9>"$l"
+  flock -n 9 && return 0
+  case "$WAIT" in
+    0) die "another dev-repo.sh run holds $l (--wait[=SECONDS] waits for it)" ;;
+    -1)
+      log "another dev-repo.sh run holds $l: waiting for it"
+      flock 9 || die "cannot take $l" ;;
+    *)
+      log "another dev-repo.sh run holds $l: waiting up to ${WAIT}s"
+      flock -w "$WAIT" 9 || die "another dev-repo.sh run still holds $l after ${WAIT}s" ;;
+  esac
+  log "took $l"
+}
+
+# parse_wait ARG: set WAIT from --wait or --wait=SECONDS.
+parse_wait() {
+  case "$1" in
+    --wait) WAIT=-1 ;;
+    --wait=*)
+      WAIT="${1#--wait=}"
+      [[ "$WAIT" =~ ^[1-9][0-9]*$ ]] || die "--wait=SECONDS takes a positive number of seconds" ;;
+  esac
 }
 
 # Environment for the package and repository scripts: no site .env, every
@@ -154,28 +201,35 @@ fetch_commit() {
   git -C "$gitd" rev-parse "refs/dev/$name"
 }
 
-# published_check PKG EVR: refuse EVR unless it sorts above the newest PKG in
-# the published basalt and basalt-testing repositories (read with the
-# release public key, as an installed system reads them).
+# published_check PKG EVR [fedora]: refuse EVR unless it sorts above the
+# newest PKG in the published basalt and basalt-testing repositories (read
+# with the release public key, as an installed system reads them). With
+# fedora, Fedora's own repositories (fedora, updates) count too: a build
+# marked in its Release wraps a package Fedora may ship (scenefx), and must
+# replace it.
 published_check() {
-  local pkg="$1" evr="$2"
-  log "comparing $pkg $evr with https://obpkg.org (basalt, basalt-testing)"
+  local pkg="$1" evr="$2" repos="--enablerepo=basalt --enablerepo=basalt-testing" what="basalt, basalt-testing" hint="use --base"
+  if [[ "${3:-}" == fedora ]]; then
+    repos+=" --enablerepo=fedora --enablerepo=updates" what+=", Fedora" hint="raise the spec's Release"
+  fi
+  log "comparing $pkg $evr with https://obpkg.org ($what)"
   in_fedora -v "$REPO_ROOT/packages/basalt-release/RPM-GPG-KEY-basalt:/key.asc:ro" -e PKG="$pkg" -e EVR="$evr" \
-    "$FEDORA_IMAGE" bash -euc '
+    -e REPOS="$repos" -e HINT="$hint" "$FEDORA_IMAGE" bash -euc '
     dnf -q -y install rpmdevtools >/dev/null 2>&1 || { echo "dnf install failed" >&2; exit 1; }
     for r in basalt basalt-testing; do
       printf "[%s]\nname=%s\nbaseurl=https://obpkg.org/%s/\$releasever/\$basearch/\ngpgcheck=1\nrepo_gpgcheck=1\ngpgkey=file:///key.asc\n" \
         "$r" "$r" "$r" >"/etc/yum.repos.d/$r.repo"
     done
     # -y imports the key for the metadata check; a failed query fails the build.
-    pub=$(dnf -y -q repoquery --disablerepo="*" --enablerepo=basalt --enablerepo=basalt-testing \
+    # shellcheck disable=SC2086  # REPOS is a list of options
+    pub=$(dnf -y -q repoquery --disablerepo="*" $REPOS \
       --latest-limit=1 --qf "%{evr}\n" "$PKG" 2>/tmp/dnf.err) || { cat /tmp/dnf.err >&2; exit 1; }
     if [ -z "$pub" ]; then echo "$PKG: not published, nothing to compare"; exit 0; fi
     # One line per repository that has it: the dev build must be newer than each.
-    for p in $pub; do
+    for p in $(printf "%s\n" $pub | sort -u); do
       rc=0; rpmdev-vercmp "$EVR" "$p" >/dev/null || rc=$?
       echo "$PKG: published $p, dev build $EVR"
-      [ "$rc" = 11 ] || { echo "the dev build does not sort above the published $p (use --base)" >&2; exit 1; }
+      [ "$rc" = 11 ] || { echo "the dev build does not sort above the published $p ($HINT)" >&2; exit 1; }
     done'
 }
 
@@ -210,6 +264,7 @@ cmd_build() {
       --since) since="${2:?--since REF}"; shift 2 ;;
       --changed) changed=1; shift ;;
       --no-published-check) check=0; shift ;;
+      --wait | --wait=*) parse_wait "$1"; shift ;;
       -*) die "unknown option $1" ;;
       *) [[ -z "$comp" ]] || die "one component per build (or --changed)"; comp="$1"; shift ;;
     esac
@@ -293,7 +348,7 @@ build_external() {
   base="${base:-$released}"
   [[ "$base" =~ ^[0-9][0-9A-Za-z.+~]*$ ]] || die "bad base version: $base"
   ts="$(date -u +%Y%m%d%H%M%S)"
-  dev="$base^dev$ts.g${sha:0:12}"
+  dev="$(dev_version "$base" "$ts" "$sha")"
   log "$comp at $ref ($sha) from $src"
   log "released version $released (pin ${PIN:0:12}); dev version $dev"
   if [[ $check == 1 ]]; then
@@ -312,33 +367,39 @@ build_external() {
       dev_env COTTY_SRC="$gitd" COTTY_COMMIT_OVERRIDE="$sha" COTTY_VERSION_OVERRIDE="$dev" \
         "$REPO_ROOT/packages/cotty/build.sh" "$out" >"$log" 2>&1 ;;
   esac || { tail -40 "$log" >&2; die "$comp build failed (log: $log)"; }
-  publish_build "$out" "$comp" "$dev" "$sha" "$(git -C "$REPO_ROOT" rev-parse --short=12 HEAD 2>/dev/null || echo unknown)"
+  publish_build "$out" "$comp" "$dev" "" "$dev" "$sha" "$(git -C "$REPO_ROOT" rev-parse --short=12 HEAD 2>/dev/null || echo unknown)"
 }
 
-# publish_build DIR COMPONENT VERSION COMMIT OSREV: check that every RPM in
-# DIR carries VERSION, sign them into the repository, refresh and verify the
-# metadata, record the build (cmd_build's ref, src, ts and log).
+# publish_build DIR COMPONENT VERSION RELEASE RECORD COMMIT OSREV: check
+# that every RPM in DIR carries VERSION (and, when RELEASE is set, that
+# Release followed by the dist tag or nothing), sign them into the
+# repository, refresh and verify the metadata, record the build as RECORD
+# (cmd_build's ref, src, ts and log).
 publish_build() {
-  local out="$1" comp="$2" dev="$3" sha="$4" osrev="$5" f nevr
+  local out="$1" comp="$2" dev="$3" devrel="$4" record="$5" sha="$6" osrev="$7" f nevr v r
   shopt -s nullglob
   local rpms=("$out"/*.rpm)
   shopt -u nullglob
   [[ ${#rpms[@]} -gt 0 ]] || die "the build produced no RPMs (log: $log)"
   for f in "${rpms[@]}"; do
-    [[ "$(rpm -qp --nosignature --qf '%{VERSION}' "$f" 2>/dev/null)" == "$dev" ]] ||
-      die "$(basename "$f") does not carry the dev version $dev"
+    v="$(rpm -qp --nosignature --qf '%{VERSION}' "$f" 2>/dev/null)"
+    r="$(rpm -qp --nosignature --qf '%{RELEASE}' "$f" 2>/dev/null)"
+    [[ "$v" == "$dev" ]] || die "$(basename "$f") does not carry the version $dev"
+    [[ -z "$devrel" || "$r" == "$devrel" || "$r" == "$devrel".* ]] ||
+      die "$(basename "$f") does not carry the dev release $devrel (it has $r)"
+    [[ "$v-$r" =~ $DEV_MARK_RE ]] || die "$(basename "$f") carries no dev mark"
   done
   dev_env "$REPO_ROOT/scripts/repo.sh" publish "${rpms[@]}" >>"$log" 2>&1 ||
     { tail -20 "$log" >&2; die "signing or indexing failed (log: $log)"; }
   dev_env "$REPO_ROOT/scripts/repo.sh" verify >>"$log" 2>&1 ||
     { tail -20 "$log" >&2; die "verification failed (log: $log)"; }
-  printf '%s\t%s\t%s\t%s\t%s\t%s\tbasalt-os %s\n' "$ts" "$comp" "$dev" "$sha" "$ref" "$src" "$osrev" >>"$BASALT_DEV_HOME/builds.tsv"
+  printf '%s\t%s\t%s\t%s\t%s\t%s\tbasalt-os %s\n' "$ts" "$comp" "$record" "$sha" "$ref" "$src" "$osrev" >>"$BASALT_DEV_HOME/builds.tsv"
   for f in "${rpms[@]}"; do
     nevr="$(rpm -qp --nosignature --qf '%{NAME}-%{VERSION}-%{RELEASE}.%|SOURCERPM?{%{ARCH}}:{src}|' "$f" 2>/dev/null)"
     printf '  %s\n' "$nevr"
   done
   rm -rf "$out"
-  log "$comp $dev is in $DEV_REPO (signed with $(cat "$GNUPG_DEV/keyid"))"
+  log "$comp $record is in $DEV_REPO (signed with $(cat "$GNUPG_DEV/keyid"))"
 }
 
 # --- packages built from the basalt-os tree itself ----------------------------------
@@ -362,6 +423,50 @@ inrepo_components() {
     done; } | sort -u | paste -sd' '
 }
 
+# Why the kernel module set is not a dev component, for every name of it.
+KMOD_REFUSAL='kernel modules (kmod-*) and the NVIDIA driver set of packages/nvidia (basalt-nvidia and the rest) are refused: under Secure Boot the kernel loads only modules signed with a key it trusts, the NVIDIA modules are signed with the basalt-nonfree module signing key, and that key lives only on the release signer (docs/key-ceremony.md), never on a build host. A dev build could only carry unsigned modules, which the kernel refuses, or modules signed with another key, which would have to be enrolled as a machine owner key and would then be trusted for every module; basalt-nvidia ships the module signing certificate itself, so a dev build of it would change which modules the machine trusts. They ship in basalt-nonfree: test them with the release flow (docs/nvidia.md)'
+
+# spec_version SPEC: the spec's Version with the %global and %define
+# macros of the spec expanded (their literal values, %{name} form); empty
+# when it does not resolve to a version (a macro given at build time).
+spec_version() {
+  awk '
+    function subst(s, a, b,   i) {
+      if (index(b, a)) return s
+      while ((i = index(s, a)) > 0) s = substr(s, 1, i - 1) b substr(s, i + length(a))
+      return s
+    }
+    /^%(global|define)[ \t]/ { m[$2] = $3 }
+    /^Version:/ { v = $2; exit }
+    END {
+      for (n = 0; n < 5 && index(v, "%"); n++)
+        for (k in m) v = subst(v, "%{" k "}", m[k])
+      if (v ~ /^[0-9][0-9A-Za-z.+~]*$/) print v
+    }' "$1"
+}
+
+# build_pins_version DIR VERSION: true when DIR/build.sh pins the upstream
+# release VERSION: it sets a variable to that literal value (and checks it
+# against the spec) and verifies the downloaded archive's SHA-256 (scenefx,
+# swayfx, basalt-voice-piper). A build script that only pins a
+# sub-component (basalt-llm's llama.cpp, basalt-voice's whisper.cpp) does
+# not match: their Version is our own.
+build_pins_version() {
+  local b="$1/build.sh"
+  [[ -f "$b" ]] && grep -q 'sha256sum -c' "$b" || return 1
+  sed -nE "s/^[A-Za-z_][A-Za-z0-9_]*=[\"']?([^\"'[:space:]]+)[\"']?([[:space:]].*)?\$/\1/p" "$b" | grep -qxF "$2"
+}
+
+# inrepo_scheme TREE NAME: where a dev build of packages/NAME (a dev
+# component) carries its mark: "release" when its build.sh pins the
+# upstream Version (the Version stays, the Release is marked), else
+# "version" (<published version>^dev<time>.g<commit>).
+inrepo_scheme() {
+  local d="$1/packages/$2" v
+  v="$(spec_version "$d/$2.spec")"
+  if [[ -n "$v" ]] && build_pins_version "$d" "$v"; then echo release; else echo version; fi
+}
+
 # inrepo_refusal TREE NAME: why packages/NAME of TREE is not a dev
 # component; nothing when it is one.
 inrepo_refusal() {
@@ -373,8 +478,10 @@ inrepo_refusal() {
   if [[ ! -f "$spec" ]]; then
     other="$(find "$t/packages" -mindepth 2 -maxdepth 3 -name "$n.spec" -printf '%P\n' 2>/dev/null | head -1)"
     case "$n:$other" in
-      kmod-* | *nvidia* | *:lab/*)
-        printf 'kernel modules and the non-free driver set (packages/nvidia, packages/lab) need the release module signing key and the basalt-nonfree repositories: out of scope for basalt-dev' ;;
+      kmod-* | *nvidia*)
+        printf '%s' "$KMOD_REFUSAL" ;;
+      *:lab/*)
+        printf 'packages/%s is a lab fixture for the module signing tests (scripts/lab), not a package: out of scope for basalt-dev' "$other" ;;
       *:?*) printf 'packages/%s is built by a release script of its own, not as a dev component' "$other" ;;
       *) printf 'no packages/%s/%s.spec: not a package of basalt-os (components: %s)' "$n" "$n" "$(inrepo_components "$t")" ;;
     esac
@@ -384,10 +491,14 @@ inrepo_refusal() {
     printf 'ships dnf repository definitions or keys: a dev build would change what the machine trusts'; return
   fi
   if grep -qE '^BuildRequires:.*kernel-devel|/lib/modules/|\.ko(\.xz)?([[:space:]]|$)' "$spec"; then
-    printf 'builds kernel modules, which need the release module signing key: out of scope for basalt-dev'; return
+    printf '%s' "$KMOD_REFUSAL"; return
   fi
   if ! awk '/^Version:/ { v = $2; exit } END { exit !(v ~ /^[0-9][0-9A-Za-z.+~]*$/) }' "$spec"; then
-    printf 'its Version comes from build time data (%s), not from the spec' "$(awk '/^Version:/ { print $2; exit }' "$spec")"; return
+    other="$(spec_version "$spec")"
+    if [[ -z "$other" ]] || ! build_pins_version "$d" "$other"; then
+      printf 'its Version comes from build time data (%s), not from the spec, and no packages/%s/build.sh pins it' \
+        "$(awk '/^Version:/ { print $2; exit }' "$spec")" "$n"; return
+    fi
   fi
   if ! awk '/^Release:/ { r = $2; exit } END { exit !(r ~ /^[0-9]+%\{\?dist\}$/) }' "$spec"; then
     printf 'its Release (%s) is not a plain number with %%{?dist}' "$(awk '/^Release:/ { print $2; exit }' "$spec")"; return
@@ -402,13 +513,20 @@ inrepo_refusal() {
 # release (a dev build of 0.13.6^dev would sort above the official 0.13.6).
 # A package that is not published yet, or a build with
 # --no-published-check, falls back to the spec's Version.
+# A package whose build.sh pins its upstream Version (inrepo_scheme
+# release) keeps that Version, which its build script checks, and carries
+# the mark in the Release: <spec's Release>.0.dev<UTC>.g<commit>.
 build_inrepo() {
-  local n="$1" why spec ver rel ts dev log out pub b
+  local n="$1" why spec ver rel ts dev devrel record log out pub b
   why="$(inrepo_refusal "$tree" "$n")"
   [[ -z "$why" ]] || die "$n: $why"
   spec="$tree/packages/$n/$n.spec"
-  ver="$(awk '/^Version:/ { print $2; exit }' "$spec")"
   rel="$(awk '/^Release:/ { sub(/%\{\?dist\}$/, "", $2); print $2; exit }' "$spec")"
+  if [[ "$(inrepo_scheme "$tree" "$n")" == release ]]; then
+    build_inrepo_release
+    return
+  fi
+  ver="$(awk '/^Version:/ { print $2; exit }' "$spec")"
   b="$base"
   if [[ -z "$b" && $check == 1 ]]; then
     pub="$(published_latest "$n")" || die "cannot read the published versions of $n"
@@ -423,7 +541,7 @@ build_inrepo() {
   fi
   [[ "$b" =~ ^[0-9][0-9A-Za-z.+~]*$ ]] || die "bad base version: $b"
   ts="$(date -u +%Y%m%d%H%M%S)"
-  dev="$b^dev$ts.g${sha:0:12}"
+  dev="$(dev_version "$b" "$ts" "$sha")"
   log "$n at $ref ($sha) from $src"
   log "dev version $dev-$rel"
   if [[ $check == 1 ]]; then
@@ -433,7 +551,34 @@ build_inrepo() {
   # the package's own build script (which reads Version from the spec)
   # names the source tarball and the binaries' version after it.
   sed -i "s/^Version:\([[:space:]]*\).*/Version:\1$dev/" "$spec"
+  devrel="" record="$dev"
+  build_inrepo_run
+}
 
+# build_inrepo_release: build_inrepo for a package that wraps a pinned
+# upstream release (build_inrepo's variables): the Version stays, the
+# Release carries the mark, and the published check also reads Fedora's
+# repositories, whose package of the same name the build must replace.
+build_inrepo_release() {
+  ver="$(spec_version "$spec")"
+  [[ -z "$base" ]] || die "$n: its Version ($ver) is the upstream release that packages/$n/build.sh pins, and a dev build keeps it: --base does not apply"
+  [[ "$rel" =~ ^[0-9]+$ ]] || die "$n: its Release ($rel) is not a plain number"
+  ts="$(date -u +%Y%m%d%H%M%S)"
+  devrel="$(dev_release "$rel" "$ts" "$sha")"
+  dev="$ver" record="$ver-$devrel"
+  log "$n at $ref ($sha) from $src"
+  log "$n wraps upstream $ver (pinned in packages/$n/build.sh): the dev build keeps that Version and carries the mark in its Release"
+  log "dev version $ver-$devrel"
+  if [[ $check == 1 ]]; then
+    published_check "$n" "$ver-$devrel.fc$FEDORA_RELEASE" fedora || die "published version check failed"
+  fi
+  sed -i "s/^Release:\([[:space:]]*\).*/Release:\1$devrel%{?dist}/" "$spec"
+  build_inrepo_run
+}
+
+# build_inrepo_run: run the package's build with the spec as build_inrepo
+# left it, restore the spec, publish (build_inrepo's variables).
+build_inrepo_run() {
   log="$BASALT_DEV_HOME/logs/build-$n-$ts.log"
   out="$BASALT_DEV_HOME/tmp/out-$n-$ts"
   rm -rf "$out" "$BASALT_DEV_HOME/build/rpms"
@@ -448,7 +593,7 @@ build_inrepo() {
     build_spec_only "$tree/packages/$n" "$out" >"$log" 2>&1 || { tail -40 "$log" >&2; die "$n build failed (log: $log)"; }
   fi
   git -C "$tree" checkout -q -- "packages/$n/$n.spec"
-  publish_build "$out" "$n" "$dev" "$sha" "${sha:0:12}"
+  publish_build "$out" "$n" "$dev" "$devrel" "$record" "$sha" "${sha:0:12}"
 }
 
 # build_spec_only DIR OUT: a package with no build script of its own, built
@@ -465,7 +610,9 @@ build_spec_only() {
   cp -p "$d/$n.spec" "$work/SPECS/"
   [[ ! -d "$d/tree" ]] || tar -C "$d" --owner=0 --group=0 --sort=name -czf "$work/SOURCES/$n-$ver.tar.gz" tree
   in_fedora -v "$work:/rpmbuild" "$FEDORA_IMAGE" bash -euc '
-    dnf -q -y install rpm-build systemd-rpm-macros >/dev/null 2>&1 || { echo "dnf install failed"; exit 1; }
+    # The BuildRequires of the spec too (basalt-prompt needs appstream).
+    dnf -q -y install rpm-build systemd-rpm-macros dnf5-plugins >/dev/null 2>&1 &&
+      dnf -q -y builddep /rpmbuild/SPECS/*.spec >/dev/null 2>&1 || { echo "dnf install failed"; exit 1; }
     rpmbuild --define "_topdir /rpmbuild" -ba /rpmbuild/SPECS/*.spec' || { sudo rm -rf "$work"; return 1; }
   sudo find "$work/RPMS" "$work/SRPMS" -name '*.rpm' -exec cp {} "$out/" \;
   sudo chown -R "$(id -u):$(id -g)" "$out"
@@ -484,9 +631,17 @@ cmd_list() {
     done
   done
   if [[ -s "$BASALT_DEV_HOME/builds.tsv" ]]; then
-    printf '\nbuilds (time, component, version, commit, ref, source, basalt-os):\n'
+    printf '\nbuilds (time, component, version (Version-Release for a build marked in its Release), commit, ref, source, basalt-os):\n'
     sed 's/^/  /' "$BASALT_DEV_HOME/builds.tsv"
   fi
+}
+
+# dev_build_times: read NAME<TAB>VERSION-RELEASE<TAB>FILE lines, print
+# NAME<TAB>build time<TAB>FILE for the dev builds among them (the time of
+# the ^dev mark in the Version or the .0.dev mark in the Release); other
+# packages are left out.
+dev_build_times() {
+  awk -F'\t' 'match($2, /(\^|\.0\.)dev[0-9]+/) { m = substr($2, RSTART, RLENGTH); sub(/^.*dev/, "", m); print $1 "\t" m "\t" $3 }'
 }
 
 cmd_prune() {
@@ -494,6 +649,7 @@ cmd_prune() {
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --keep) keep="${2:?--keep N}"; shift 2 ;;
+      --wait | --wait=*) parse_wait "$1"; shift ;;
       *) die "unknown option $1" ;;
     esac
   done
@@ -502,16 +658,17 @@ cmd_prune() {
   lock_home
   for d in "$DEV_REPO/$FEDORA_RELEASE/$ARCH" "$DEV_REPO/$FEDORA_RELEASE/source"; do
     [[ -d "$d" ]] || continue
-    # name, build time (from the ^devYYYYMMDDHHMMSS mark), file; newest first.
+    # name, build time (from the ^devYYYYMMDDHHMMSS mark in the Version or
+    # the .0.devYYYYMMDDHHMMSS mark in the Release), file; newest first.
     while IFS=$'\t' read -r name ts f; do
       n="$(grep -c "^$name	" <<<"$seen" || true)"
       seen+="$name	"$'\n'
       if (( n >= keep )); then rm -f "$f"; log "removed $(basename "$f")"; removed=$((removed + 1)); fi
     done < <(for f in "$d"/*.rpm; do
       [[ -e "$f" ]] || continue
-      rpm -qp --nosignature --qf '%{NAME}\t%{VERSION}\t' "$f" 2>/dev/null
+      rpm -qp --nosignature --qf '%{NAME}\t%{VERSION}-%{RELEASE}\t' "$f" 2>/dev/null
       printf '%s\n' "$f"
-    done | awk -F'\t' 'match($2, /\^dev[0-9]+/) { print $1 "\t" substr($2, RSTART + 4, RLENGTH - 4) "\t" $3 }' | sort -t$'\t' -k1,1 -k2,2r)
+    done | dev_build_times | sort -t$'\t' -k1,1 -k2,2r)
     seen=""
   done
   log "removed $removed file(s); refreshing the metadata"
@@ -698,9 +855,10 @@ forget_rpm_keys() {
   done
 }
 
-# dev_installed: names of installed packages that are dev builds.
+# dev_installed: names of installed packages that are dev builds (marked in
+# the Version or in the Release).
 dev_installed() {
-  rpm -qa --qf '%{NAME}\t%{VERSION}\n' | awk -F'\t' '$2 ~ /\^dev[0-9]/ { print $1 }' | sort -u
+  rpm -qa --qf '%{NAME}\t%{VERSION}-%{RELEASE}\n' | grep -E "	.*$DEV_MARK_RE" | cut -f1 | sort -u
 }
 
 cmd_status() {
@@ -726,7 +884,7 @@ cmd_status() {
   printf 'local tree:      %s (last pull %s)\n' "$BASALT_DEV_DIR" "$(cat "$BASALT_DEV_DIR/PULLED" 2>/dev/null || echo never)"
   find "$BASALT_DEV_DIR/$FEDORA_RELEASE/$ARCH" -maxdepth 1 -name '*.rpm' -printf '  %f\n' 2>/dev/null | sort
   printf 'installed dev builds:\n'
-  rpm -qa --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' | grep -F '^dev' | sort | sed 's/^/  /' || printf '  none\n'
+  rpm -qa --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' | grep -E "$DEV_MARK_RE" | sort | sed 's/^/  /' || printf '  none\n'
 }
 
 set_enabled() {
@@ -773,6 +931,9 @@ cmd_toggle() {
   fi
   [[ $APPLY == 1 ]] || printf '\nNothing was changed. Run again with --apply to do it.\n'
 }
+
+# Sourced (scripts/dev/tests): the functions only.
+[[ "${BASH_SOURCE[0]}" == "$0" ]] || return 0
 
 case "${1:-}" in
   key) cmd_key ;;
