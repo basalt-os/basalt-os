@@ -167,10 +167,15 @@ finish: none
     entries1 = re.findall(r"Boot[0-9A-F]{4}\*? Basalt OS", out)
     note(f"firmware entries named Basalt OS after the cut: {len(entries1)}")
     out = do(f"printf %s '{HOME_PASS}' | cryptsetup open --readonly --key-file=- /dev/vdb1 labhome && mkdir -p /run/h && "
-             "mount -o ro /dev/mapper/labhome /run/h && ls -lnd /run/h/lab /run/h/lab-basalt; umount /run/h; cryptsetup close labhome; "
+             "mount -o ro,noload /dev/mapper/labhome /run/h && ls -lnd /run/h/lab /run/h/lab-basalt; umount /run/h; cryptsetup close labhome; "
              "cryptsetup luksDump /dev/vdb1 | grep -c 'systemd-tpm2' || true")
     save("leftover-home.txt", out)
-    check("/run/h/lab-basalt" in out and "No such file" not in out, "the first attempt left /home/lab-basalt on the adopted /home")
+    left = "/run/h/lab-basalt" in out and "No such file" not in out
+    if "Install the" in a.cut_at:
+        # Cut before the accounts: no user directory yet.
+        note("the first attempt left /home/lab-basalt: " + ("yes" if left else "no (cut before the accounts)"))
+    else:
+        check(left, "the first attempt left /home/lab-basalt on the adopted /home")
 
     # --- the reinstall ------------------------------------------------------------------------
     put_plan("plan2.yaml", plan("{disk: /dev/vda, wipe: false, boot: /dev/vda2, system: /dev/vda3}"))
@@ -187,7 +192,10 @@ finish: none
                      timeout=a.install_timeout)
     save("install2.txt", out)
     check("rc=0" in out, "the reinstall over the leftovers succeeded")
-    check("kept, no duplicate added" in out, "the firmware entry step kept the first attempt's entry")
+    if entries1:
+        check("kept, no duplicate added" in out, "the firmware entry step kept the first attempt's entry")
+    else:
+        note("the first attempt added no firmware entry (cut before the boot loader step)")
     out = do("efibootmgr; echo; lsblk -n -o NAME,FSTYPE,PARTTYPENAME /dev/vda /dev/vdb; echo; cryptsetup luksDump /dev/vdb1 | grep -E '^\\s+[0-9]+: |systemd-tpm2' ")
     save("after-reinstall.txt", out)
     entries2 = re.findall(r"Boot[0-9A-F]{4}\*? Basalt OS", out)

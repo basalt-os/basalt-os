@@ -2,7 +2,7 @@
 """Drive the Basalt OS graphical installer in a VM and take screenshots.
 
 Usage:
-  drive-gui.py --qmp QMP.sock --shell SHELL.sock --disk vda --shots DIR --key-out FILE
+  drive-gui.py --qmp QMP.sock --shell SHELL.sock --disk vda --shots DIR --key-out FILE [--confirm SERIAL]
                [--two-heads DEVICE]
 
 Input goes through QEMU's QMP socket (absolute pointer on a USB tablet,
@@ -37,12 +37,13 @@ import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from liveshell import Shell  # noqa: E402
+from qmpshot import keys_for  # noqa: E402
 
 # Click targets as fractions of the screen (x, y), measured on 1280x800.
 TARGETS = {
     "primary": (1180 / 1280, 764 / 800),      # Continue / Review the plan / Power off
-    "confirm_field": (760 / 1280, 567 / 800),  # review: "Type vda to confirm"
-    "erase": (394 / 1280, 613 / 800),          # review: "Erase and install"
+    "confirm_field": (760 / 1280, 537 / 800),  # review: "Type basalt-disk to confirm"
+    "erase": (391 / 1280, 583 / 800),          # review: "Erase and install"
     "proof_field": (640 / 1280, 498 / 800),    # recovery dialog: first group
     "ack": (385 / 1280, 548 / 800),            # recovery dialog: "I stored the recovery key"
 }
@@ -103,6 +104,7 @@ def main():
     ap.add_argument("--qmp", required=True)
     ap.add_argument("--shell", required=True)
     ap.add_argument("--disk", default="vda")
+    ap.add_argument("--confirm", default="basalt-disk", help="the confirmation word: the disk's serial number")
     ap.add_argument("--shots", required=True)
     ap.add_argument("--key-out", required=True)
     ap.add_argument("--install-timeout", type=int, default=3600)
@@ -144,7 +146,7 @@ def main():
 
     def type_text(text):
         for ch in text:
-            q.cmd("send-key", keys=[{"type": "qcode", "data": ch}])
+            q.cmd("send-key", keys=keys_for(ch))
             time.sleep(0.08)
 
     sh = Shell(a.shell)
@@ -246,7 +248,7 @@ def main():
     click("primary", pause=4)  # Review the plan: the engine makes the preview
     shot("review")
     click("confirm_field", pause=0.5)
-    type_text(a.disk)
+    type_text(a.confirm)
     time.sleep(1)
     shot("review-confirmed")
     click("erase", pause=3)
