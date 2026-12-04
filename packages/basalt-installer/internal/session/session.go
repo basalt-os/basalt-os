@@ -357,6 +357,25 @@ func (s *Session) settleLocked(ok bool, errText string) {
 	s.state, s.lastErr, s.recKey = Failed, errText, ""
 }
 
+// Shutdown cancels a running installation and waits up to timeout for the
+// engine to roll back (attributes put back, mounts released, volumes
+// closed), so stopping the service (SIGTERM) does not leave that undone.
+func (s *Session) Shutdown(timeout time.Duration) {
+	s.mu.Lock()
+	exit, cancel := s.runExit, s.cancel
+	s.mu.Unlock()
+	if exit == nil {
+		return
+	}
+	if cancel != nil {
+		cancel()
+	}
+	select {
+	case <-exit:
+	case <-time.After(timeout):
+	}
+}
+
 // Cancel stops a running installation; the engine rolls back.
 func (s *Session) Cancel() error {
 	s.mu.Lock()

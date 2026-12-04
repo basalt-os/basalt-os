@@ -217,8 +217,25 @@ func (e *Engine) runStep(ctx context.Context, s steps.Step, progress func(float6
 		return e.writeFile(s.Write)
 	}
 	parse := progressParser(s.Progress)
+	var outMu sync.Mutex
+	lastOut, lastCount := time.Now(), time.Time{}
 	out := func(line string) {
 		line = e.clean(line)
+		outMu.Lock()
+		defer outMu.Unlock()
+		if s.Progress == "setfiles" {
+			// setfiles -p redraws a thousands counter ("12k") with a
+			// carriage return: one line per 10 seconds is enough to
+			// show it is working, the log does not need every redraw.
+			if m := setfilesCounter.FindStringSubmatch(line); m != nil {
+				if time.Since(lastCount) < countEvery {
+					return
+				}
+				lastCount = time.Now()
+				line = fmt.Sprintf("labeled about %s000 files so far", m[1])
+			}
+		}
+		lastOut = time.Now()
 		e.emit(Event{Type: EvOutput, ID: s.ID, Text: line})
 		e.record("output", s.ID, line, nil)
 		if parse != nil {
@@ -227,19 +244,50 @@ func (e *Engine) runStep(ctx context.Context, s steps.Step, progress func(float6
 			}
 		}
 	}
-	if s.KeepAttrsUnder != "" {
-		restore, n, err := clearFileAttrs(s.KeepAttrsUnder)
+	if s.Write == nil {
+		// A command that is quiet for a long time (a relabel, a large
+		// package) still shows that it runs and for how long, in the
+		// frontends and in the log.
+		stop := make(chan struct{})
+		defer close(stop)
+		started := time.Now()
+		go func() {
+			t := time.NewTicker(heartbeatEvery / 4)
+			defer t.Stop()
+			for {
+				select {
+				case <-stop:
+					return
+				case <-t.C:
+					outMu.Lock()
+					quiet := time.Since(lastOut) >= heartbeatEvery
+					outMu.Unlock()
+					if quiet {
+						out(fmt.Sprintf("still working on this step (%s so far)", time.Since(started).Round(time.Second)))
+					}
+				}
+			}
+		}()
+	}
+	if len(s.KeepAttrsIn) > 0 {
+		restore, n, err := clearFileAttrs(ctx, attrScope{Roots: s.KeepAttrsIn, Skip: s.KeepAttrsSkip}, sysAttrOps, out)
 		if err != nil {
 			return err
 		}
 		if n > 0 {
 			out(fmt.Sprintf("cleared the append-only or immutable attribute of %d file(s) for this step", n))
+			// Deferred: it also runs when the command fails or the
+			// installation is cancelled (SIGTERM or SIGINT to the
+			// installer, the Cancel button). Only a power loss skips it;
+			// the log then lists the files above.
+			defer func() {
+				if rerr := restore(); rerr != nil {
+					out("could not restore file attributes: " + rerr.Error())
+				} else {
+					out(fmt.Sprintf("restored the attribute of %d file(s)", n))
+				}
+			}()
 		}
-		defer func() {
-			if rerr := restore(); rerr != nil {
-				out("could not restore file attributes: " + rerr.Error())
-			}
-		}()
 	}
 	captured, err := e.opt.Runner.Run(ctx, s, out)
 	for try := 1; err != nil && try <= s.Retries && ctx.Err() == nil; try++ {
@@ -394,6 +442,17 @@ func randomChars(n int) (string, error) {
 }
 
 func round1(f float64) float64 { return float64(int(f*10)) / 10 }
+
+// setfilesCounter matches the progress counter of setfiles -p (thousands
+// of files labeled).
+var setfilesCounter = regexp.MustCompile(`^(\d+)k$`)
+
+// heartbeatEvery is how long a command may stay silent before the engine
+// says it is still working; countEvery throttles progress counters.
+var (
+	heartbeatEvery = 30 * time.Second
+	countEvery     = 10 * time.Second
+)
 
 var dnfCounter = regexp.MustCompile(`^\[\s*(\d+)/(\d+)\]\s*(.*)$`)
 

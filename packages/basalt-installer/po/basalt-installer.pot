@@ -9,20 +9,20 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
-#: cmd/basalt-installer/main.go:245
+#: cmd/basalt-installer/main.go:249
 msgid "the disk is encrypted: give --recovery-key-out FILE (or - to print it), or name a USB stick in the plan (encryption.recovery_key_media), so the recovery key is not lost"
 msgstr ""
 
-#: cmd/basalt-installer/main.go:285 cmd/basalt-installer/main.go:303 internal/tui/app.go:1164
+#: cmd/basalt-installer/main.go:289 cmd/basalt-installer/main.go:307 internal/tui/app.go:1166
 #, c-format
 msgid "recovery key written to %s"
 msgstr ""
 
-#: cmd/basalt-installer/main.go:305
+#: cmd/basalt-installer/main.go:309
 msgid "printed on standard output"
 msgstr ""
 
-#: cmd/basalt-installer/main.go:317
+#: cmd/basalt-installer/main.go:321
 msgid "The recovery key could not be written to the USB stick the plan names. Store this key now:"
 msgstr ""
 
@@ -442,341 +442,341 @@ msgstr ""
 msgid "the plan %s was refused: %v; nothing was written"
 msgstr ""
 
-#: internal/tui/app.go:1083
+#: internal/tui/app.go:1084
 msgid "The unattended installation failed; its plan is loaded."
 msgstr ""
 
-#: internal/tui/app.go:1117
+#: internal/tui/app.go:1118
 msgid "Recovery key: write it down now"
 msgstr ""
 
-#: internal/tui/app.go:1118
+#: internal/tui/app.go:1119
 msgid "This key opens the disk when the TPM refuses (Secure Boot changed, the disk moved to another machine). It is shown only this once and is not stored on any disk unless you save a copy to a USB stick (ctrl+o). Keep it off this machine."
 msgstr ""
 
-#: internal/tui/app.go:1119
+#: internal/tui/app.go:1120
 #, c-format
 msgid "Type the first group (%d characters) to confirm you stored it:"
 msgstr ""
 
-#: internal/tui/app.go:1126
+#: internal/tui/app.go:1127
 msgid "save to a USB stick"
 msgstr ""
 
-#: internal/tui/app.go:1209
+#: internal/tui/app.go:1211
 msgid "disk"
 msgstr ""
 
-#: internal/tui/app.go:1209
+#: internal/tui/app.go:1211
 msgid "plan"
 msgstr ""
 
-#: internal/tui/app.go:1219
+#: internal/tui/app.go:1221
 msgid "Welcome"
 msgstr ""
 
-#: internal/tui/app.go:1221
+#: internal/tui/app.go:1223
 msgid "This installs Basalt OS, a Fedora remix with server and desktop editions: SELinux enforcing, btrfs with snapshots before every update, LUKS2 disk encryption unlocked by the TPM, and a local assistant that only proposes changes."
 msgstr ""
 
-#: internal/tui/app.go:1232
+#: internal/tui/app.go:1234
 msgid "start"
 msgstr ""
 
-#: internal/tui/app.go:1234
+#: internal/tui/app.go:1236
 msgid "network and Wi-Fi"
 msgstr ""
 
-#: internal/tui/app.go:1236 internal/tui/app.go:1333 internal/tui/app.go:1335
+#: internal/tui/app.go:1238 internal/tui/app.go:1340 internal/tui/app.go:1342
 msgid "quit"
 msgstr ""
 
-#: internal/tui/app.go:1241
+#: internal/tui/app.go:1243
 msgid "Unattended installation"
 msgstr ""
 
-#: internal/tui/app.go:1242
+#: internal/tui/app.go:1244
 #, c-format
 msgid "The boot line names a plan (%s) and the disk it erases (%s). The installer engine reads the plan and starts on its own; this screen follows it."
 msgstr ""
 
-#: internal/tui/app.go:1243
+#: internal/tui/app.go:1245
 msgid "Preparing"
 msgstr ""
 
-#: internal/tui/app.go:1291
+#: internal/tui/app.go:1298
 #, c-format
 msgid "Basalt OS is installed on %s"
 msgstr ""
 
-#: internal/tui/app.go:1292
+#: internal/tui/app.go:1299
 msgid "Install record on the new system: /var/log/basalt-installer/ (plan, summary, log). The first boot takes the first snapshot, and the disk unlocks by itself while Secure Boot is unchanged. Keep the recovery key off this machine."
 msgstr ""
 
-#: internal/tui/app.go:1295
+#: internal/tui/app.go:1302
 #, c-format
 msgid "A copy of the recovery key is on %s."
 msgstr ""
 
-#: internal/tui/app.go:1304
+#: internal/tui/app.go:1311
 msgid "The installer engine runs the plan's end action now."
 msgstr ""
 
-#: internal/tui/app.go:1306
+#: internal/tui/app.go:1313
 msgid "leave"
 msgstr ""
 
-#: internal/tui/app.go:1325
+#: internal/tui/app.go:1332
 msgid "The installation failed"
 msgstr ""
 
-#: internal/tui/app.go:1330
+#: internal/tui/app.go:1337
 #, c-format
 msgid "What could be undone was rolled back. Log: %s"
 msgstr ""
 
-#: internal/tui/app.go:1333
+#: internal/tui/app.go:1340
 msgid "back to the review"
 msgstr ""
 
-#: internal/tui/app.go:1335
+#: internal/tui/app.go:1342
 msgid "open the wizard with this plan"
 msgstr ""
 
-#: internal/tui/app.go:1368
+#: internal/tui/app.go:1375
 msgid "Write the key down, then type its first group."
 msgstr ""
 
-#: internal/tui/app.go:1370
+#: internal/tui/app.go:1377
 msgid "Every command and file is listed. enter: confirm"
 msgstr ""
 
-#: internal/tui/app.go:1372
+#: internal/tui/app.go:1379
 msgid "Unattended installation; ctrl+c cancels it"
 msgstr ""
 
-#: internal/tui/app.go:1376
+#: internal/tui/app.go:1383
 msgid "Waiting for the installer engine"
 msgstr ""
 
-#: internal/tui/app.go:195
+#: internal/tui/app.go:196
 #, c-format
 msgid "The plan %s could not be read (%v). The wizard starts from the defaults."
 msgstr ""
 
-#: internal/tui/app.go:197
+#: internal/tui/app.go:198
 #, c-format
 msgid "Plan loaded from %s. Every screen shows its values; nothing is written until you type the disk name."
 msgstr ""
 
-#: internal/tui/app.go:280
+#: internal/tui/app.go:281
 msgid "TPM: opens by itself while Secure Boot is unchanged"
 msgstr ""
 
-#: internal/tui/app.go:281
+#: internal/tui/app.go:282
 msgid "Recovery key: typed at every boot"
 msgstr ""
 
-#: internal/tui/app.go:282
+#: internal/tui/app.go:283
 msgid "Tang: opens when a Tang server answers"
 msgstr ""
 
-#: internal/tui/app.go:283
+#: internal/tui/app.go:284
 msgid "TPM and Tang: both are required"
 msgstr ""
 
-#: internal/tui/app.go:284
+#: internal/tui/app.go:285
 msgid "Do not encrypt (not recommended)"
 msgstr ""
 
-#: internal/tui/app.go:288
+#: internal/tui/app.go:289
 msgid "Automatic (DHCP) on every wired interface"
 msgstr ""
 
-#: internal/tui/app.go:288
+#: internal/tui/app.go:289
 msgid "Static address on one interface"
 msgstr ""
 
-#: internal/tui/app.go:292
+#: internal/tui/app.go:293
 msgid "Automatic: the Basalt layout on the whole disk"
 msgstr ""
 
-#: internal/tui/app.go:292
+#: internal/tui/app.go:293
 msgid "Manual: the sizes and the optional subvolumes"
 msgstr ""
 
-#: internal/tui/app.go:302
+#: internal/tui/app.go:303
 msgid "Check the model and serial number. A disk that holds other systems or data keeps its partitions unless you choose to erase it next. One local disk only; RAID, multipath and iSCSI installs use the kickstart installer."
 msgstr ""
 
-#: internal/tui/app.go:303
+#: internal/tui/app.go:304
 msgid "Model, serial"
 msgstr ""
 
-#: internal/tui/app.go:303
+#: internal/tui/app.go:304
 msgid "On it"
 msgstr ""
 
-#: internal/tui/app.go:321
+#: internal/tui/app.go:322
 msgid "no partition table or known signature found"
 msgstr ""
 
-#: internal/tui/app.go:340
+#: internal/tui/app.go:341
 msgid "Partitioning (automatic is recommended)"
 msgstr ""
 
-#: internal/tui/app.go:369
+#: internal/tui/app.go:370
 msgid "Disk encryption (LUKS2); the TPM is recommended"
 msgstr ""
 
-#: internal/tui/app.go:371
+#: internal/tui/app.go:372
 msgid "Disk encryption (LUKS2); no TPM 2.0 on this machine"
 msgstr ""
 
-#: internal/tui/app.go:397
+#: internal/tui/app.go:398
 msgid "Language of the installed system"
 msgstr ""
 
-#: internal/tui/app.go:411
+#: internal/tui/app.go:412
 msgid "Keyboard (also at the disk passphrase prompt and the login screen)"
 msgstr ""
 
-#: internal/tui/app.go:431
+#: internal/tui/app.go:432
 msgid "Interface"
 msgstr ""
 
-#: internal/tui/app.go:433
+#: internal/tui/app.go:434
 #, c-format
 msgid "Detected: %s"
 msgstr ""
 
-#: internal/tui/app.go:443
+#: internal/tui/app.go:444
 msgid "Third-party repository: signed by a separate key that Basalt OS does not hold, and its packages run as root when installed."
 msgstr ""
 
-#: internal/tui/app.go:443
+#: internal/tui/app.go:444
 msgid "tui-tools (third party, off by default)"
 msgstr ""
 
-#: internal/tui/app.go:448
+#: internal/tui/app.go:449
 msgid "Installed system uses"
 msgstr ""
 
-#: internal/tui/app.go:448
+#: internal/tui/app.go:449
 msgid "empty: the default"
 msgstr ""
 
-#: internal/tui/app.go:450
+#: internal/tui/app.go:451
 #, c-format
 msgid "Empty: the URL above when it is http(s), otherwise %s."
 msgstr ""
 
-#: internal/tui/app.go:465
+#: internal/tui/app.go:466
 #, c-format
 msgid "Review: %d step, exactly what will run"
 msgid_plural "Review: %d steps, exactly what will run"
 msgstr[0] ""
 msgstr[1] ""
 
-#: internal/tui/app.go:473
+#: internal/tui/app.go:474
 #, c-format
 msgid "Erase %s and install Basalt OS?"
 msgstr ""
 
-#: internal/tui/app.go:474
+#: internal/tui/app.go:475
 #, c-format
 msgid "Everything on %s (%s) is destroyed. Type %s to confirm."
 msgstr ""
 
-#: internal/tui/app.go:476
+#: internal/tui/app.go:477
 #, c-format
 msgid "Install Basalt OS on %s next to what it holds?"
 msgstr ""
 
-#: internal/tui/app.go:477
+#: internal/tui/app.go:478
 #, c-format
 msgid "Only the partitions listed as new or FORMATTED in the review are written; every other partition stays as it is. Type %s to confirm."
 msgstr ""
 
-#: internal/tui/app.go:490
+#: internal/tui/app.go:491
 msgid "Root also has a password from the plan file (console logins only)."
 msgstr ""
 
-#: internal/tui/app.go:504
+#: internal/tui/app.go:505
 msgid "The plan file sets this password (as a hash): leave both fields empty to keep it, or type a new one."
 msgstr ""
 
-#: internal/tui/app.go:520
+#: internal/tui/app.go:521
 msgid "the administrator needs a password or an SSH key"
 msgstr ""
 
-#: internal/tui/app.go:561
+#: internal/tui/app.go:562
 msgid "The connection to the installer engine was lost; reconnecting."
 msgstr ""
 
-#: internal/tui/app.go:574
+#: internal/tui/app.go:575
 #, c-format
 msgid "The key was not saved: %v"
 msgstr ""
 
-#: internal/tui/app.go:577 internal/tui/app.go:1128
+#: internal/tui/app.go:578 internal/tui/app.go:1129
 #, c-format
 msgid "A copy is on %s. Keep that stick somewhere safe, then type the first group to confirm."
 msgstr ""
 
-#: internal/tui/app.go:620
+#: internal/tui/app.go:621
 #, c-format
 msgid "Writing the key to %s."
 msgstr ""
 
-#: internal/tui/app.go:637
+#: internal/tui/app.go:638
 msgid "Looking for USB sticks."
 msgstr ""
 
-#: internal/tui/app.go:672
+#: internal/tui/app.go:673
 #, c-format
 msgid "The installer engine does not answer (%v); trying again."
 msgstr ""
 
-#: internal/tui/app.go:683
+#: internal/tui/app.go:684
 #, c-format
 msgid "The unattended installation did not start: %s"
 msgstr ""
 
-#: internal/tui/app.go:702
+#: internal/tui/app.go:703
 #, c-format
 msgid "Unattended installation of Basalt OS on %s"
 msgstr ""
 
-#: internal/tui/app.go:737
+#: internal/tui/app.go:738
 msgid "No USB stick with a FAT, exFAT or ext4 file system was found. Plug one in and press ctrl+o again."
 msgstr ""
 
-#: internal/tui/app.go:742
+#: internal/tui/app.go:743
 msgid "Save a copy of the recovery key"
 msgstr ""
 
-#: internal/tui/app.go:743
+#: internal/tui/app.go:744
 msgid "The key is written as a text file to the stick you choose. Keep the stick away from this machine."
 msgstr ""
 
-#: internal/tui/app.go:744
+#: internal/tui/app.go:745
 msgid "Device"
 msgstr ""
 
-#: internal/tui/app.go:744 internal/tui/storage.go:195 internal/tui/storage.go:217
+#: internal/tui/app.go:745 internal/tui/storage.go:195 internal/tui/storage.go:217
 msgid "Label"
 msgstr ""
 
-#: internal/tui/app.go:744
+#: internal/tui/app.go:745
 msgid "Model"
 msgstr ""
 
-#: internal/tui/app.go:744 internal/tui/storage.go:195 internal/tui/storage.go:217
+#: internal/tui/app.go:745 internal/tui/storage.go:195 internal/tui/storage.go:217
 msgid "Size"
 msgstr ""
 
-#: internal/tui/app.go:760
+#: internal/tui/app.go:761
 msgid "The unattended installation goes on in the installer engine; this screen only follows it."
 msgstr ""
 

@@ -539,21 +539,40 @@ func (g *gen) all() error {
 	// not descend into another file system (each btrfs subvolume counts as
 	// one) unless the kernel marks it "seclabel", which the live system,
 	// running without SELinux, does not.
-	relabel := []string{"setfiles", "-F", "-e", "/proc", "-e", "/sys", "-e", "/dev", "-e", "/run",
-		"-e", "/boot/efi", "/etc/selinux/targeted/contexts/files/file_contexts", "/", "/boot", "/.snapshots"}
+	excluded := []string{"/proc", "/sys", "/dev", "/run", "/boot/efi"}
+	starts := []string{"/", "/boot", "/.snapshots"}
 	for _, sv := range subvols {
 		if sv.Name != "root" {
-			relabel = append(relabel, sv.Mountpoint)
+			starts = append(starts, sv.Mountpoint)
 		}
 	}
 	if p.EncryptsHome() {
-		relabel = append(relabel, "/home")
+		// A /home this installation created: new, empty, part of the system.
+		starts = append(starts, "/home")
 	}
+	relabel := []string{"setfiles", "-F", "-p"}
+	for _, x := range excluded {
+		relabel = append(relabel, "-e", x)
+	}
+	relabel = append(relabel, "/etc/selinux/targeted/contexts/files/file_contexts")
+	relabel = append(relabel, starts...)
 	s = g.chroot("Label every file for SELinux (target policy)", relabel...)
 	s.Weight = 6
+	s.Progress = "setfiles"
 	s.Note = "every subvolume, /.snapshots and /boot by name: setfiles does not cross into another file system on its own; " +
 		"append-only and immutable files (the assistant's audit log) lose that attribute for the relabel and get it back"
-	s.KeepAttrsUnder = g.T
+	// The attribute scan visits what setfiles visits: the same starting
+	// points, each on its own file system only. An adopted /home is not a
+	// starting point and is also named as never to be entered.
+	for _, x := range starts {
+		s.KeepAttrsIn = append(s.KeepAttrsIn, g.t(x))
+	}
+	for _, x := range excluded {
+		s.KeepAttrsSkip = append(s.KeepAttrsSkip, g.t(x))
+	}
+	if r.Existing != nil {
+		s.KeepAttrsSkip = append(s.KeepAttrsSkip, g.t("/home"))
+	}
 	if u := p.Accounts.User; u != nil || r.Existing != nil {
 		// The relabel above runs without the kernel's SELinux interface in
 		// the target (it labels types only the installed policy knows), and

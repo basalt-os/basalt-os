@@ -142,6 +142,7 @@ type model struct {
 	events     <-chan engine.Event
 	stopSub    func()
 	started    time.Time
+	stepStart  time.Time // when the running step started (its elapsed time is shown)
 	logPath    string
 	result     string
 	acked      bool
@@ -1136,6 +1137,7 @@ func (m *model) onEvent(e engine.Event) tea.Cmd {
 		m.logPath = e.LogPath
 	case engine.EvStepStart:
 		m.progress.Step = fmt.Sprintf("Step %d of %d: %s", e.Index, e.Total, e.Title)
+		m.stepStart = time.Now()
 		m.progress.Command = e.Command
 	case engine.EvOutput:
 		m.progress.Add(e.Text)
@@ -1261,7 +1263,12 @@ func (m *model) View() string {
 	case scConfirm:
 		body = m.confirm.View(t, w, bodyH)
 	case scProgress:
-		m.progress.Status = ui.RunningMessage("Installing", time.Since(m.started)) + "   log: " + m.logPath
+		m.progress.Status = ui.RunningMessage("Installing", time.Since(m.started))
+		if !m.stepStart.IsZero() && time.Since(m.stepStart) >= 10*time.Second {
+			// A long step shows its own clock, so a quiet one does not look frozen.
+			m.progress.Status += "   this step: " + ui.Elapsed(time.Since(m.stepStart))
+		}
+		m.progress.Status += "   log: " + m.logPath
 		body = m.progress.View(t, w, bodyH, m.opt.ASCII)
 	case scDone:
 		body = m.doneView(w, bodyH)

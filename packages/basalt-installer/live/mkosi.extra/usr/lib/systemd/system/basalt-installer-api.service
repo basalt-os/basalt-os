@@ -8,6 +8,11 @@ Wants=run-basalt-media.mount
 ExecStart=/usr/bin/basalt-installer serve --allow-user basalt-live
 Restart=on-failure
 RestartSec=2
+# On stop the engine cancels a running installation and rolls it back (file
+# attributes put back, mounts released, volumes closed): SIGTERM to the
+# engine only, which stops its own commands, and time for the rollback.
+KillMode=mixed
+TimeoutStopSec=7min
 
 [Install]
 WantedBy=multi-user.target

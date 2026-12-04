@@ -24,6 +24,11 @@ import (
 //     file): only in the target root or the installer's work directory,
 //     never a device path, never on an adopted /home except the new
 //     user's ~/.ssh; btrfs only creates subvolumes on the new file system;
+//   - SELinux labels and the attribute scan of the relabel (setfiles,
+//     restorecon, KeepAttrsIn): never inside an adopted /home except the
+//     new user's own directory (restorecon -R) and the mount point itself
+//     (restorecon without -R); a scan root above it must name it in
+//     KeepAttrsSkip;
 //   - only the commands of the allow-list below run at all (anything else,
 //     dd, blkdiscard, sfdisk, parted, mkswap included, is refused).
 //
@@ -160,6 +165,10 @@ func CheckSafety(r Resolved, list []Step) error {
 					bad(s, "%s changes the key slots of %s", cmd, d)
 				}
 			}
+		case (cmd == "setfiles" || cmd == "restorecon") && paths.home != "":
+			for _, why := range paths.relabel(cmd, argv[1:], inTarget) {
+				bad(s, "%s", why)
+			}
 		case cmd == "efibootmgr":
 			for _, a := range argv[1:] {
 				switch a {
@@ -185,6 +194,9 @@ func CheckSafety(r Resolved, list []Step) error {
 		}
 	}
 	for _, s := range list {
+		for _, why := range paths.attrScan(s.KeepAttrsIn, s.KeepAttrsSkip) {
+			bad(s, "%s", why)
+		}
 		check(s, s.Argv, false)
 		check(s, s.Undo, true)
 		if s.Write != nil && reDevPath.MatchString(s.Write.Path) {
@@ -280,6 +292,7 @@ type paths struct {
 	root, work string
 	home       string          // the adopted /home's mount point in the target, "" without one
 	userSSH    map[string]bool // on the adopted /home: the new user's ~/.ssh entries
+	userHome   string          // on the adopted /home: the new user's directory in the target
 }
 
 func pathRules(r Resolved) paths {
@@ -291,6 +304,7 @@ func pathRules(r Resolved) paths {
 			if home == "" {
 				home = "/home/" + u.Name
 			}
+			ps.userHome = filepath.Clean(r.Target(home))
 			ssh := r.Target(filepath.Join(home, ".ssh"))
 			ps.userSSH[ssh] = true
 			ps.userSSH[filepath.Join(ssh, "authorized_keys")] = true
@@ -335,4 +349,67 @@ func (ps paths) refuse(path string, inTarget, self bool) string {
 func within(path, dir string) bool {
 	path, dir = filepath.Clean(path), filepath.Clean(dir)
 	return path == dir || strings.HasPrefix(path, dir+"/")
+}
+
+// relabel checks the paths setfiles and restorecon label against an
+// adopted /home: only the mount point itself (restorecon without -R) and
+// the new user's own directory may be labeled there.
+func (ps paths) relabel(cmd string, args []string, inTarget bool) []string {
+	var out []string
+	recursive := cmd == "setfiles"
+	var operands []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "-e" || a == "-f" || a == "-r" || a == "-c" || a == "-o" || a == "-s":
+			i++ // the option's argument
+		case strings.HasPrefix(a, "-"):
+			if strings.Contains(a, "R") && cmd == "restorecon" {
+				recursive = true
+			}
+		default:
+			operands = append(operands, a)
+		}
+	}
+	if cmd == "setfiles" && len(operands) > 0 {
+		operands = operands[1:] // the file contexts
+	}
+	for _, a := range operands {
+		host := filepath.Clean(a)
+		if inTarget {
+			host = filepath.Join(ps.root, a)
+		}
+		switch {
+		case !within(host, ps.home):
+		case ps.userHome != "" && within(host, ps.userHome) && ps.userHome != ps.home:
+		case host == ps.home && !recursive:
+		default:
+			out = append(out, fmt.Sprintf("%s %s: labels the adopted /home, of which only the new user's directory and the mount point may be labeled", cmd, a))
+		}
+	}
+	return out
+}
+
+// attrScan checks the attribute scan of a step against an adopted /home:
+// no root inside it, and a root above it must skip it.
+func (ps paths) attrScan(roots, skip []string) []string {
+	if ps.home == "" {
+		return nil
+	}
+	skipped := false
+	for _, x := range skip {
+		if filepath.Clean(x) == ps.home {
+			skipped = true
+		}
+	}
+	var out []string
+	for _, r := range roots {
+		switch {
+		case within(r, ps.home):
+			out = append(out, fmt.Sprintf("the attribute scan starts at %s, on the adopted /home", r))
+		case within(ps.home, r) && !skipped:
+			out = append(out, fmt.Sprintf("the attribute scan of %s would reach the adopted /home %s: it must skip it", r, ps.home))
+		}
+	}
+	return out
 }
