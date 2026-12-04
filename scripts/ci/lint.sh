@@ -7,7 +7,7 @@
 #                                   has the tools (what CI does)
 #
 # Checks: `make lint` (shell and Python syntax, ShellCheck, ksvalidator),
-# the basalt-nvidia tests,
+# the basalt-nvidia tests, the basalt-dev tests (scripts/dev/tests),
 # ShellCheck on the CI scripts, the basalt-llm model selection tests, the upload.sh tests
 # (a local fake S3 endpoint), the repository metadata expiry tests, the AppStream metadata
 # and catalog tests, rpmlint on every package spec (filters in
@@ -25,7 +25,7 @@ if [[ "${1:-}" == --container ]]; then
   in_fedora -v "$REPO_ROOT:/src:ro" -w /src \
     -e FEDORA_RELEASE="$FEDORA_RELEASE" -e ACTIONLINT_VERSION="$ACTIONLINT_VERSION" -e ACTIONLINT_SHA256="$ACTIONLINT_SHA256" \
     "$FEDORA_IMAGE" bash -euc '
-      dnf -q -y install make ShellCheck rpmlint pykickstart python3 python3-pyyaml tar gzip git zsh fish openssl libxml2 awscli2 bc createrepo_c gnupg2 \
+      dnf -q -y install make ShellCheck rpmlint pykickstart python3 python3-pyyaml tar gzip git zsh fish openssl libxml2 awscli2 bc createrepo_c gnupg2 util-linux-core \
         appstream-compose cpio rpm-build >/dev/null 2>&1 ||
         { echo "dnf install failed" >&2; exit 1; }
       tmp=$(mktemp -d)
@@ -47,14 +47,14 @@ step() { printf '\n--- %s\n' "$*" >&2; }
 step "make lint (syntax, ShellCheck, ksvalidator)"
 make --no-print-directory lint || fail=1
 
-step "ShellCheck: CI and release scripts, assistant and model service scripts, their lab scripts"
+step "ShellCheck: CI, release and dev-repo scripts, assistant and model service scripts, their lab scripts"
 shellcheck -x -S warning scripts/ci/*.sh packages/basalt-assistant/build.sh scripts/lab/assistant-*.sh scripts/lab/eval-capture.sh \
   packages/basalt-agent/build.sh scripts/lab/agent-test.sh packages/basalt-agent/tests/normal.sh packages/basalt-agent/tests/attacks.sh packages/basalt-agent/tests/driver.sh \
   packages/basalt-agent/tests/credwork.sh packages/basalt-agent/tests/credattacks.sh \
   packages/basalt-resolver/build.sh packages/basalt-ledger/build.sh scripts/lab/ledger-test.sh packages/basalt-ledger/tests/*.sh \
   packages/basalt-gate/build.sh scripts/lab/gate-test.sh packages/basalt-gate/tests/*.sh \
   packages/basalt-llm/build.sh packages/basalt-llm/basalt-llm-start packages/basalt-llm/basalt-llm-fetch \
-  packages/basalt-llm/basalt-llm-select packages/basalt-llm/tests/select-test.sh scripts/data-package.sh scripts/release/*.sh \
+  packages/basalt-llm/basalt-llm-select packages/basalt-llm/tests/select-test.sh scripts/data-package.sh scripts/release/*.sh scripts/dev/*.sh \
   packages/cotty/*.sh packages/cotty/deb/*.postinst packages/cotty/deb/*.prerm packages/cotty/deb/*.postrm || fail=1
 
 step "Security controls catalog: IDs, implementation paths, verifications, audit guide, generated controls.md"
@@ -99,6 +99,10 @@ scripts/release/tests/upload-test.sh || fail=1
 step "AppStream: the metadata of the packages validates, the catalog step builds a catalog dnf reads"
 shellcheck -x -S warning scripts/release/tests/appstream-test.sh || fail=1
 scripts/release/tests/appstream-test.sh || fail=1
+
+step "basalt-dev (scripts/dev/dev-repo.sh): ShellCheck, version ordering, Release marks, refusals, the lock"
+shellcheck -x -S warning scripts/dev/tests/dev-repo-test.sh || fail=1
+scripts/dev/tests/dev-repo-test.sh || fail=1
 
 step "basalt-release: ShellCheck, the dnf keys of a session without root"
 shellcheck -x -S warning packages/basalt-release/basalt-dnf-user-keys packages/basalt-release/tests/dnf-user-keys-test.sh || fail=1

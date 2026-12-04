@@ -114,6 +114,19 @@ mapfile -t rpms < <(cd "$in" && find . -maxdepth 1 -name '*.rpm' -printf '%P\n' 
 [[ ${#rpms[@]} -gt 0 ]] || die "no RPMs in $in"
 [[ "$(awk '{print $2}' "$in/SHA256SUMS" | sort)" == "$(printf '%s\n' "${rpms[@]}")" ]] ||
   die "the RPMs in $in and SHA256SUMS differ"
+# A development build (version <released>^dev<time>.g<commit>, or release
+# <release>.0.dev<time>.g<commit> for a package that keeps its upstream
+# version; scripts/dev/dev-repo.sh) never goes into a release, whatever
+# directory it was copied into: by its file name, and by the version and
+# release in its header where rpm is at hand.
+dev_mark='\^dev|\.0\.dev[0-9]{14}\.g[0-9a-f]{12}'
+dev_builds="$(printf '%s\n' "${rpms[@]}" | grep -E "$dev_mark" || true)"
+if [[ -z "$dev_builds" ]] && command -v rpm >/dev/null; then
+  dev_builds="$(cd "$in" && for f in "${rpms[@]}"; do
+    rpm -qp --nosignature --qf '%{VERSION}-%{RELEASE}\n' "$f" 2>/dev/null | grep -qE "$dev_mark" && echo "$f"
+  done || true)"
+fi
+[[ -z "$dev_builds" ]] || die "development builds (version ^dev or release .0.dev) in $in, never released: ${dev_builds//$'\n'/ }"
 # Published RPMs (already signed, kept as they are): each must be in
 # SHA256SUMS with the same checksum.
 release_subkey="${OB_SIGNING_SUBKEY^^}"
