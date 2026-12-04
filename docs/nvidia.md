@@ -169,6 +169,31 @@ boot sends them.
 State: `/var/lib/basalt-nvidia/state` (part of the root, so a rollback
 takes it back too) and `/run/basalt-nvidia/boot` (this boot's choice).
 
+### A boot splash denial you may see
+
+The journal of a boot that loads the NVIDIA driver can show one denial
+like this:
+
+```
+avc:  denied  { map } for  comm="plymouthd" path="/dev/dri/card0"
+  scontext=system_u:system_r:kernel_t:s0
+  tcontext=system_u:object_r:xserver_misc_device_t:s0 tclass=chr_file
+```
+
+It is harmless and it is not a sign of a broken policy. The boot splash
+(plymouthd) starts in the initramfs, before the SELinux policy is loaded,
+so it runs as `kernel_t`, and it keeps running across the switch to the
+real root; Fedora works the same way. Fedora's policy lets `kernel_t` map
+the GPU device nodes once they carry their label (`dri_device_t`). The
+NVIDIA module, though, is loaded only after that switch (see above), so
+its device node is created by the kernel after the policy is loaded and,
+until udev labels it, it has the type a name based rule of the policy gives
+a new `card0` (`xserver_misc_device_t`). If the splash opens the new device
+in that moment, the map is refused: the splash may not show on the
+screens of that GPU for the rest of the boot, and nothing else is
+affected. Basalt OS does not widen
+`kernel_t` for this.
+
 ## Kernel updates
 
 Kernels come from Fedora's repositories; the NVIDIA modules from

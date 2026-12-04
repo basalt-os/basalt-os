@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -105,5 +106,57 @@ func TestProtocolAndProposeOnly(t *testing.T) {
 	}
 	if n, err := audit.Verify(dir + "/audit.jsonl"); err != nil || n == 0 {
 		t.Errorf("audit: %d %v", n, err)
+	}
+}
+
+// TestUnreadIsNotEmpty: run without root, the read tools say what they
+// could not read instead of answering "none" (no snapshots, no denials,
+// no pending proposals), and the snapshot list comes from the one
+// basalt-assistantd published when /.snapshots cannot be listed.
+func TestUnreadIsNotEmpty(t *testing.T) {
+	dir := t.TempDir()
+	fake := &runner.Fake{Default: &runner.Result{Out: "Failed to connect to bus: Permission denied", Code: 1}}
+	al := audit.New(dir+"/audit.jsonl", "basalt-mcp")
+	al.Journal = false
+	env := &diag.Env{R: fake, Confined: true, Now: time.Now, Decide: decide.NewRules(al, nil), SnapshotDir: "/.snapshots",
+		Glob: func(string) []string { return nil }, CanList: func(string) bool { return false },
+		ReadFile: os.ReadFile, SnapshotIndexPath: dir + "/snapshots.json",
+		Statfs:        func(p string) (diag.FSStat, error) { return diag.FSStat{Path: p, Total: 100, Free: 50}, nil },
+		SystemJournal: func() string { return "this account cannot read the system journal" }}
+	s := &Server{Env: env, Store: proposal.Store{Dir: dir + "/proposals"}, Audit: al, Decide: env.Decide, Version: "test"}
+	call := func(name string) (string, bool) {
+		in := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"` + name + `","arguments":{}}}`
+		var out bytes.Buffer
+		if err := s.Serve(context.Background(), strings.NewReader(in), &out); err != nil {
+			t.Fatal(err)
+		}
+		var m map[string]any
+		if err := json.Unmarshal(out.Bytes(), &m); err != nil {
+			t.Fatal(err)
+		}
+		r := m["result"].(map[string]any)
+		return r["content"].([]any)[0].(map[string]any)["text"].(string), r["isError"] == true
+	}
+	if text, isErr := call("basalt_snapshots"); !isErr || !strings.Contains(text, "could not read the snapshots") {
+		t.Errorf("snapshots without a list: %v %s", isErr, text)
+	}
+	if text, isErr := call("basalt_selinux_denials"); !isErr || !strings.Contains(text, "could not read the denials") {
+		t.Errorf("denials without the journal: %v %s", isErr, text)
+	}
+	text, _ := call("basalt_status")
+	var st diag.Status
+	if err := json.Unmarshal([]byte(text), &st); err != nil {
+		t.Fatal(err)
+	}
+	if len(st.FailedUnits) != 0 || !st.Unknown(diag.PartFailedUnits) || !st.Unknown(diag.PartDaemon) || !st.Unknown(diag.PartSnapshots) {
+		t.Errorf("status: %+v", st)
+	}
+
+	snaps := []diag.Snapshot{{Number: 1, Type: "single", Description: "first root filesystem"}}
+	if err := diag.WriteSnapshotIndex(env.SnapshotIndexPath, snaps, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if text, isErr := call("basalt_snapshots"); isErr || !strings.Contains(text, "first root filesystem") || !strings.Contains(text, "published") {
+		t.Errorf("published list: %v %s", isErr, text)
 	}
 }

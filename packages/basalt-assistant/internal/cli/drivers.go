@@ -227,7 +227,12 @@ func (a *app) writeDriversCache(r drivers.Report) error {
 	if err := os.WriteFile(tmp, append(b, '\n'), 0o600); err != nil {
 		return err
 	}
-	return os.Rename(tmp, a.driversCachePath())
+	if err := os.Rename(tmp, a.driversCachePath()); err != nil {
+		return err
+	}
+	// The administrators' copy, for the MCP server their MCP clients start
+	// without root.
+	return drivers.WriteShared(drivers.SharedCache, r)
 }
 
 // ErrNoDriversCache: no report from basalt drivers refresh yet.

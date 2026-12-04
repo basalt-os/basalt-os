@@ -2,8 +2,10 @@ package diag
 
 import (
 	"context"
+	"encoding/json"
 	"encoding/xml"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -74,6 +76,99 @@ func (e *Env) Snapshots(ctx context.Context) []Snapshot {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Number < out[j].Number })
 	return out
+}
+
+// DefaultReportsDir holds what root writes for the administrators'
+// unprivileged tools (an MCP client's basalt-mcp, `basalt status` without
+// sudo): the snapshot list (basalt-assistantd) and the Additional drivers
+// report (basalt drivers refresh). Mode 2750 root:wheel: an administrator
+// reads them without root, other accounts do not, and files created there
+// get the group wheel without the writer needing CAP_CHOWN.
+const DefaultReportsDir = "/var/lib/basalt-assistant-reports"
+
+// SnapshotIndex is the snapshot list basalt-assistantd publishes in
+// DefaultReportsDir: /.snapshots itself is root's alone (mode 0750), and
+// opening it to a group would expose every old root file system.
+type SnapshotIndex struct {
+	Time      time.Time  `json:"time"`
+	Snapshots []Snapshot `json:"snapshots"`
+}
+
+// SnapshotView is the snapshot list as this process can see it.
+type SnapshotView struct {
+	Snapshots []Snapshot
+	// Source is "" when the list was read from /.snapshots, else where it
+	// came from (the list the daemon published, and when).
+	Source string
+	// Unread says why no list could be read; "" when one was. An empty
+	// list with Unread == "" means there are no snapshots.
+	Unread string
+}
+
+// SnapshotsReadable reports whether this process can list the snapshot
+// directory itself. A missing directory (no snapper configuration) reads
+// as an empty list.
+func (e *Env) SnapshotsReadable() bool {
+	return e.CanList == nil || e.SnapshotDir == "" || e.CanList(e.SnapshotDir)
+}
+
+// SnapshotsView lists the snapshots from /.snapshots when this process
+// may read it, else from the list basalt-assistantd published; when
+// neither can be read it says why instead of returning an empty list.
+func (e *Env) SnapshotsView(ctx context.Context) SnapshotView {
+	if e.SnapshotsReadable() {
+		return SnapshotView{Snapshots: e.Snapshots(ctx)}
+	}
+	why := "only root can list " + e.SnapshotDir
+	if e.SnapshotIndexPath == "" {
+		return SnapshotView{Unread: why}
+	}
+	idx, err := ReadSnapshotIndex(e.ReadFile, e.SnapshotIndexPath)
+	if err != nil {
+		return SnapshotView{Unread: why + ", and the list basalt-assistantd publishes could not be read: " + err.Error()}
+	}
+	return SnapshotView{Snapshots: idx.Snapshots,
+		Source: "the list basalt-assistantd published at " + idx.Time.Local().Format("2006-01-02 15:04:05")}
+}
+
+// ReadSnapshotIndex reads a published snapshot list.
+func ReadSnapshotIndex(read func(string) ([]byte, error), path string) (SnapshotIndex, error) {
+	var idx SnapshotIndex
+	if read == nil {
+		read = os.ReadFile
+	}
+	b, err := read(path)
+	if err != nil {
+		return idx, err
+	}
+	if err := json.Unmarshal(b, &idx); err != nil {
+		return idx, fmt.Errorf("%s: %v", path, err)
+	}
+	if idx.Time.IsZero() {
+		return idx, fmt.Errorf("%s: no time", path)
+	}
+	return idx, nil
+}
+
+// WriteSnapshotIndex publishes the snapshot list (a new file renamed over
+// the old one, mode 0640: the directory's group, wheel, may read it).
+func WriteSnapshotIndex(path string, snaps []Snapshot, now time.Time) error {
+	if snaps == nil {
+		snaps = []Snapshot{}
+	}
+	b, err := json.Marshal(SnapshotIndex{Time: now.UTC().Truncate(time.Second), Snapshots: snaps})
+	if err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, append(b, '\n'), 0o640); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
 // OrphanPre returns pre snapshots without a post partner, older than

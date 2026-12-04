@@ -11,6 +11,7 @@ package engine
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -30,6 +31,7 @@ import (
 	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/journal"
 	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/proposal"
 	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/report"
+	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/runner"
 	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/selinux"
 )
 
@@ -70,6 +72,10 @@ type Engine struct {
 	dnfMu     sync.Mutex // one dnf diagnosis at a time (several rpm records per transaction)
 	dnfOffset int64      // how far dnf5.log has been read
 	dnfSeen   bool
+	// The snapshot list last published, and whether a failure to publish
+	// it was already logged.
+	snapIndex    string
+	snapIndexErr bool
 }
 
 // New builds an engine.
@@ -114,9 +120,11 @@ func (g *Engine) every(ctx context.Context, d time.Duration, f func(context.Cont
 // initialScan reports what is already wrong at start.
 func (g *Engine) initialScan(ctx context.Context) {
 	res := g.Env.R.Read(ctx, "systemctl", "list-units", "--failed", "--plain", "--no-legend", "--no-pager")
-	for _, l := range strings.Split(res.Out, "\n") {
-		if f := strings.Fields(l); len(f) > 0 {
-			g.enqueue(Event{Kind: KindUnit, Subject: f[0], Time: time.Now()})
+	if why := runner.Failure(res); why != "" {
+		g.logf("basalt-assistantd: could not list the failed units at start: %s", why)
+	} else {
+		for _, u := range diag.ParseFailedUnits(res.Out) {
+			g.enqueue(Event{Kind: KindUnit, Subject: u, Time: time.Now()})
 		}
 	}
 	g.checkDisk(ctx)
@@ -540,6 +548,7 @@ func (g *Engine) checkDnf(ctx context.Context) {
 		g.handleDnf(ctx, 0, at)
 	}
 	snaps := g.Env.Snapshots(ctx)
+	g.publishSnapshots(snaps)
 	g.resolveFinished(snaps)
 	for _, s := range diag.OrphanPre(snaps, time.Now(), g.Cfg.DnfMinAge) {
 		if s.Userdata["basalt"] != "dnf" {
@@ -547,6 +556,30 @@ func (g *Engine) checkDnf(ctx context.Context) {
 		}
 		g.handleDnf(ctx, s.Number, s.Time)
 	}
+}
+
+// publishSnapshots writes the snapshot list for the administrators'
+// unprivileged tools (diag.SnapshotIndex), once at start and then only
+// when the list changes. It is written only from a real listing: a
+// daemon that cannot list /.snapshots publishes nothing rather than an
+// empty list.
+func (g *Engine) publishSnapshots(snaps []diag.Snapshot) {
+	path := g.Env.SnapshotIndexPath
+	if path == "" || !g.Env.SnapshotsReadable() {
+		return
+	}
+	key, err := json.Marshal(snaps)
+	if err != nil || string(key) == g.snapIndex {
+		return
+	}
+	if err := diag.WriteSnapshotIndex(path, snaps, time.Now()); err != nil {
+		if !g.snapIndexErr {
+			g.logf("basalt-assistantd: cannot publish the snapshot list: %v", err)
+			g.snapIndexErr = true
+		}
+		return
+	}
+	g.snapIndex, g.snapIndexErr = string(key), false
 }
 
 // resolveFinished closes a pending "unfinished transaction" proposal
