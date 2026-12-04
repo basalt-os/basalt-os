@@ -128,11 +128,22 @@ func (a *Applier) Apply(ctx context.Context, p *proposal.Proposal, o Options) er
 		}
 		cmds = append(cmds, cs...)
 	}
+	// A package change while a rollback waits for the restart goes into the
+	// root the restart leaves, and a new kernel would become the default
+	// boot entry with its modules only there.
+	if ChangesPackages(cmds) {
+		if why := RollbackWaiting(ctx, a.Exec); why != "" {
+			a.audit("refuse", "proposal "+p.ID+" changes packages while "+why, map[string]any{"proposal": p.ID})
+			return fmt.Errorf("%s: restart first, then apply %s; nothing was changed", why, p.ID)
+		}
+	}
 	fp, _ := p.Fingerprint()
 
 	a.printf("%s\n", report.RenderWith(p, report.Options{Tr: a.Tr}).String())
 	snapNote := a.Tr.T("a snapshot is taken before and after")
-	if rollbackAction(p.Actions) {
+	if createOnly(p.Actions) {
+		snapNote = a.Tr.T("no extra snapshot: taking one is the change itself")
+	} else if rollbackAction(p.Actions) {
 		snapNote = a.Tr.T("no extra snapshot: the rollback works on snapshots itself")
 	} else if len(p.Actions) > 0 && p.Actions[0].Kind == action.KeyboardSystem && toggleOnly(p.Actions) {
 		snapNote = a.Tr.T("no snapshot: the system's keyboard is one setting, and choosing other layouts changes it back")
@@ -206,7 +217,7 @@ func (a *Applier) run(ctx context.Context, p *proposal.Proposal, cmds []runner.C
 	}
 	cmds = now
 	offline := OfflineUpdate(p.Actions)
-	snap := a.Snapshots && snapperReady() && !rollbackAction(p.Actions) && !toggleOnly(p.Actions)
+	snap := a.Snapshots && snapperReady() && !rollbackAction(p.Actions) && !toggleOnly(p.Actions) && !createOnly(p.Actions)
 	// Steps: the snapshot (when taken), each command, the checks.
 	steps, step := len(cmds)+1, 0
 	if snap {
@@ -281,6 +292,15 @@ func (a *Applier) run(ctx context.Context, p *proposal.Proposal, cmds []runner.C
 				_ = sources.Stamp(action.SourcePaths, act.Params["id"], p.ID, a.decidedBy+actorSuffix())
 			}
 		}
+		// The snapshot "Undo the last update" or the NVIDIA driver's
+		// rollback returns to is kept out of snapper's number cleanup
+		// while it is needed (KeepRole).
+		if role := KeepRoleOf(p.Actions); role != "" && res.PreSnapshot > 0 {
+			a.keepSnapshot(ctx, role, res.PreSnapshot)
+		}
+		if releasesDriver(p.Actions) {
+			a.keepSnapshot(ctx, "driver", 0)
+		}
 	}
 	typ := "apply"
 	switch {
@@ -352,6 +372,17 @@ func snapperReady() bool {
 	// A snapshot booted read-only from the menu cannot take snapshots.
 	b, _ := os.ReadFile("/proc/cmdline")
 	return !strings.Contains(string(b), "basalt.snapshot=")
+}
+
+// createOnly: a proposal that only takes snapshots by hand needs no
+// snapshot around it.
+func createOnly(as []action.Action) bool {
+	for _, a := range as {
+		if a.Kind != action.SnapshotCreate {
+			return false
+		}
+	}
+	return len(as) > 0
 }
 
 func rollbackAction(as []action.Action) bool {
@@ -487,4 +518,115 @@ func isUpdate(as []action.Action) bool {
 		}
 	}
 	return false
+}
+
+// KeepRoleOf is the role the pre snapshot of a proposal takes: "undo" for
+// an update (the newest one is what "Undo the last update" returns to),
+// "driver" for the NVIDIA driver's install.
+func KeepRoleOf(as []action.Action) string {
+	for _, a := range as {
+		switch a.Kind {
+		case action.UpdateInstall:
+			return "undo"
+		case action.DriverInstall:
+			return "driver"
+		}
+	}
+	return ""
+}
+
+func releasesDriver(as []action.Action) bool {
+	for _, a := range as {
+		if a.Kind == "driver.remove" {
+			return true
+		}
+	}
+	return false
+}
+
+// keepSnapshot gives snapshot n the role (no cleanup algorithm, userdata
+// basalt-keep=ROLE, so snapper's number cleanup never deletes it) and
+// releases the snapshots that held the role before (back to the number
+// cleanup). n == 0 only releases. Failures are reported, never fatal: the
+// change itself is done.
+func (a *Applier) keepSnapshot(ctx context.Context, role string, n int) {
+	for _, argv := range KeepCommands(a.Exec.Read(ctx, "snapper", "--no-dbus", "-c", "root", "--csvout", "list", "--columns", "number,userdata").Out, role, n) {
+		if r := a.Exec.Read(ctx, argv...); !r.OK() {
+			a.printf(a.Tr.T("Warning: %s: %s")+"\n", strings.Join(argv, " "), strings.TrimSpace(r.Out))
+		}
+	}
+}
+
+// KeepCommands are the snapper commands that move role to snapshot n,
+// given `snapper --csvout list --columns number,userdata`.
+func KeepCommands(list, role string, n int) [][]string {
+	var out [][]string
+	for _, l := range strings.Split(list, "\n") {
+		num, ud, ok := strings.Cut(l, ",")
+		if !ok || num == strconv.Itoa(n) || !strings.Contains(ud, "basalt-keep="+role) {
+			continue
+		}
+		if _, err := strconv.Atoi(num); err != nil {
+			continue
+		}
+		out = append(out, []string{"snapper", "-c", "root", "modify", "--cleanup-algorithm", "number", "--userdata", "basalt-keep=", num})
+	}
+	if n > 0 {
+		out = append(out, []string{"snapper", "-c", "root", "modify", "--cleanup-algorithm", "", "--userdata", "basalt-keep=" + role, strconv.Itoa(n)})
+	}
+	return out
+}
+
+// packageSubcommands are the dnf subcommands that change the installed
+// packages.
+var packageSubcommands = map[string]bool{"install": true, "upgrade": true, "update": true, "remove": true, "erase": true,
+	"reinstall": true, "downgrade": true, "distro-sync": true, "swap": true, "offline": true, "system-upgrade": true,
+	"autoremove": true, "group": true}
+
+// ChangesPackages: one of the commands installs, updates or removes
+// packages or kernels (dnf, rpm, kernel-install, akmods, dracut).
+func ChangesPackages(cmds []runner.Command) bool {
+	for _, c := range cmds {
+		if len(c.Argv) == 0 {
+			continue
+		}
+		switch c.Argv[0] {
+		case "kernel-install", "akmods", "dracut", "rpm-ostree":
+			return true
+		case "rpm":
+			for _, x := range c.Argv[1:] {
+				if strings.HasPrefix(x, "-i") || strings.HasPrefix(x, "-U") || strings.HasPrefix(x, "-e") || strings.HasPrefix(x, "-F") ||
+					x == "--install" || x == "--upgrade" || x == "--erase" || x == "--freshen" {
+					return true
+				}
+			}
+		case "dnf", "dnf5", "dnf-3", "yum":
+			for _, x := range c.Argv[1:] {
+				if strings.HasPrefix(x, "-") {
+					continue
+				}
+				if packageSubcommands[x] {
+					return true
+				}
+				break
+			}
+		}
+	}
+	return false
+}
+
+// RollbackWaiting says why packages must not change now ("" when they may):
+// a snapshot rollback waits for the restart (the default subvolume is not
+// the running root), or the system runs from a snapshot started from the
+// boot menu. Variable for tests.
+var RollbackWaiting = func(ctx context.Context, r runner.Reader) string {
+	if b, err := os.ReadFile("/proc/cmdline"); err == nil && strings.Contains(" "+string(b), " basalt.snapshot=") {
+		return "this computer runs from a snapshot started from the boot menu"
+	}
+	def := strings.Fields(r.Read(ctx, "btrfs", "subvolume", "get-default", "/").Out)
+	run := strings.TrimSpace(r.Read(ctx, "btrfs", "inspect-internal", "rootid", "/").Out)
+	if len(def) >= 2 && run != "" && def[1] != run {
+		return "a snapshot rollback waits for the restart"
+	}
+	return ""
 }

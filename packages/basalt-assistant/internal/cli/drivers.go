@@ -112,6 +112,9 @@ func (a *app) drivers(ctx context.Context) error {
 			return err
 		}
 		p = a.keep(p)
+		if err := a.storeErr(); err != nil {
+			return err
+		}
 		if a.o.json {
 			return a.printJSON(storedRef(p, a.root))
 		}
@@ -200,6 +203,9 @@ func (a *app) drivers(ctx context.Context) error {
 			why = fmt.Sprintf("The NVIDIA driver did not work (%s). Return the root to snapshot %d, taken just before it was installed.", r.State.Reason, n)
 		}
 		p := a.keep(report.FromRollback("cli", plan, why, before))
+		if err := a.storeErr(); err != nil {
+			return err
+		}
 		if a.o.json {
 			return a.printJSON(storedRef(p, a.root))
 		}

@@ -7,6 +7,7 @@ Waiting for your decision, found by basalt on 2026-10-04 10:15 UTC, urgent
   delete snapshot 12, which frees the space only it holds.
 
 What will run (exactly these commands, as root, in this order)
+  $ basalt snapshots guard --idle
   $ snapper -c root delete 12
 
 Risk: high (snapshot 12 is gone for good and can no longer be rolled back to).
@@ -14,7 +15,7 @@ Undo: deleting snapshot 12 cannot be undone.
 
 Next step
   Apply it:   sudo basalt apply p-1a2b3c
-              (without a prompt: sudo basalt apply p-1a2b3c --yes --confirm b7b0019e)
+              (without a prompt: sudo basalt apply p-1a2b3c --yes --confirm 765ffa86)
   Ignore it:  sudo basalt ignore p-1a2b3c
 
 Evidence

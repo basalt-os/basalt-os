@@ -104,6 +104,11 @@ step "basalt-release: ShellCheck, the dnf keys of a session without root"
 shellcheck -x -S warning packages/basalt-release/basalt-dnf-user-keys packages/basalt-release/tests/dnf-user-keys-test.sh || fail=1
 packages/basalt-release/tests/dnf-user-keys-test.sh || fail=1
 
+step "basalt-snapshots: ShellCheck, basalt-rollback tests (kernels, the switch, relabel, prepared updates, the shutdown check, the dnf hook)"
+shellcheck -x -S warning packages/basalt-snapshots/basalt-rollback packages/basalt-snapshots/basalt-rollback-pending \
+  packages/basalt-snapshots/tests/rollback-test.sh || fail=1
+packages/basalt-snapshots/tests/rollback-test.sh || fail=1
+
 step "basalt-voice: ShellCheck, speech model manifest (pinned, checksummed, public-domain Piper voices only)"
 shellcheck -x -S warning packages/basalt-voice/build.sh packages/basalt-voice/basalt-voice-fetch packages/basalt-voice/tests/manifest-test.sh || fail=1
 packages/basalt-voice/tests/manifest-test.sh || fail=1

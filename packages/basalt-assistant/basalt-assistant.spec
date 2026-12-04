@@ -138,6 +138,8 @@ install -d %{buildroot}%{_unitdir}/multi-user.target.wants
 ln -s ../basalt-offline-finish.service %{buildroot}%{_unitdir}/multi-user.target.wants/basalt-offline-finish.service
 install -Dpm 0644 dist/basalt-offline-reboot.service %{buildroot}%{_unitdir}/basalt-offline-reboot.service
 install -Dpm 0644 dist/basalt-drivers-refresh.service %{buildroot}%{_unitdir}/basalt-drivers-refresh.service
+install -Dpm 0644 dist/basalt-snapshots-report@.service %{buildroot}%{_unitdir}/basalt-snapshots-report@.service
+install -Dpm 0644 dist/basalt-snapshot-keep.service %{buildroot}%{_unitdir}/basalt-snapshot-keep.service
 install -Dpm 0644 dist/50-basalt-assistant.rules %{buildroot}%{_datadir}/polkit-1/rules.d/50-basalt-assistant.rules
 install -Dpm 0644 dist/basalt-assistantd.service %{buildroot}%{_unitdir}/basalt-assistantd.service
 install -Dpm 0644 dist/basalt-notify.service %{buildroot}%{_unitdir}/basalt-notify.service
@@ -187,6 +189,15 @@ fi
 %posttrans selinux
 %selinux_relabel_post -s %{selinuxtype}
 
+%posttrans
+# Systems set up before the basalt-keep roles: the snapshot "Undo the last
+# update" needs and the NVIDIA driver's rollback snapshot get their role and
+# leave snapper's number cleanup (idempotent; nothing is deleted). Not in a
+# chroot or an image build.
+if [ -d /run/systemd/system ] && ! systemd-detect-virt -q --chroot 2>/dev/null; then
+    %{_bindir}/basalt snapshots keep-migrate >/dev/null 2>&1 || :
+fi
+
 %files -f %{name}.lang
 %license licenses/LICENSE licenses/tui-kit.LICENSE licenses/nvidia-gpus.LICENSE licenses/NVIDIA-Driver-License-Agreement.txt
 %{_bindir}/basalt
@@ -206,6 +217,8 @@ fi
 %{_unitdir}/multi-user.target.wants/basalt-offline-finish.service
 %{_unitdir}/basalt-offline-reboot.service
 %{_unitdir}/basalt-drivers-refresh.service
+%{_unitdir}/basalt-snapshots-report@.service
+%{_unitdir}/basalt-snapshot-keep.service
 %{_datadir}/polkit-1/rules.d/50-basalt-assistant.rules
 %{_unitdir}/basalt-assistantd.service
 %{_unitdir}/basalt-notify.service

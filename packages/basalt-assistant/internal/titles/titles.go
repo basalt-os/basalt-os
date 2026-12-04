@@ -43,6 +43,11 @@ var forms = []string{
 	i18n.M("restart and install %d updates (%s to download)"),
 	i18n.M("restart and install %d security updates (%s to download)"),
 	i18n.M("undo the update %s: back to snapshot %d"),
+	// Settings, Snapshots (internal/cli/snappage.go).
+	i18n.M("delete snapshot %d"),
+	i18n.M("delete %d snapshots (%s)"),
+	i18n.M("clean up %d old snapshots"),
+	i18n.M("take a snapshot of the system now: %s"),
 	i18n.M("install the NVIDIA driver %s for %s"),
 	i18n.M("remove the NVIDIA driver %s"),
 	i18n.M("enroll the Basalt kernel module CA for Secure Boot"),

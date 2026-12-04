@@ -161,7 +161,7 @@ func TestRollbackProposalAndHistory(t *testing.T) {
 	}
 	a := rb.Actions[0]
 	cmds, _ := a.Commands()
-	if a.Kind != action.UpdateRollback || a.Params["snapshot"] != "41" || a.Params["proposal"] != p.ID || cmds[0].String() != "basalt-rollback --yes 41" {
+	if a.Kind != action.UpdateRollback || a.Params["snapshot"] != "41" || a.Params["proposal"] != p.ID || cmds[len(cmds)-1].String() != "basalt-rollback --yes 41" {
 		t.Fatalf("%+v %v", a, cmds)
 	}
 	// From the confined view a rollback is only a hint.
@@ -317,5 +317,27 @@ func TestMetadataNotVerified(t *testing.T) {
 	good := "Updating and loading repositories:\nRepositories loaded.\nMetadata cache created.\n"
 	if MetadataNotVerified(good) {
 		t.Fatal("a good check was taken for a failure")
+	}
+}
+
+// When the snapshot taken before the newest update is gone, Undo is not
+// offered for an older update in its place (that would undo both): it says
+// why the last update cannot be undone.
+func TestUndoNeverMovesToAnOlderUpdate(t *testing.T) {
+	s := testSys(t)
+	s.AuditPath = filepath.Join(t.TempDir(), "audit.jsonl")
+	log := audit.New(s.AuditPath, "basalt")
+	us, _ := Query(context.Background(), s, true)
+	p, _ := InstallProposal(us, "cli", "all")
+	q, _ := InstallProposal(us, "cli", "security")
+	t0 := time.Now().UTC().Add(-time.Hour)
+	_, _ = log.Append("apply", "a", map[string]any{"proposal": p.ID, "actions": p.Actions,
+		"result": proposal.Result{Time: t0, OK: true, PreSnapshot: 75, PostSnapshot: 76}})
+	_, _ = log.Append("apply", "b", map[string]any{"proposal": q.ID, "actions": q.Actions,
+		"result": proposal.Result{Time: t0.Add(time.Minute), OK: true, PreSnapshot: 81, PostSnapshot: 82}})
+	s.PreSnapshots = func() map[string]int { return map[string]int{p.ID: 75} } // 81 was deleted
+	r := Build(context.Background(), s)
+	if r.Undo != nil || !strings.Contains(r.UndoGone, "81") || !strings.Contains(r.UndoGone, q.ID) {
+		t.Fatalf("undo %+v gone %q", r.Undo, r.UndoGone)
 	}
 }

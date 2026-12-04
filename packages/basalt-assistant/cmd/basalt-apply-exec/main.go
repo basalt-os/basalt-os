@@ -13,6 +13,10 @@
 //	                                  desktop's countdown)
 //	basalt-drivers-refresh.service    basalt drivers refresh (the report the
 //	                                  Additional drivers page reads)
+//	basalt-snapshots-report@.service  basalt snapshots refresh, or changes N
+//	                                  [--files] (the reports the Snapshots
+//	                                  page reads): list, space, packages-N,
+//	                                  files-N
 //
 // SELinux runs it in basalt_apply_t (module basalt_assistant), the
 // assistant's executor, which may start dnf in rpm_t like an
@@ -33,8 +37,13 @@ var version = "dev"
 
 var instRe = regexp.MustCompile(`^(p-[0-9a-f]{6})_([0-9a-f]{8})$`)
 
+// snapRe is the instance of basalt-snapshots-report@.service: the list, or
+// the packages or files of one snapshot (its number is checked against
+// the list by basalt snapshots changes).
+var snapRe = regexp.MustCompile(`^(?:(list|space)|(packages|files)-([1-9][0-9]{0,6}))$`)
+
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: basalt-apply-exec apply ID_CODE | check | offline-finish | offline-reboot | drivers-refresh (from the assistant units)")
+	fmt.Fprintln(os.Stderr, "usage: basalt-apply-exec apply ID_CODE | check | offline-finish | offline-reboot | drivers-refresh | snapshots-report INSTANCE | keep-booted (from the assistant units)")
 	os.Exit(2)
 }
 
@@ -70,6 +79,30 @@ func main() {
 			usage()
 		}
 		os.Exit(cli.Main([]string{"drivers", "refresh"}, version))
+	case "keep-booted":
+		if len(os.Args) != 2 {
+			usage()
+		}
+		os.Exit(cli.Main([]string{"snapshots", "keep-booted"}, version))
+	case "snapshots-report":
+		if len(os.Args) != 3 {
+			usage()
+		}
+		m := snapRe.FindStringSubmatch(os.Args[2])
+		if m == nil {
+			usage()
+		}
+		switch {
+		case m[1] == "list":
+			os.Exit(cli.Main([]string{"snapshots", "refresh"}, version))
+		case m[1] == "space":
+			// One bounded measurement of what the kept snapshots hold.
+			os.Exit(cli.Main([]string{"snapshots", "measure"}, version))
+		case m[2] == "packages":
+			os.Exit(cli.Main([]string{"snapshots", "changes", m[3], "--json"}, version))
+		default:
+			os.Exit(cli.Main([]string{"snapshots", "changes", m[3], "--files", "--json"}, version))
+		}
 	case "offline-finish":
 		if len(os.Args) != 2 {
 			usage()

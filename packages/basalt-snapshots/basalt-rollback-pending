@@ -1,0 +1,21 @@
+#!/usr/bin/bash
+# Called by the libdnf5 actions plugin when a transaction is resolved
+# (/etc/dnf/libdnf5-plugins/actions.d/basalt-rollback-pending.actions).
+# Prints "error=..." and fails while a snapshot rollback waits for the
+# restart, or while the system runs from a snapshot started read-only from
+# the boot menu; prints nothing otherwise.
+set -uo pipefail
+R="${BASALT_ROLLBACK_ROOT:-}"
+CMDLINE="${BASALT_ROLLBACK_CMDLINE:-/proc/cmdline}"
+if tr ' ' '\n' <"$CMDLINE" 2>/dev/null | grep -q '^basalt\.snapshot=[0-9]'; then
+  echo "error=This computer runs from a snapshot started from the boot menu, read only: keep it (Settings, Snapshots) or restart into the system before changing packages."
+  exit 1
+fi
+command -v btrfs >/dev/null 2>&1 || exit 0
+def="$(btrfs subvolume get-default "$R/" 2>/dev/null | awk '{print $2}')"
+run="$(btrfs inspect-internal rootid "$R/" 2>/dev/null)"
+if [[ -n "$def" && -n "$run" && "$def" != "$run" ]]; then
+  echo "error=A snapshot rollback waits for the restart: restart first. Packages changed now would be lost at the restart, and a new kernel could stop the rolled-back system from starting."
+  exit 1
+fi
+exit 0
