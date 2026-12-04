@@ -190,9 +190,9 @@ func TestHardwareClockNextToWindows(t *testing.T) {
 	if s.Write == nil || s.Write.Content != "0.0 0 0.0\n0\nLOCAL\n" {
 		t.Fatalf("adjtime: %+v", s.Write)
 	}
-	i, s := mustFind(t, list, "hwclock --hctosys --localtime")
-	if len(s.Env) != 1 || s.Env[0].Name != "TZ" || s.Env[0].Value != "America/Sao_Paulo" || !s.Optional {
-		t.Fatalf("hwclock step: %+v", s)
+	i, s := mustFind(t, list, "basalt-installer clock-from-rtc --zone America/Sao_Paulo")
+	if !s.Optional {
+		t.Fatalf("clock step: %+v", s)
 	}
 	if j, _ := find(list, "dnf --assumeyes"); j < i {
 		t.Fatal("the installer's clock is set after the packages are installed")
@@ -201,6 +201,10 @@ func TestHardwareClockNextToWindows(t *testing.T) {
 		t.Fatal(err)
 	}
 	bad := append([]Step(nil), list...)
+	bad[i].Argv = []string{"basalt-installer", "clock-from-rtc", "--rtc", "/dev/rtc0"}
+	if err := CheckSafety(r, bad); err == nil {
+		t.Fatal("other clock-from-rtc arguments accepted")
+	}
 	bad[i].Argv = []string{"hwclock", "--systohc"}
 	if err := CheckSafety(r, bad); err == nil {
 		t.Fatal("hwclock --systohc accepted")
@@ -211,8 +215,8 @@ func TestHardwareClockNextToWindows(t *testing.T) {
 	if _, s := mustFind(t, list, "/etc/adjtime"); r.RTCLocal || s.Write.Content != "0.0 0 0.0\n0\nUTC\n" {
 		t.Fatalf("plan utc: %v %+v", r.RTCLocal, s.Write)
 	}
-	if i, _ := find(list, "hwclock"); i >= 0 {
-		t.Fatal("hwclock with a UTC hardware clock")
+	if i, _ := find(list, "clock-from-rtc"); i >= 0 {
+		t.Fatal("the live clock is set with a UTC hardware clock")
 	}
 
 	p.HardwareClock = "auto"

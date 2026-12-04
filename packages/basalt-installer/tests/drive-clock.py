@@ -102,8 +102,19 @@ def main():
 
     before = live_offset()
     note(f"live clock before the installation: {before:+d} s from the real time")
-    check(before is not None and abs(before - zone_offset) < 300,
-          f"reproduced: the live system reads the local-time hardware clock as UTC ({before:+d} s, zone offset {zone_offset:+d} s)")
+    # systemd moves a clock that is older than the image (/usr/lib/clock-epoch,
+    # or its own build time) forward to it, so a lab ISO built minutes ago
+    # hides a hardware clock read hours behind; the expected offset is the
+    # later of the two.
+    _, ep = sh.run("stat -c %Y /usr/lib/clock-epoch 2>/dev/null || echo 0")
+    m = re.search(r"(\d+)\s*$", ep.strip())
+    epoch = int(m.group(1)) if m else 0
+    now = int(time.time())
+    expected = max(now + zone_offset, epoch) - now if zone_offset < 0 else zone_offset
+    note(f"expected from the zone offset ({zone_offset:+d} s)" + (f" and the image's clock epoch ({epoch - now:+d} s)" if zone_offset < 0 else "")
+         + f": {expected:+d} s")
+    check(before is not None and abs(before - expected) < 120,
+          f"reproduced: the live system reads the local-time hardware clock as UTC ({before:+d} s)")
 
     log("giving vdb a Windows layout")
     rc, out = sh.run("sgdisk --zap-all /dev/vdb && sgdisk --new=1:0:+200M --typecode=1:ef00 --change-name=1:'EFI system partition' "
@@ -132,22 +143,26 @@ finish: none
 """
     sh.run(f"echo {base64.b64encode(plan.encode()).decode()} | base64 -d > /root/plan-clock.yaml")
     _, pv = sh.run("basalt-installer plan preview /root/plan-clock.yaml > /root/preview.txt 2>&1; "
-                   "grep -n -i -A4 'hardware clock\\|hwclock\\|adjtime\\|warning' /root/preview.txt", timeout=60)
+                   "grep -n -i -A4 'hardware clock\\|clock-from-rtc\\|adjtime\\|warning' /root/preview.txt", timeout=60)
     save("preview-clock.txt", pv)
     check("Read the hardware clock as local time" in pv and "LOCAL" in pv, "the preview reads the hardware clock as local time (/etc/adjtime LOCAL)")
-    check("hwclock --hctosys --localtime" in pv and f"TZ={a.tz}" in pv, "the preview sets the installer's clock from the hardware clock first")
+    check(f"basalt-installer clock-from-rtc --zone {a.tz}" in pv, "the preview sets the installer's clock from the hardware clock first")
     _, val = sh.run("basalt-installer plan validate /root/plan-clock.yaml", timeout=60)
     save("validate-clock.txt", val)
     check("hardware clock in local time" in val, "the review warns that Windows keeps the hardware clock in local time")
 
     log("installing Basalt OS on vda")
     rc, out = sh.run("basalt-installer install --plan /root/plan-clock.yaml --confirm basalt-disk --no-finish > /root/install.out 2>&1; "
-                     "echo rc=$?; grep -n -A2 -i 'hwclock\\|installer.s clock' /root/install.out | head -20", timeout=a.install_timeout)
+                     "echo rc=$?; grep -n -A3 -i 'clock-from-rtc\\|installer.s clock' /root/install.out | head -20", timeout=a.install_timeout)
     save("install-clock.txt", out)
     check("rc=0" in out, "the installation succeeded")
     after = live_offset()
     note(f"live clock after the installation: {after:+d} s from the real time")
     check(after is not None and abs(after) < 120, "the installer's clock is right after it read the hardware clock as local time")
+    check("optional step failed" not in out.split("clock-from-rtc", 1)[-1].split("[", 1)[0], "the clock step did not fail")
+    sh.selinux_report(os.path.join(a.out, "live-selinux.txt"))
+    sel = open(os.path.join(a.out, "live-selinux.txt")).read()
+    check("mode Enforcing" in sel and "denials 0" in sel, "the live system stayed enforcing with 0 AVC denials")
 
     sh.run("mkdir -p /run/m && mount -o ro,subvol=root $(blkid -t LABEL=basalt -o device /dev/vda*) /run/m")
     _, adj = sh.run("cat /run/m/etc/adjtime")

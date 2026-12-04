@@ -260,8 +260,8 @@ func (g *gen) t(path string) string { return filepath.Join(g.T, path) }
 // read as local time in the plan's time zone: the live system reads the
 // hardware clock as UTC and would be off by the zone's offset, and a clock
 // behind the real time makes dnf refuse repository signatures made in the
-// last hours ("not live yet"). hwclock --hctosys only reads the hardware
-// clock; nothing writes it.
+// last hours ("not live yet"). basalt-installer clock-from-rtc reads the
+// hardware clock through sysfs and never writes it.
 func (g *gen) hardwareClock() {
 	r, p := g.r, g.r.Plan
 	mode := "UTC"
@@ -275,10 +275,10 @@ func (g *gen) hardwareClock() {
 	if !r.RTCLocal {
 		return
 	}
-	s = g.run("Set the installer's clock from the hardware clock, read as local time in "+p.Timezone, "hwclock", "--hctosys", "--localtime")
-	s.Env = []EnvVar{{Name: "TZ", Value: p.Timezone, Shown: p.Timezone}}
+	s = g.run("Set the installer's clock from the hardware clock, read as local time in "+p.Timezone,
+		"basalt-installer", "clock-from-rtc", "--zone", p.Timezone)
 	s.Optional = true
-	s.Note = "the live system read it as UTC; nothing writes the hardware clock"
+	s.Note = "the live system read it as UTC; the hardware clock is only read"
 }
 
 func (g *gen) all() error {

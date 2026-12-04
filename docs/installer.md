@@ -227,8 +227,9 @@ same detection as the disk page), the review says so and the installation:
   1` writes: the installed system reads and writes the hardware clock in
   local time, so Windows and Basalt OS both show the right time;
 - sets the installer's own clock from the hardware clock read as local
-  time in the chosen time zone (`hwclock --hctosys --localtime`, which
-  only reads it), so the package step does not run three hours behind.
+  time in the chosen time zone (`basalt-installer clock-from-rtc`, which
+  reads it through sysfs and never writes it), so the package step does
+  not run three hours behind.
 
 `hardware_clock: utc` in the plan keeps UTC (for a Windows told to keep
 UTC, `RealTimeIsUniversal`), `local` forces local time. Afterwards,

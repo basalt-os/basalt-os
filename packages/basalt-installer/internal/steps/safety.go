@@ -113,12 +113,6 @@ func CheckSafety(r Resolved, list []Step) error {
 					bad(s, "%s %s: %s", cmd, a, why)
 				}
 			}
-		case cmd == "hwclock":
-			// Only reads the hardware clock into the live system's clock;
-			// writing it (--systohc, -w) is refused.
-			if inTarget || len(argv) != 3 || argv[1] != "--hctosys" || argv[2] != "--localtime" {
-				bad(s, "hwclock %s: only \"hwclock --hctosys --localtime\" is used", strings.Join(argv[1:], " "))
-			}
 		case cmd == "btrfs":
 			// The generator only creates the subvolumes, under the
 			// top level it mounted in the installer's work directory.
@@ -172,9 +166,12 @@ func CheckSafety(r Resolved, list []Step) error {
 				}
 			}
 		case cmd == "basalt-installer":
-			// Its own steps: the read-only search of the other ESPs and the
-			// firmware entry that is only ever added.
-			if len(argv) < 2 || (argv[1] != "other-systems" && argv[1] != "boot-entry") {
+			// Its own steps: the read-only search of the other ESPs, the
+			// firmware entry that is only ever added and the live clock.
+			// clock-from-rtc only sets the live system's clock, from a
+			// hardware clock it reads.
+			if len(argv) < 2 || (argv[1] != "other-systems" && argv[1] != "boot-entry" && argv[1] != "clock-from-rtc") ||
+				(argv[1] == "clock-from-rtc" && (inTarget || len(argv) != 4 || argv[2] != "--zone")) {
 				bad(s, "basalt-installer %s is not a step the installer uses", strings.Join(argv[1:], " "))
 			}
 		case (cmd == "setfiles" || cmd == "restorecon") && paths.home != "":
@@ -236,7 +233,6 @@ var allowed = map[string]bool{
 	"plymouth-set-default-theme": true, "grub2-editenv": true, "grub2-mkconfig": true, "efibootmgr": true,
 	"basalt-snapshots-setup": true, "basalt-installer": true,
 	"usermod": true, "useradd": true, "groupadd": true, "chpasswd": true,
-	"hwclock": true,
 }
 
 var reDevPath = regexp.MustCompile(`^/dev/`)

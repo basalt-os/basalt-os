@@ -9,20 +9,20 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
-#: cmd/basalt-installer/main.go:254
+#: cmd/basalt-installer/main.go:259
 msgid "the disk is encrypted: give --recovery-key-out FILE (or - to print it), or name a USB stick in the plan (encryption.recovery_key_media), so the recovery key is not lost"
 msgstr ""
 
-#: cmd/basalt-installer/main.go:294 cmd/basalt-installer/main.go:312 internal/tui/app.go:1166
+#: cmd/basalt-installer/main.go:299 cmd/basalt-installer/main.go:317 internal/tui/app.go:1166
 #, c-format
 msgid "recovery key written to %s"
 msgstr ""
 
-#: cmd/basalt-installer/main.go:314
+#: cmd/basalt-installer/main.go:319
 msgid "printed on standard output"
 msgstr ""
 
-#: cmd/basalt-installer/main.go:326
+#: cmd/basalt-installer/main.go:331
 msgid "The recovery key could not be written to the USB stick the plan names. Store this key now:"
 msgstr ""
 

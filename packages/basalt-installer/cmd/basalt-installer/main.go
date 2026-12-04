@@ -36,6 +36,7 @@ import (
 	"github.com/basalt-os/basalt-os/packages/basalt-installer/internal/engine"
 	"github.com/basalt-os/basalt-os/packages/basalt-installer/internal/i18n"
 	"github.com/basalt-os/basalt-os/packages/basalt-installer/internal/othersys"
+	"github.com/basalt-os/basalt-os/packages/basalt-installer/internal/rtc"
 	"github.com/basalt-os/basalt-os/packages/basalt-installer/internal/plan"
 	"github.com/basalt-os/basalt-os/packages/basalt-installer/internal/probe"
 	"github.com/basalt-os/basalt-os/packages/basalt-installer/internal/session"
@@ -66,6 +67,8 @@ Usage:
   basalt-installer boot-entry --disk D --part N --label L --loader P
                                                      add a firmware boot entry unless the same one is
                                                      there (a reinstall over the same ESP)
+  basalt-installer clock-from-rtc --zone ZONE         set this system's clock from a hardware clock that
+                                                     holds local time in ZONE (next to Windows)
   basalt-installer log verify FILE                   check an install log's hash chain
   basalt-installer version
 `
@@ -99,6 +102,8 @@ func main() {
 		err = cmdOtherSystems(os.Args[2:])
 	case "boot-entry":
 		err = cmdBootEntry(os.Args[2:])
+	case "clock-from-rtc":
+		err = cmdClockFromRTC(os.Args[2:])
 	case "client":
 		err = cmdClient(os.Args[2:])
 	case "log":
@@ -494,6 +499,42 @@ func cmdBootEntry(args []string) error {
 	cmd := exec.Command("efibootmgr", "--create", "--disk", *disk, "--part", fmt.Sprint(*part), "--label", *label, "--loader", *loader)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	return cmd.Run()
+}
+
+// cmdClockFromRTC is the install step that sets the live system's clock from
+// a hardware clock that holds local time (Windows on the machine): the live
+// system took it for UTC and is off by the zone's offset, which makes dnf
+// refuse repository signatures from the last hours when the zone is west
+// of UTC. Only the system clock is set; the hardware clock is not written.
+func cmdClockFromRTC(args []string) error {
+	fs := flag.NewFlagSet("clock-from-rtc", flag.ContinueOnError)
+	zone := fs.String("zone", "", "the time zone the hardware clock keeps (America/Sao_Paulo)")
+	dir := fs.String("rtc", rtc.DefaultDir, "the hardware clock's sysfs directory")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	loc, err := time.LoadLocation(*zone)
+	if *zone == "" || err != nil {
+		return fmt.Errorf("clock-from-rtc: time zone %q: %v", *zone, err)
+	}
+	hw, err := rtc.ReadLocal(*dir, loc)
+	if err != nil {
+		return fmt.Errorf("clock-from-rtc: %v", err)
+	}
+	now := time.Now()
+	diff := hw.Sub(now).Round(time.Second)
+	fmt.Printf("the hardware clock reads %s (%s), %s UTC; this system's clock reads %s UTC\n",
+		hw.Format("2006-01-02 15:04:05"), *zone, hw.UTC().Format("2006-01-02 15:04:05"), now.UTC().Format("2006-01-02 15:04:05"))
+	if diff > -2*time.Second && diff < 2*time.Second {
+		fmt.Println("the clock is right; nothing to change")
+		return nil
+	}
+	tv := syscall.NsecToTimeval(hw.UnixNano())
+	if err := syscall.Settimeofday(&tv); err != nil {
+		return fmt.Errorf("clock-from-rtc: set the clock: %v", err)
+	}
+	fmt.Printf("this system's clock moved by %s\n", diff)
+	return nil
 }
 
 // cmdOtherSystems is the install step that lists the other systems in the

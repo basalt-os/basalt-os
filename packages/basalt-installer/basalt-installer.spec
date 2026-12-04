@@ -121,8 +121,9 @@ done
   on a disk the installation keeps (Windows keeps the hardware clock in
   local time; the review says so), UTC otherwise; plan field
   hardware_clock (auto, utc, local). With a local hardware clock the
-  installer's own clock is set from it first (hwclock --hctosys
-  --localtime, read only).
+  installer's own clock is set from it first (basalt-installer
+  clock-from-rtc: reads the hardware clock through sysfs, never writes
+  it; hwclock waits for a clock tick that some machines never deliver).
 - Other systems in the boot menu: an entry for a Linux started by its own
   shim starts that system's grubx64.efi instead (looked for when the
   entry is chosen). A second shim started from Basalt's GRUB made
