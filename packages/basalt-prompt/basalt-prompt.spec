@@ -5,7 +5,7 @@
 
 Name:           basalt-prompt
 Version:        0.1.0
-Release:        1%{?dist}
+Release:        2%{?dist}
 Summary:        Basalt OS shell prompt for bash, zsh and fish
 License:        Apache-2.0
 URL:            https://github.com/basalt-os/basalt-os
@@ -81,6 +81,10 @@ appstreamcli validate --no-net %{buildroot}%{_metainfodir}/org.basalt_os.Prompt.
 %{_metainfodir}/org.basalt_os.Prompt.metainfo.xml
 
 %changelog
+* Fri Dec 04 2026 Basalt OS project <noreply@basalt-os.org> - 0.1.0-2
+- AppStream metadata (org.basalt_os.Prompt.metainfo.xml), so software
+  centers describe the prompt.
+
 * Sun Oct 04 2026 Basalt OS project <noreply@basalt-os.org> - 0.1.0-1
 - First release: bash prompt from /etc/profile.d (interactive shells only),
   zsh and fish versions, Basalt palette with truecolor, 256, 16 and no-color

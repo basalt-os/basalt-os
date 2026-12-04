@@ -4,7 +4,7 @@
 
 Name:           basalt-snapshots
 Version:        0.3.0
-Release:        1%{?dist}
+Release:        2%{?dist}
 Summary:        Snapshots of the root file system around every dnf transaction
 License:        Apache-2.0
 URL:            https://github.com/basalt-os/basalt-os
@@ -161,6 +161,20 @@ fi
 %config(noreplace) %{_sysconfdir}/basalt/snapshots.conf
 
 %changelog
+* Fri Dec 04 2026 Basalt OS project <noreply@basalt-os.org> - 0.3.0-2
+- basalt-rollback: a kernel counts for a root only with its complete
+  modules and the modules the root's mounts need; everything that can
+  refuse (kernel, boot entry, free space, an update prepared for the next
+  start by dnf5 or PackageKit) runs before the default subvolume changes;
+  --kernel, --relabel and --check-boot-entry. Refused layouts are named
+  (top-level subvolume, rootflags=subvol, /boot inside the root's btrfs).
+- basalt-boot-entry-check.service runs that check at shutdown; the
+  libdnf5 actions hook basalt-rollback-pending stops package transactions
+  while a rollback waits or the system runs from a boot menu snapshot.
+- The first snapshot leaves snapper's number cleanup
+  (basalt-snapshots-setup --keep-initial, run on upgrade); the boot menu
+  only offers kernels with complete modules.
+
 * Wed Oct 07 2026 Basalt OS project <noreply@basalt-os.org> - 0.3.0-1
 - A system that got the Basalt packages after it was installed (plain
   Fedora) had no snapper configuration and nothing said so: dnf

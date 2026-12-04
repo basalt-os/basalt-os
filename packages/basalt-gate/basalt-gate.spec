@@ -13,7 +13,7 @@
 
 Name:           basalt-gate
 Version:        0.3.3
-Release:        1%{?dist}
+Release:        2%{?dist}
 Summary:        Approval gate: one decision point for every side effect
 License:        Apache-2.0 AND (MIT OR Apache-2.0)
 URL:            https://github.com/basalt-os/basalt-os
@@ -147,6 +147,14 @@ fi
 %{_datadir}/selinux/devel/include/distributed/basalt_gate.if
 
 %changelog
+* Fri Dec 04 2026 Basalt OS project <noreply@basalt-os.org> - 0.3.3-2
+- Registry: snapshot.rollback, snapshot.delete and update.rollback name
+  their snapshot by number, creation date and subvolume UUID and expire
+  (id, until); rollbacks carry the kernel to start and the data volumes to
+  relabel. New actions snapshot.create, driver.remove and mok.enroll;
+  driver.install takes the channel and the preview builds consent. The
+  basalt-assistant of this round needs these definitions.
+
 * Thu Nov 05 2026 Basalt OS project <noreply@basalt-os.org> - 0.3.3-1
 - Registry: desktop.fallback (C2, group system.desktop, reversible by
   snapshot), the login screen from the next start: GDM while GNOME is

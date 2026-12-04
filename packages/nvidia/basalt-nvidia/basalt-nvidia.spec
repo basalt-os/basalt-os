@@ -12,7 +12,7 @@
 
 Name:           basalt-nvidia
 Version:        0.1.0
-Release:        1%{?dist}
+Release:        2%{?dist}
 Summary:        Basalt OS configuration for the NVIDIA driver: nouveau off, boot check, fallback
 License:        Apache-2.0
 URL:            https://github.com/basalt-os/basalt-os
@@ -133,6 +133,10 @@ fi
 %endif
 
 %changelog
+* Fri Dec 04 2026 Basalt OS project <noreply@basalt-os.org> - 0.1.0-2
+- basalt-nvidia forget-snapshot N: when the snapshot taken before the
+  driver install is deleted, it is no longer offered as the way back.
+
 * Mon Oct 05 2026 Basalt OS project <noreply@basalt-os.org> - 0.1.0-1
 - First version: nouveau off, boot-time choice and check with fallback to
   nouveau, kernel update guard, PRIME offload, niri application profile,

@@ -10,7 +10,7 @@
 
 Name:           basalt-agent
 Version:        0.4.1
-Release:        2%{?dist}
+Release:        3%{?dist}
 Summary:        Run AI coding agents confined by SELinux (container or native)
 License:        Apache-2.0
 URL:            https://github.com/basalt-os/basalt-os
@@ -189,6 +189,10 @@ fi
 %{_datadir}/selinux/devel/include/distributed/basalt_agent.if
 
 %changelog
+* Fri Dec 04 2026 Basalt OS project <noreply@basalt-os.org> - 0.4.1-3
+- AppStream metadata (org.basalt_os.Agent.metainfo.xml), so software
+  centers describe the confined agent sessions.
+
 * Mon Nov 16 2026 Basalt OS project <noreply@basalt-os.org> - 0.4.1-2
 - Built with the official Go 1.27.4 (checksum pinned) instead of Fedora's
   golang 1.26, which has standard library vulnerabilities on reachable

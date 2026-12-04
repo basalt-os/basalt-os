@@ -40,7 +40,11 @@ BuildRequires:  appstream
 Requires:       systemd
 Requires:       snapper
 Requires:       btrfs-progs
-Requires:       basalt-snapshots
+# basalt-rollback --kernel and --relabel, the pending rollback hook (0.3.0-2).
+Requires:       basalt-snapshots >= 0.3.0-2
+# The gate is optional, but an installed one must know this version's
+# snapshot and driver actions (their id, until and channel arguments).
+Conflicts:      basalt-gate < 0.3.3-2
 # semanage, restorecon, setsebool, matchpathcon, getsebool, sesearch, seinfo
 Requires:       policycoreutils
 Requires:       policycoreutils-python-utils
@@ -249,6 +253,17 @@ fi
   installed kernel newer than the one the driver follows each get their
   own message and no install. The install's first step checks the same
   and stops before anything changes; dnf no longer skips a missing package.
+- basalt drivers: the desktop's interface for the NVIDIA install and
+  removal (driver.remove), the Basalt module CA enrollment from the desktop
+  (mok.enroll), consent and enrollment records only the person can make.
+- basalt snapshots: what the desktop's Snapshots page needs (reports,
+  snapshot.create, keep while started read-only from the boot menu); every
+  rollback and delete names its snapshot by number, date and subvolume
+  UUID, expires, and starts with a guard that stops it during a package
+  change. Requires basalt-snapshots 0.3.0-2, conflicts with an older
+  basalt-gate than 0.3.3-2.
+- basalt-mcp: read tools work for an administrator without root.
+- AppStream metadata (org.basalt_os.Assistant.metainfo.xml).
 
 * Mon Nov 23 2026 Basalt OS project <noreply@basalt-os.org> - 0.13.5-1
 - The update check runs dnf makecache with -y, so dnf imports the keys
