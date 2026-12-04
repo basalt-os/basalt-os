@@ -516,11 +516,28 @@ func RelabelMounts(cur, target, mountinfo string) []string {
 	return out
 }
 
-// OfflineUpdatePrepared: root has an update prepared for its next start
-// (the /system-update link that dnf offline and PackageKit write).
+// OfflineUpdatePrepared: root has an update prepared for its next start:
+// the /system-update link (written when the restart into it is chosen),
+// dnf5's offline transaction downloaded and waiting (its state file says
+// download-complete or ready, before the link exists), or PackageKit's
+// prepared update (GNOME Software).
 func OfflineUpdatePrepared(root string) bool {
-	_, err := os.Lstat(filepath.Join(root, "system-update"))
-	return err == nil
+	if _, err := os.Lstat(filepath.Join(root, "system-update")); err == nil {
+		return true
+	}
+	b, _ := os.ReadFile(filepath.Join(root, "usr/lib/sysimage/libdnf5/offline/offline-transaction-state.toml"))
+	for _, l := range strings.Split(string(b), "\n") {
+		k, v, ok := strings.Cut(l, "=")
+		if ok && strings.TrimSpace(k) == "status" {
+			if st := strings.Trim(strings.TrimSpace(v), `"`); st == "download-complete" || st == "ready" {
+				return true
+			}
+		}
+	}
+	if st, err := os.Stat(filepath.Join(root, "var/lib/PackageKit/prepared-update")); err == nil && st.Size() > 0 {
+		return true
+	}
+	return false
 }
 
 // DataVolumes are the data volumes present that a rollback does not touch

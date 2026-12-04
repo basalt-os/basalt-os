@@ -85,6 +85,22 @@ func TestOfflineUpdatePrepared(t *testing.T) {
 	if !OfflineUpdatePrepared(root) {
 		t.Error("the /system-update link was not seen")
 	}
+	// dnf5: downloaded and waiting, before `dnf offline reboot` makes the link.
+	r2 := t.TempDir()
+	st := filepath.Join(r2, "usr/lib/sysimage/libdnf5/offline/offline-transaction-state.toml")
+	write(t, st, "[offline-transaction-state]\nverb = \"upgrade\"\nstatus = \"download-complete\"\n")
+	if !OfflineUpdatePrepared(r2) {
+		t.Error("dnf5's prepared offline transaction was not seen")
+	}
+	write(t, st, "[offline-transaction-state]\nstatus = \"transaction-complete\"\n")
+	if OfflineUpdatePrepared(r2) {
+		t.Error("a finished offline transaction counted")
+	}
+	r3 := t.TempDir()
+	write(t, filepath.Join(r3, "var/lib/PackageKit/prepared-update"), "[update]\nprepared_ids=x\n")
+	if !OfflineUpdatePrepared(r3) {
+		t.Error("PackageKit's prepared update was not seen")
+	}
 }
 
 type pkFake map[string]runner.Result

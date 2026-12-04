@@ -164,6 +164,25 @@ kernel_snapshots() {
 
 booted_snapshot() { tr ' ' '\n' <"$CMDLINE" | sed -n 's/^basalt\.snapshot=\([0-9]*\)$/\1/p'; }
 
+# update_prepared ROOT: ROOT has an update prepared for its next start: the
+# /system-update link, dnf5's offline transaction downloaded and waiting
+# (before `dnf offline reboot` makes the link), or PackageKit's.
+update_prepared() {
+  local st
+  [[ -L "$1/system-update" || -e "$1/system-update" ]] && return 0
+  st="$(sed -n 's/^[[:space:]]*status[[:space:]]*=[[:space:]]*"\{0,1\}\([a-z-]*\)"\{0,1\}.*/\1/p' "$1/usr/lib/sysimage/libdnf5/offline/offline-transaction-state.toml" 2>/dev/null)"
+  [[ "$st" == download-complete || "$st" == ready ]] && return 0
+  [[ -s "$1/var/lib/PackageKit/prepared-update" ]]
+}
+
+# forget_prepared ROOT: an update prepared inside a rolled-back root would
+# be installed at its next start (or by a later dnf offline reboot) from a
+# package cache that no longer matches it: forget it there.
+forget_prepared() {
+  rm -f "$1/system-update" "$1/var/lib/PackageKit/prepared-update" &&
+    rm -rf "$1/usr/lib/sysimage/libdnf5/offline"
+}
+
 # The root the next start uses: "/" (well, $R) when it is the running one,
 # else the snapshot directory of the default subvolume. Empty when the
 # default subvolume is not one this script can read.
@@ -278,8 +297,8 @@ check_boot_entry() {
   fi
   # An update prepared for the next start inside a rolled-back root would be
   # installed from a cache that no longer matches it.
-  if [[ "$root" != "$R" && -L "$root/system-update" ]]; then
-    rm -f "$root/system-update" && notice "removed an update prepared for the next start from the rolled-back root"
+  if [[ "$root" != "$R" ]] && update_prepared "$root"; then
+    forget_prepared "$root" && notice "removed an update prepared for the next start from the rolled-back root"
   fi
   return 0
 }
@@ -375,7 +394,7 @@ target_root="$SNAPDIR/$target/snapshot"
 # An update prepared for the next start (dnf offline, GNOME Software) runs
 # at the next start of the running root; a rollback now would leave it
 # behind half done in the old root.
-if [[ -z "$booted" && -L "$R/system-update" ]]; then
+if [[ -z "$booted" ]] && update_prepared "$R"; then
   die "an update is prepared for the next start: restart to install it first, or cancel it (sudo dnf offline clean); nothing was changed"
 fi
 
@@ -502,11 +521,11 @@ fi
 if [[ -n "$new_root" ]]; then
   # An update prepared inside the snapshot would be installed again at the
   # next start, from a package cache that no longer matches it.
-  if [[ -L "$new_root/system-update" ]]; then
-    if rm -f "$new_root/system-update"; then
+  if update_prepared "$new_root"; then
+    if forget_prepared "$new_root"; then
       echo "Removed an update the snapshot had prepared for its next start (it is not installed again)."
     else
-      warn "could not remove /system-update from the rolled-back root: the update prepared in that snapshot may run at the next start (cancel it then with sudo dnf offline clean)"
+      warn "could not remove the update prepared in the rolled-back root: it may run at the next start (cancel it then with sudo dnf offline clean)"
     fi
   fi
   if [[ -n "$relabel" ]]; then

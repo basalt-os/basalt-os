@@ -228,6 +228,20 @@ run --yes 4
 check "an update prepared in the snapshot is removed from the rolled-back root" \
   '[[ $rc == 0 && ! -L "$BASALT_ROLLBACK_ROOT/.snapshots/12/snapshot/system-update" ]]' "$out"
 
+new_case
+mkdir -p "$BASALT_ROLLBACK_ROOT/usr/lib/sysimage/libdnf5/offline"
+printf '[offline-transaction-state]\nverb = "upgrade"\nstatus = "download-complete"\n' >"$BASALT_ROLLBACK_ROOT/usr/lib/sysimage/libdnf5/offline/offline-transaction-state.toml"
+run --yes 4
+check "dnf5's offline update downloaded and waiting (no /system-update yet): refused" \
+  '[[ $rc != 0 ]] && ! called "rollback" && grep -q "prepared" <<<"$out"' "$out"
+
+new_case
+mkdir -p "$BASALT_ROLLBACK_ROOT/.snapshots/4/snapshot/usr/lib/sysimage/libdnf5/offline"
+printf 'status = "download-complete"\n' >"$BASALT_ROLLBACK_ROOT/.snapshots/4/snapshot/usr/lib/sysimage/libdnf5/offline/offline-transaction-state.toml"
+run --yes 4
+check "dnf5's offline state in the snapshot is forgotten in the rolled-back root" \
+  '[[ $rc == 0 && ! -e "$BASALT_ROLLBACK_ROOT/.snapshots/12/snapshot/usr/lib/sysimage/libdnf5/offline" ]]' "$out"
+
 # --- B: the default boot entry at shutdown, and dnf while a rollback is pending --------
 
 new_case
