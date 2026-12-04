@@ -21,6 +21,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/keymap"
 	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/risks"
@@ -38,6 +40,7 @@ const (
 	FileRestore       = "file.restore"       // copy one file back from a snapshot
 	SnapshotRollback  = "snapshot.rollback"  // basalt-rollback N
 	SnapshotDelete    = "snapshot.delete"    // snapper delete N
+	SnapshotCreate    = "snapshot.create"    // snapper create: a snapshot taken by hand, with its description
 	JournalVacuum     = "journal.vacuum"     // journalctl --vacuum-size
 	DnfClean          = "dnf.clean"          // dnf clean packages
 	DriverInstall     = "driver.install"     // basalt-nonfree on, NVIDIA driver installed, trial boot armed
@@ -358,6 +361,10 @@ func (a Action) Validate() error {
 		if _, err := snapNum(p["snapshot"]); err != nil {
 			return err
 		}
+	case SnapshotCreate:
+		if err := CheckSnapshotDescription(p["description"]); err != nil {
+			return err
+		}
 	case JournalVacuum:
 		if !reSize.MatchString(p["size"]) {
 			return fmt.Errorf("size %q (use e.g. 200M)", p["size"])
@@ -514,6 +521,11 @@ func (a Action) Commands() ([]runner.Command, error) {
 	case SnapshotDelete:
 		return []runner.Command{{Argv: []string{"snapper", "-c", "root", "delete", p["snapshot"]},
 			Description: "delete snapshot " + p["snapshot"] + " and free the space only it holds"}}, nil
+	case SnapshotCreate:
+		// No cleanup algorithm: snapper never deletes it on its own; the
+		// person deletes it on the Snapshots page or with snapper.
+		return []runner.Command{{Argv: []string{"snapper", "-c", "root", "create", "-t", "single", "--userdata", "basalt=manual",
+			"-d", p["description"]}, Description: "take a snapshot of the system now: " + p["description"]}}, nil
 	case JournalVacuum:
 		return []runner.Command{{Argv: []string{"journalctl", "--vacuum-size=" + p["size"]},
 			Description: "shrink archived journal files to " + p["size"]}}, nil
@@ -723,6 +735,17 @@ func (a Action) Verify(since time.Time) []Check {
 					return true, "default subvolume " + strings.TrimSpace(def) + ", running root id " + root
 				}
 				return false, "default subvolume is still the running root"
+			}}}
+	case SnapshotCreate:
+		return []Check{{Description: "a snapshot taken by hand is listed: " + p["description"],
+			Func: func(ctx context.Context, r runner.Reader) (bool, string) {
+				res := r.Read(ctx, "snapper", "--no-dbus", "-c", "root", "--csvout", "list", "--columns", "number,description,userdata")
+				for _, l := range strings.Split(res.Out, "\n") {
+					if strings.Contains(l, "basalt=manual") && strings.Contains(l, p["description"]) {
+						return true, strings.TrimSpace(l)
+					}
+				}
+				return false, "not in snapper list"
 			}}}
 	case SnapshotDelete:
 		return []Check{{Description: "deleted subvolumes cleaned up (space released)", Argv: []string{"btrfs", "subvolume", "sync", "/"}},
@@ -948,4 +971,27 @@ func (a Action) Describe() string {
 		parts[i] = c.Description
 	}
 	return strings.Join(parts, "; ")
+}
+
+// CheckSnapshotDescription validates the description of a snapshot taken
+// by hand (snapshot.create): letters, digits, spaces and common
+// punctuation, 1 to 80 characters, not starting with a dash. It reaches
+// snapper as one argument, never through a shell.
+func CheckSnapshotDescription(d string) error {
+	if !utf8.ValidString(d) || d == "" || strings.TrimSpace(d) != d {
+		return errors.New("description: empty, not valid text, or starts or ends with a space")
+	}
+	if utf8.RuneCountInString(d) > 80 {
+		return errors.New("description: longer than 80 characters")
+	}
+	if strings.HasPrefix(d, "-") {
+		return errors.New("description: may not start with a dash")
+	}
+	for _, r := range d {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == ' ' || strings.ContainsRune(".,:;()'!?-_/+#&@", r) {
+			continue
+		}
+		return fmt.Errorf("description: %q is not allowed", r)
+	}
+	return nil
 }

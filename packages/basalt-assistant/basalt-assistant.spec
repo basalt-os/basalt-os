@@ -129,6 +129,7 @@ install -d %{buildroot}%{_unitdir}/multi-user.target.wants
 ln -s ../basalt-offline-finish.service %{buildroot}%{_unitdir}/multi-user.target.wants/basalt-offline-finish.service
 install -Dpm 0644 dist/basalt-offline-reboot.service %{buildroot}%{_unitdir}/basalt-offline-reboot.service
 install -Dpm 0644 dist/basalt-drivers-refresh.service %{buildroot}%{_unitdir}/basalt-drivers-refresh.service
+install -Dpm 0644 dist/basalt-snapshots-report@.service %{buildroot}%{_unitdir}/basalt-snapshots-report@.service
 install -Dpm 0644 dist/50-basalt-assistant.rules %{buildroot}%{_datadir}/polkit-1/rules.d/50-basalt-assistant.rules
 install -Dpm 0644 dist/basalt-assistantd.service %{buildroot}%{_unitdir}/basalt-assistantd.service
 install -Dpm 0644 dist/basalt-notify.service %{buildroot}%{_unitdir}/basalt-notify.service
@@ -196,6 +197,7 @@ fi
 %{_unitdir}/multi-user.target.wants/basalt-offline-finish.service
 %{_unitdir}/basalt-offline-reboot.service
 %{_unitdir}/basalt-drivers-refresh.service
+%{_unitdir}/basalt-snapshots-report@.service
 %{_datadir}/polkit-1/rules.d/50-basalt-assistant.rules
 %{_unitdir}/basalt-assistantd.service
 %{_unitdir}/basalt-notify.service

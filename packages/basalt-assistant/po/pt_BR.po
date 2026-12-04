@@ -2514,3 +2514,21 @@ msgstr "não foi possível ler daqui (sudo basalt status)"
 
 msgid "background service %s, proposals readable by root only (sudo basalt pending)"
 msgstr "serviço em segundo plano %s, propostas legíveis só pelo root (sudo basalt pending)"
+
+msgid "delete snapshot %d"
+msgstr "apagar o snapshot %d"
+
+msgid "delete %d snapshots (%s)"
+msgstr "apagar %d snapshots (%s)"
+
+msgid "clean up %d old snapshots"
+msgstr "limpar %d snapshots antigos"
+
+msgid "take a snapshot of the system now: %s"
+msgstr "tirar um snapshot do sistema agora: %s"
+
+msgid "a new snapshot holds space as the system changes after it; delete it when it is no longer needed"
+msgstr "um snapshot novo ocupa espaço à medida que o sistema muda depois dele; apague-o quando não for mais necessário"
+
+msgid "no extra snapshot: taking one is the change itself"
+msgstr "sem snapshot extra: tirar um é a própria mudança"

@@ -1,0 +1,773 @@
+package cli
+
+// The Snapshots page of the desktop's Settings (docs/snapshots.md):
+//
+//	basalt snapshots page [--json] [--cached]   the page report (entries, sizes, keep rules, cleanup)
+//	basalt snapshots refresh                    root: measure sizes and package summaries, cache the report
+//	basalt snapshots changes N [--files] [--json] [--cached]
+//	                                            what differs between snapshot N and the system now
+//	basalt snapshots propose rollback N | delete N,M,... | cleanup --expect N,M,... |
+//	                         create --description-hex HEX  [--json]
+//	                                            store the proposal (root); the person applies it
+//
+// Root's unit basalt-snapshots-report@.service runs refresh and changes
+// (basalt-apply-exec snapshots-report list|packages-N|files-N); the
+// desktop's read helper asks with --cached, so no rpm or btrfs runs in
+// its read path.
+
+import (
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/action"
+	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/diag"
+	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/proposal"
+	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/report"
+)
+
+// snapCache is where root keeps the page's reports; snapShared the
+// administrators' copies (read without root).
+func (a *app) snapCache(name string) string { return filepath.Join(a.cfg.StateDir, name) }
+
+var snapShared = func(name string) string { return filepath.Join(diag.DefaultReportsDir, name) }
+
+// rootFSType is the file system type of / (variable for tests).
+var rootFSType = func() string {
+	b, err := os.ReadFile("/proc/self/mounts")
+	if err != nil {
+		return ""
+	}
+	for _, l := range strings.Split(string(b), "\n") {
+		f := strings.Fields(l)
+		if len(f) >= 3 && f[1] == "/" {
+			return f[2] // the last mount on / wins
+		}
+	}
+	return ""
+}
+
+// procCmdline is the kernel command line (variable for tests).
+var procCmdline = func() string {
+	b, _ := os.ReadFile("/proc/cmdline")
+	return string(b)
+}
+
+// snapperConfigured: snapper has a configuration for the root.
+var snapperConfigured = func() bool {
+	_, err := os.Stat("/etc/snapper/configs/root")
+	return err == nil
+}
+
+// unavailable says why the page cannot work here ("" when it can).
+func unavailable() (reason, detail string) {
+	if t := rootFSType(); t != "" && t != "btrfs" {
+		return "no_btrfs", "the root file system is " + t + ", not btrfs"
+	}
+	if !snapperConfigured() {
+		return "no_snapper", "snapper has no configuration for the root (/etc/snapper/configs/root)"
+	}
+	return "", ""
+}
+
+// summaryCache is the package summaries of pairs, by diag.PairKey.
+type summaryCache map[string]diag.PkgSummary
+
+func (a *app) readSummaries() summaryCache {
+	m := summaryCache{}
+	if b, err := os.ReadFile(a.snapCache("snapshots-summaries.json")); err == nil {
+		_ = json.Unmarshal(b, &m)
+	}
+	return m
+}
+
+// protectedSnapshots are the pre snapshots the assistant itself needs:
+// the one "Undo the last update" returns to, and the one the NVIDIA
+// driver's rollback returns to.
+func (a *app) protectedSnapshots(snaps []diag.Snapshot) map[int]string {
+	out := map[int]string{}
+	lastUpdate, lastDriver := 0, 0
+	for _, s := range snaps {
+		if s.Type != "pre" || s.Userdata["basalt"] != "apply" || s.Userdata["proposal"] == "" {
+			continue
+		}
+		p, err := a.store.Load(s.Userdata["proposal"])
+		if err != nil || p == nil {
+			continue
+		}
+		switch {
+		case p.Kind == "update" && p.Subject != "rollback" && s.Number > lastUpdate:
+			lastUpdate = s.Number
+		case p.Kind == "driver" && s.Number > lastDriver:
+			lastDriver = s.Number
+		}
+	}
+	if lastUpdate > 0 {
+		out[lastUpdate] = "undo"
+	}
+	if lastDriver > 0 {
+		out[lastDriver] = "driver"
+	}
+	return out
+}
+
+// buildPage measures everything (root): sizes, the running and default
+// subvolumes, and up to diag.MaxSummaries new package summaries.
+func (a *app) buildPage(ctx context.Context) diag.Page {
+	if r, d := unavailable(); r != "" {
+		return diag.Page{Version: diag.PageVersion, Time: time.Now().UTC().Truncate(time.Second), Reason: r, Detail: d,
+			Entries: []diag.PageEntry{}, Space: diag.Space{State: "unknown"}, Cleanup: diag.CleanupPlan{Snapshots: []int{}, Frees: -1}, Keep: diag.KeepNewest}
+	}
+	snaps := a.env.Snapshots(ctx)
+	sums := a.readSummaries()
+	computed := 0
+	// The newest pairs first: they are the ones the page shows on top.
+	for _, e := range diag.GroupEntries(snaps) {
+		if e.Post == 0 || (e.Kind != "packages" && e.Kind != "assistant") {
+			continue
+		}
+		k := diag.PairKey(e.Number, e.Post)
+		if _, ok := sums[k]; ok || computed >= diag.MaxSummaries {
+			continue
+		}
+		sums[k] = diag.Summarize(a.env.DiffPackages(ctx, e.Number, e.Post))
+		computed++
+	}
+	// Forget the pairs whose snapshots are gone.
+	live := map[string]bool{}
+	for _, e := range diag.GroupEntries(snaps) {
+		if e.Post != 0 {
+			live[diag.PairKey(e.Number, e.Post)] = true
+		}
+	}
+	for k := range sums {
+		if !live[k] {
+			delete(sums, k)
+		}
+	}
+	if err := os.MkdirAll(a.cfg.StateDir, 0o700); err == nil {
+		_ = diag.WriteJSONFile(a.snapCache("snapshots-summaries.json"), sums, 0o600)
+	}
+	q := a.env.Qgroups(ctx)
+	return diag.BuildPage(diag.PageInput{Snaps: snaps, Subvols: a.env.Subvols(ctx), Sizes: &q, Booted: diag.BootedSnapshot(procCmdline()),
+		Now: time.Now(), Summaries: sums, Protected: a.protectedSnapshots(snaps)})
+}
+
+// writePage caches the page for root and publishes the administrators'
+// copy.
+func (a *app) writePage(p diag.Page) error {
+	if err := os.MkdirAll(a.cfg.StateDir, 0o700); err != nil {
+		return err
+	}
+	if err := diag.WriteJSONFile(a.snapCache("snapshots-page.json"), p, 0o600); err != nil {
+		return err
+	}
+	if st, err := os.Stat(diag.DefaultReportsDir); err == nil && st.IsDir() {
+		return diag.WriteJSONFile(snapShared("snapshots-page.json"), p, 0o640)
+	}
+	return nil
+}
+
+// cachedPage is the page from the cached report, brought up to date with
+// the snapshot list as it is now: a snapshot taken or deleted since the
+// last refresh shows at once (without its size or summary until the next
+// refresh).
+func (a *app) cachedPage(ctx context.Context) (diag.Page, error) {
+	if r, d := unavailable(); r != "" {
+		return diag.Page{Version: diag.PageVersion, Time: time.Now().UTC().Truncate(time.Second), Reason: r, Detail: d,
+			Entries: []diag.PageEntry{}, Space: diag.Space{State: "unknown"}, Cleanup: diag.CleanupPlan{Snapshots: []int{}, Frees: -1}, Keep: diag.KeepNewest}, nil
+	}
+	view := a.env.SnapshotsView(ctx)
+	if view.Unread != "" {
+		return diag.Page{Version: diag.PageVersion, Time: time.Now().UTC().Truncate(time.Second), Reason: "unreadable", Detail: view.Unread,
+			Entries: []diag.PageEntry{}, Space: diag.Space{State: "unknown"}, Cleanup: diag.CleanupPlan{Snapshots: []int{}, Frees: -1}, Keep: diag.KeepNewest}, nil
+	}
+	var cached diag.Page
+	var err error
+	if a.root {
+		cached, err = diag.ReadPageCache(a.snapCache("snapshots-page.json"))
+	} else {
+		cached, err = diag.ReadPageCache(snapShared("snapshots-page.json"))
+	}
+	p := rebuildPage(view.Snapshots, cached, err == nil, a.protectedSnapshotsSafe(view.Snapshots), time.Now())
+	return p, nil
+}
+
+// protectedSnapshotsSafe reads the proposals only where it may (root).
+func (a *app) protectedSnapshotsSafe(snaps []diag.Snapshot) map[int]string {
+	if !a.root {
+		return nil
+	}
+	return a.protectedSnapshots(snaps)
+}
+
+// rebuildPage applies the cached measures (sizes, running and default
+// snapshots, summaries) to the current list.
+func rebuildPage(snaps []diag.Snapshot, cached diag.Page, haveCache bool, protected map[int]string, now time.Time) diag.Page {
+	in := diag.PageInput{Snaps: snaps, Now: now, Summaries: map[string]diag.PkgSummary{}, Protected: protected}
+	// Subvolume ids are not kept in the cache: number n stands for its own
+	// id, and -1 for the original root subvolume.
+	in.Subvols = diag.SubvolInfo{ByID: map[int]int{}}
+	sizes := diag.QgroupSizes{Excl: map[int]int64{}}
+	same := haveCache
+	if haveCache {
+		in.Booted = cached.BootedNumber
+		in.Subvols.RunningID, in.Subvols.DefaultID = idFor(cached.RunningNumber), idFor(cached.DefaultNumber)
+		for _, e := range cached.Entries {
+			if e.Summary != nil && e.Post != 0 {
+				in.Summaries[diag.PairKey(e.Number, e.Post)] = *e.Summary
+			}
+			if e.Exclusive >= 0 && len(e.Numbers) == 1 {
+				sizes.Excl[e.Numbers[0]] = e.Exclusive
+			}
+			if e.Exclusive >= 0 && len(e.Numbers) == 2 {
+				// A pair's size is kept as one number: on the pre.
+				sizes.Excl[e.Numbers[0]] = e.Exclusive
+				sizes.Excl[e.Numbers[1]] = 0
+			}
+		}
+		if protected == nil {
+			protected = map[int]string{}
+			for _, e := range cached.Entries {
+				if e.Keep == "undo" || e.Keep == "driver" {
+					protected[e.Number] = e.Keep
+				}
+			}
+			in.Protected = protected
+		}
+		switch cached.Space.State {
+		case "quota_off":
+			sizes.Off = true
+		case "measured", "inconsistent":
+			sizes.Inconsistent = cached.Space.State == "inconsistent"
+		default:
+			sizes.Err = "not measured"
+		}
+		in.Sizes = &sizes
+		var numsNow, numsThen []int
+		for _, s := range snaps {
+			numsNow = append(numsNow, s.Number)
+		}
+		for _, e := range cached.Entries {
+			numsThen = append(numsThen, e.Numbers...)
+		}
+		sort.Ints(numsThen)
+		same = fmt.Sprint(numsNow) == fmt.Sprint(numsThen)
+	}
+	for _, s := range snaps {
+		in.Subvols.ByID[s.Number] = s.Number
+	}
+	in.Subvols.ByID[-1] = 0
+	p := diag.BuildPage(in)
+	p.Cached = haveCache
+	p.Fresh = same
+	if haveCache {
+		p.Time = cached.Time
+		p.Space.Note = cached.Space.Note
+		if !same {
+			// New snapshots have no size yet: the total and the cleanup's
+			// space are those of the measured ones.
+			p.Space.Note = "sizes of the newest snapshots follow at the next refresh"
+		}
+	} else {
+		p.Space = diag.Space{State: "unknown", Note: "not measured yet"}
+		p.Cleanup.Frees = -1
+	}
+	return p
+}
+
+func idFor(n int) int {
+	if n == 0 {
+		return -1
+	}
+	return n
+}
+
+// snapshotsPage is `basalt snapshots page` and `basalt snapshots refresh`.
+func (a *app) snapshotsPage(ctx context.Context, refresh bool) error {
+	var p diag.Page
+	switch {
+	case refresh || (a.root && !a.o.cached):
+		if !a.root {
+			return errors.New("measuring the snapshots needs root: sudo basalt snapshots refresh (Settings starts basalt-snapshots-report@list.service)")
+		}
+		p = a.buildPage(ctx)
+		if err := a.writePage(p); err != nil {
+			fmt.Fprintln(os.Stderr, "basalt: cannot cache the snapshots page:", err)
+		}
+	default:
+		var err error
+		if p, err = a.cachedPage(ctx); err != nil {
+			return err
+		}
+	}
+	if a.o.json {
+		return a.printJSON(p)
+	}
+	writePage(a, p)
+	return nil
+}
+
+func writePage(a *app, p diag.Page) {
+	say := func(f string, args ...any) { fmt.Fprintf(a.out, f+"\n", args...) }
+	if p.Reason != "" {
+		say("Snapshots are not available here: %s.", p.Detail)
+		return
+	}
+	if p.RollbackPending {
+		say("A rollback waits for the next start (snapshot %d).", p.DefaultNumber)
+	}
+	for _, e := range p.Entries {
+		size := "-"
+		if e.Exclusive >= 0 {
+			size = diag.HumanBytes(e.Exclusive)
+		}
+		nums := strconv.Itoa(e.Number)
+		if e.Post != 0 {
+			nums += "+" + strconv.Itoa(e.Post)
+		}
+		mark := ""
+		if e.Running {
+			mark += " [running]"
+		}
+		if e.Default {
+			mark += " [next start]"
+		}
+		say("%9s  %s  %-9s %8s  %s%s  keep: %s", nums, e.Time.Local().Format("2006-01-02 15:04"), e.Kind, size, e.Description, mark, orDash(e.Keep))
+	}
+	if p.Space.State == "measured" || p.Space.State == "inconsistent" {
+		say("\nSnapshots hold %s.", diag.HumanBytes(p.Space.Total))
+	} else {
+		say("\nSizes: %s.", p.Space.State)
+	}
+	if len(p.Cleanup.Snapshots) > 0 {
+		say("A cleanup would delete %d entries (snapshots %s).", p.Cleanup.Entries, joinInts(p.Cleanup.Snapshots))
+	}
+}
+
+func orDash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}
+
+func joinInts(ns []int) string {
+	s := make([]string, len(ns))
+	for i, n := range ns {
+		s[i] = strconv.Itoa(n)
+	}
+	return strings.Join(s, ",")
+}
+
+// Changes is what differs between a snapshot and the system now.
+type Changes struct {
+	Snapshot int               `json:"snapshot"`
+	Time     time.Time         `json:"time"`
+	Packages *diag.PackageDiff `json:"packages,omitempty"`
+	Files    *diag.FileChanges `json:"files,omitempty"`
+}
+
+// snapshotExists checks a number against the list.
+func (a *app) snapshotExists(ctx context.Context, n int) (diag.Snapshot, bool) {
+	for _, s := range a.env.SnapshotsView(ctx).Snapshots {
+		if s.Number == n {
+			return s, true
+		}
+	}
+	return diag.Snapshot{}, false
+}
+
+// snapshotsChanges is `basalt snapshots changes N [--files]`.
+func (a *app) snapshotsChanges(ctx context.Context) error {
+	if len(a.o.args) != 3 {
+		return errors.New("usage: basalt snapshots changes N [--files] [--json] [--cached]")
+	}
+	n, err := strconv.Atoi(a.o.args[2])
+	if err != nil || n <= 0 || strconv.Itoa(n) != a.o.args[2] {
+		return fmt.Errorf("%q is not a snapshot number", a.o.args[2])
+	}
+	if _, ok := a.snapshotExists(ctx, n); !ok {
+		return fmt.Errorf("no snapshot %d", n)
+	}
+	kind := "packages"
+	if a.o.files {
+		kind = "files"
+	}
+	name := fmt.Sprintf("snapshots-%s-%d.json", kind, n)
+	var c Changes
+	if a.o.cached {
+		path := snapShared(name)
+		if a.root {
+			path = a.snapCache(name)
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return fmt.Errorf("no report of the %s of snapshot %d yet: it is written by basalt-snapshots-report@%s-%d.service", kind, n, kind, n)
+		}
+		if err := json.Unmarshal(b, &c); err != nil {
+			return err
+		}
+	} else {
+		if !a.root {
+			return errors.New("comparing a snapshot with the system reads its package database and files, which only root may: sudo basalt " + strings.Join(a.o.args, " "))
+		}
+		c = Changes{Snapshot: n, Time: time.Now().UTC().Truncate(time.Second)}
+		if a.o.files {
+			fc := a.env.ListFiles(ctx, n)
+			c.Files = &fc
+		} else {
+			pd := a.env.DiffPackages(ctx, n, 0)
+			c.Packages = &pd
+		}
+		if err := os.MkdirAll(a.cfg.StateDir, 0o700); err == nil {
+			pruneChanges(a.cfg.StateDir, kind)
+			_ = diag.WriteJSONFile(a.snapCache(name), c, 0o600)
+			if st, err := os.Stat(diag.DefaultReportsDir); err == nil && st.IsDir() {
+				pruneChanges(diag.DefaultReportsDir, kind)
+				_ = diag.WriteJSONFile(snapShared(name), c, 0o640)
+			}
+		}
+	}
+	if a.o.json {
+		return a.printJSON(c)
+	}
+	if c.Packages != nil {
+		pd := c.Packages
+		if pd.Error != "" {
+			fmt.Fprintf(a.out, "packages: %s\n", pd.Error)
+		} else {
+			fmt.Fprintf(a.out, "Since snapshot %d: %d installed, %d removed, %d other versions\n", n, len(pd.Added), len(pd.Removed), len(pd.Changed))
+		}
+	}
+	if c.Files != nil {
+		if c.Files.Error != "" {
+			fmt.Fprintf(a.out, "files: %s\n", c.Files.Error)
+		} else {
+			fmt.Fprintf(a.out, "%d files differ (first %d):\n", c.Files.Total, len(c.Files.Lines))
+			for _, l := range c.Files.Lines {
+				fmt.Fprintln(a.out, "  "+l)
+			}
+		}
+	}
+	return nil
+}
+
+// pruneChanges keeps the newest few reports of a kind (each page visit
+// may write one).
+func pruneChanges(dir, kind string) {
+	ms, _ := filepath.Glob(filepath.Join(dir, "snapshots-"+kind+"-*.json"))
+	if len(ms) < 8 {
+		return
+	}
+	sort.Slice(ms, func(i, j int) bool {
+		a, _ := os.Stat(ms[i])
+		b, _ := os.Stat(ms[j])
+		return a != nil && b != nil && a.ModTime().Before(b.ModTime())
+	})
+	for _, f := range ms[:len(ms)-7] {
+		_ = os.Remove(f)
+	}
+}
+
+// snapshotsPropose is `basalt snapshots propose ...`.
+func (a *app) snapshotsPropose(ctx context.Context) error {
+	if len(a.o.args) < 3 {
+		return errors.New("usage: basalt snapshots propose rollback N | delete N,M,... | cleanup --expect N,M,... | create --description-hex HEX")
+	}
+	if r, d := unavailable(); r != "" {
+		return errors.New("snapshots are not available here: " + d)
+	}
+	var p *proposal.Proposal
+	var err error
+	switch a.o.args[2] {
+	case "rollback":
+		p, err = a.proposeRollback(ctx)
+	case "delete":
+		p, err = a.proposeDelete(ctx)
+	case "cleanup":
+		p, err = a.proposeCleanup(ctx)
+	case "create":
+		p, err = a.proposeCreate()
+	default:
+		err = fmt.Errorf("unknown: basalt snapshots propose %s", a.o.args[2])
+	}
+	if err != nil {
+		return err
+	}
+	return a.storeAndPresent(ctx, p)
+}
+
+// currentPage is the page as it is now: measured when root may, else the
+// cached one.
+func (a *app) currentPage(ctx context.Context) (diag.Page, error) {
+	p, err := a.cachedPage(ctx)
+	if err != nil {
+		return p, err
+	}
+	if p.Reason != "" {
+		return p, errors.New("snapshots are not available here: " + p.Detail)
+	}
+	if a.root {
+		// The running and default snapshots decide what may be deleted:
+		// asked again, never taken from a cache.
+		sv := a.env.Subvols(ctx)
+		if sv.Err != "" {
+			return p, errors.New(sv.Err)
+		}
+		p.RunningNumber, p.DefaultNumber = sv.ByID[sv.RunningID], sv.ByID[sv.DefaultID]
+		p.RollbackPending = sv.RunningID != sv.DefaultID
+	}
+	return p, nil
+}
+
+func newSnapProposal(key, title, rep string, acts []action.Action, sev float64) (*proposal.Proposal, error) {
+	for _, act := range acts {
+		if err := act.Validate(); err != nil {
+			return nil, err
+		}
+	}
+	now := time.Now().UTC()
+	return &proposal.Proposal{ID: proposal.NewID(), Created: now, Updated: now, LastSeen: now, Seen: 1, Source: "cli",
+		Kind: "snapshot", Subject: key, Key: "snapshot:" + key, Status: proposal.Pending, Title: title, Report: rep,
+		Actions: acts, Severity: sev}, nil
+}
+
+func (a *app) proposeRollback(ctx context.Context) (*proposal.Proposal, error) {
+	if len(a.o.args) != 4 {
+		return nil, errors.New("usage: basalt snapshots propose rollback N")
+	}
+	n, err := strconv.Atoi(a.o.args[3])
+	if err != nil || n <= 0 || strconv.Itoa(n) != a.o.args[3] {
+		return nil, fmt.Errorf("%q is not a snapshot number", a.o.args[3])
+	}
+	pg, err := a.currentPage(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if pg.Busy {
+		return nil, errors.New("a package transaction is running: roll back after it ends")
+	}
+	s, ok := a.snapshotExists(ctx, n)
+	if !ok {
+		return nil, fmt.Errorf("no snapshot %d", n)
+	}
+	if s.Type == "post" {
+		return nil, fmt.Errorf("snapshot %d is the state after a change: roll back to the state before it, its pair %d", n, s.Pre)
+	}
+	plan := &diag.RollbackPlan{Target: s, Files: diag.FileDiff{Skipped: "not compared (Settings, Snapshots, Details shows the files on request)"},
+		Actions: []action.Action{{Kind: action.SnapshotRollback, Params: map[string]string{"snapshot": strconv.Itoa(n)}}},
+		Notes: []string{
+			"the system restarts into the state of that snapshot: the rollback takes effect at the next start",
+			"your files in /home and the other data volumes (/srv, /var/log, containers, databases) are not touched",
+			"a snapshot of the current state is kept, so this can be undone by rolling back to it",
+		}}
+	// What the rollback changes in packages: the details report the page
+	// read (a rollback goes from now to the snapshot, the report from the
+	// snapshot to now).
+	plan.Packages = diag.PackageDiff{Error: "not compared here (Settings, Snapshots, Details lists them)"}
+	if b, err := os.ReadFile(a.snapCache(fmt.Sprintf("snapshots-packages-%d.json", n))); err == nil {
+		var c Changes
+		if json.Unmarshal(b, &c) == nil && c.Packages != nil && c.Packages.Error == "" {
+			plan.Packages = invertDiff(*c.Packages)
+		}
+	}
+	return report.FromRollback("cli", plan, "Requested from Settings, Snapshots.", ""), nil
+}
+
+// invertDiff turns "from the snapshot to now" into "from now to the
+// snapshot".
+func invertDiff(d diag.PackageDiff) diag.PackageDiff {
+	out := diag.PackageDiff{Added: d.Removed, Removed: d.Added, FromSize: d.ToSize, ToSize: d.FromSize}
+	for _, l := range d.Changed {
+		name, rest, ok := strings.Cut(l, ": ")
+		old, nw, ok2 := strings.Cut(rest, " -> ")
+		if ok && ok2 {
+			out.Changed = append(out.Changed, name+": "+nw+" -> "+old)
+		} else {
+			out.Changed = append(out.Changed, l)
+		}
+	}
+	return out
+}
+
+// checkDeletable refuses what may never be deleted: the snapshot the
+// system runs from, the one the next start uses, the one started from the
+// boot menu, and snapshots that are not in the list.
+func checkDeletable(pg diag.Page, nums []int) error {
+	exists := map[int]diag.PageEntry{}
+	for _, e := range pg.Entries {
+		for _, n := range e.Numbers {
+			exists[n] = e
+		}
+	}
+	for _, n := range nums {
+		e, ok := exists[n]
+		switch {
+		case !ok:
+			return fmt.Errorf("no snapshot %d", n)
+		case n == pg.RunningNumber && n != 0:
+			return fmt.Errorf("snapshot %d is the one the system runs from", n)
+		case n == pg.DefaultNumber && n != 0:
+			return fmt.Errorf("snapshot %d is the one the next start uses", n)
+		case n == pg.BootedNumber && n != 0:
+			return fmt.Errorf("snapshot %d is the one started from the boot menu", n)
+		case e.Keep == "running-transaction":
+			return fmt.Errorf("snapshot %d belongs to a package transaction that is still running", n)
+		}
+	}
+	return nil
+}
+
+func deleteActions(nums []int) []action.Action {
+	// Newest first: a post goes before its pre.
+	sorted := append([]int(nil), nums...)
+	sort.Sort(sort.Reverse(sort.IntSlice(sorted)))
+	acts := make([]action.Action, 0, len(sorted))
+	for _, n := range sorted {
+		acts = append(acts, action.Action{Kind: action.SnapshotDelete, Params: map[string]string{"snapshot": strconv.Itoa(n)}})
+	}
+	return acts
+}
+
+func (a *app) proposeDelete(ctx context.Context) (*proposal.Proposal, error) {
+	if len(a.o.args) != 4 {
+		return nil, errors.New("usage: basalt snapshots propose delete N,M,...")
+	}
+	nums, err := diag.ParseNumbers(a.o.args[3])
+	if err != nil {
+		return nil, err
+	}
+	pg, err := a.currentPage(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if pg.Busy {
+		return nil, errors.New("a package transaction is running: delete snapshots after it ends")
+	}
+	if err := checkDeletable(pg, nums); err != nil {
+		return nil, err
+	}
+	title := fmt.Sprintf("delete snapshot %d", nums[0])
+	if len(nums) > 1 {
+		title = fmt.Sprintf("delete %d snapshots (%s)", len(nums), joinInts(nums))
+	}
+	p, err := newSnapProposal("delete:"+joinInts(nums), title,
+		"Requested from Settings, Snapshots. A deleted snapshot cannot be rolled back to; the space only it holds is freed.", deleteActions(nums), 2)
+	if err != nil {
+		return nil, err
+	}
+	p.Evidence = snapEvidence(pg, nums)
+	return p, nil
+}
+
+// snapEvidence names each snapshot a proposal deletes, and what it frees.
+func snapEvidence(pg diag.Page, nums []int) []string {
+	want := map[int]bool{}
+	for _, n := range nums {
+		want[n] = true
+	}
+	var ev []string
+	var frees int64
+	measured := pg.Space.State == "measured" || pg.Space.State == "inconsistent"
+	for _, e := range pg.Entries {
+		hit := false
+		for _, n := range e.Numbers {
+			hit = hit || want[n]
+		}
+		if !hit {
+			continue
+		}
+		nums := strconv.Itoa(e.Number)
+		if e.Post != 0 {
+			nums += " and " + strconv.Itoa(e.Post)
+		}
+		line := fmt.Sprintf("snapshot %s, %s UTC: %s", nums, e.Time.UTC().Format("2006-01-02 15:04"), e.Description)
+		if e.Important {
+			line += " (marked important)"
+		}
+		if e.Exclusive >= 0 {
+			line += ", holds " + diag.HumanBytes(e.Exclusive)
+			frees += e.Exclusive
+		} else {
+			measured = false
+		}
+		ev = append(ev, line)
+	}
+	if measured {
+		ev = append(ev, "frees at least "+diag.HumanBytes(frees))
+	}
+	return ev
+}
+
+func (a *app) proposeCleanup(ctx context.Context) (*proposal.Proposal, error) {
+	if len(a.o.args) != 3 {
+		return nil, errors.New("usage: basalt snapshots propose cleanup --expect N,M,...")
+	}
+	expect, err := diag.ParseNumbers(a.o.kv["--expect"])
+	if err != nil {
+		return nil, errors.New("--expect: the snapshots the preview showed: " + err.Error())
+	}
+	pg, err := a.currentPage(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if pg.Busy {
+		return nil, errors.New("a package transaction is running: clean up after it ends")
+	}
+	// The keep rules again, on the list as it is now (the running and
+	// default snapshots asked to btrfs).
+	in := diag.PageInput{Snaps: a.env.Snapshots(ctx), Now: time.Now(), Protected: a.protectedSnapshots(a.env.Snapshots(ctx))}
+	if a.root {
+		in.Subvols = a.env.Subvols(ctx)
+		in.Booted = diag.BootedSnapshot(procCmdline())
+	} else {
+		in.Subvols = diag.SubvolInfo{ByID: map[int]int{}}
+	}
+	plan := diag.BuildPage(in).Cleanup
+	if fmt.Sprint(plan.Snapshots) != fmt.Sprint(expect) {
+		return nil, fmt.Errorf("the snapshots to clean up changed since the preview (now %s): look again", joinInts(plan.Snapshots))
+	}
+	if len(plan.Snapshots) == 0 {
+		return nil, errors.New("nothing to clean up: every snapshot is kept by a rule")
+	}
+	if err := checkDeletable(pg, plan.Snapshots); err != nil {
+		return nil, err
+	}
+	p, err := newSnapProposal("cleanup:"+joinInts(plan.Snapshots), fmt.Sprintf("clean up %d old snapshots", len(plan.Snapshots)),
+		fmt.Sprintf("Requested from Settings, Snapshots. Keeps the snapshot the system runs from, the one the next start uses, the newest %d changes, "+
+			"snapshots marked important, the ones taken by hand, and the snapshots the undo of the last update and the NVIDIA driver's rollback need.",
+			diag.KeepNewest), deleteActions(plan.Snapshots), 2)
+	if err != nil {
+		return nil, err
+	}
+	p.Evidence = snapEvidence(pg, plan.Snapshots)
+	return p, nil
+}
+
+func (a *app) proposeCreate() (*proposal.Proposal, error) {
+	if len(a.o.args) != 3 {
+		return nil, errors.New("usage: basalt snapshots propose create --description-hex HEX")
+	}
+	raw, err := hex.DecodeString(a.o.kv["--description-hex"])
+	if err != nil || len(raw) == 0 || len(raw) > 320 {
+		return nil, errors.New("--description-hex: the description as hexadecimal UTF-8, 80 characters at most")
+	}
+	desc := string(raw)
+	if err := action.CheckSnapshotDescription(desc); err != nil {
+		return nil, err
+	}
+	p, err := newSnapProposal("create:"+hex.EncodeToString(raw)+":"+strconv.FormatInt(time.Now().Unix(), 10),
+		fmt.Sprintf("take a snapshot of the system now: %s", desc),
+		"Requested from Settings, Snapshots. The snapshot is kept until it is deleted on the Snapshots page; a cleanup never deletes it.",
+		[]action.Action{{Kind: action.SnapshotCreate, Params: map[string]string{"description": desc}}}, 1)
+	return p, err
+}

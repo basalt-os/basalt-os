@@ -1,0 +1,16 @@
+[Unit]
+Description=Write the Snapshots page report (%i)
+Documentation=https://github.com/basalt-os/basalt-os/blob/main/docs/snapshots.md
+
+[Service]
+# Settings, Snapshots: %i is "list" (basalt snapshots refresh: sizes from
+# btrfs quota groups, the package summaries of each transaction, the
+# running and default snapshots), "packages-N" or "files-N" (what differs
+# between snapshot N and the system now). Written for the desktop, so that
+# it never runs rpm, btrfs or snapper itself. Changes nothing.
+# SELinux: basalt_apply_t.
+Type=oneshot
+ExecStart=/usr/libexec/basalt-assistant/basalt-apply-exec snapshots-report %i
+TimeoutStartSec=10min
+Nice=10
+IOSchedulingClass=idle

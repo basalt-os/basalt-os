@@ -132,7 +132,9 @@ func (a *Applier) Apply(ctx context.Context, p *proposal.Proposal, o Options) er
 
 	a.printf("%s\n", report.RenderWith(p, report.Options{Tr: a.Tr}).String())
 	snapNote := a.Tr.T("a snapshot is taken before and after")
-	if rollbackAction(p.Actions) {
+	if createOnly(p.Actions) {
+		snapNote = a.Tr.T("no extra snapshot: taking one is the change itself")
+	} else if rollbackAction(p.Actions) {
 		snapNote = a.Tr.T("no extra snapshot: the rollback works on snapshots itself")
 	} else if len(p.Actions) > 0 && p.Actions[0].Kind == action.KeyboardSystem && toggleOnly(p.Actions) {
 		snapNote = a.Tr.T("no snapshot: the system's keyboard is one setting, and choosing other layouts changes it back")
@@ -206,7 +208,7 @@ func (a *Applier) run(ctx context.Context, p *proposal.Proposal, cmds []runner.C
 	}
 	cmds = now
 	offline := OfflineUpdate(p.Actions)
-	snap := a.Snapshots && snapperReady() && !rollbackAction(p.Actions) && !toggleOnly(p.Actions)
+	snap := a.Snapshots && snapperReady() && !rollbackAction(p.Actions) && !toggleOnly(p.Actions) && !createOnly(p.Actions)
 	// Steps: the snapshot (when taken), each command, the checks.
 	steps, step := len(cmds)+1, 0
 	if snap {
@@ -352,6 +354,17 @@ func snapperReady() bool {
 	// A snapshot booted read-only from the menu cannot take snapshots.
 	b, _ := os.ReadFile("/proc/cmdline")
 	return !strings.Contains(string(b), "basalt.snapshot=")
+}
+
+// createOnly: a proposal that only takes snapshots by hand needs no
+// snapshot around it.
+func createOnly(as []action.Action) bool {
+	for _, a := range as {
+		if a.Kind != action.SnapshotCreate {
+			return false
+		}
+	}
+	return len(as) > 0
 }
 
 func rollbackAction(as []action.Action) bool {

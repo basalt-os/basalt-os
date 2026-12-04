@@ -42,6 +42,9 @@ Look (no changes, no confirmation):
   basalt fix selinux [--since 1h]     recent SELinux denials and the known fix for each
   basalt snapshots [list]             snapshots of the system
   basalt snapshots diff A [B]         packages and files that differ (B: 0 or left out = now)
+  basalt snapshots page [--cached]    Settings, Snapshots: entries, sizes, keep rules, cleanup
+  basalt snapshots changes N [--files] what differs between snapshot N and now (root, or --cached)
+  basalt snapshots propose rollback N | delete N,M | cleanup --expect N,M | create --description-hex HEX
   basalt disk                         what uses the disk, and when it will be full
   basalt pending [--all]              proposals waiting for your decision
   basalt show ID                      one proposal in full
@@ -128,12 +131,15 @@ type opts struct {
 	// --cached: from the report root's executor keeps (drivers): no rpm
 	// or dnf runs (the desktop's read helper asks this way).
 	cached bool
-	kv     map[string]string
+	// --files: basalt snapshots changes N --files (the file view).
+	files bool
+	kv    map[string]string
 }
 
 // valueOpts are the options of basalt channels and basalt __source that
 // take a value (kept in opts.kv).
 var valueOpts = map[string]bool{"--consent": true, "--repo-url": true, "--baseurl": true, "--key-url": true, "--name": true,
+	"--expect": true, "--description-hex": true,
 	"--id": true, "--options": true, "--url-type": true, "--url": true, "--fingerprint": true, "--repo-gpgcheck": true, "--catalog": true, "--group": true}
 
 func parse(argv []string) (opts, error) {
@@ -197,6 +203,8 @@ func parse(argv []string) (opts, error) {
 			o.security = true
 		case "--cached":
 			o.cached = true
+		case "--files":
+			o.files = true
 		case "--source":
 			o.source, err = val()
 		case "-h", "--help":
@@ -743,6 +751,12 @@ func (a *app) snapshots(ctx context.Context) error {
 		sub = a.o.args[1]
 	}
 	switch sub {
+	case "page", "refresh":
+		return a.snapshotsPage(ctx, sub == "refresh")
+	case "changes":
+		return a.snapshotsChanges(ctx)
+	case "propose":
+		return a.snapshotsPropose(ctx)
 	case "list":
 		view := a.env.SnapshotsView(ctx)
 		if view.Unread != "" {
