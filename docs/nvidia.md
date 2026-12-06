@@ -276,7 +276,9 @@ published as soon as Fedora publishes a kernel, best while it is still in
 `updates-testing`: `scripts/release/nonfree-kernels.sh`, meant to run on
 a schedule, reads Fedora's kernels and the published channels and fails
 when the newest stable kernel has no module, or `kmod-nvidia-open` does
-not follow it (publishing.md).
+not follow it (publishing.md). When a kernel whose module is already
+published reaches `updates`, a new `kmod-nvidia-open` is enough
+(`build-nonfree.sh follower`): no module is built or signed again.
 
 ## Laptops with two GPUs
 

@@ -22,6 +22,11 @@
 #          (packages/nvidia/check-identical.sh) and rpmlint. OUT_DIR gets the
 #          binary and source RPMs, BUILD-INFO.txt and SHA256SUMS: the input of
 #          OB_REPO=basalt-nonfree scripts/release/sign.sh.
+#   scripts/release/build-nonfree.sh follower OUT_DIR
+#       instead of 1 to 3, when the newest kernel of Fedora's updates already
+#       has its signed module in OB_REPO (built while it was in
+#       updates-testing): only kmod-nvidia-open, following that kernel, and
+#       basalt-nvidia. No module is built, so no module signing key is needed.
 #
 # OB_REPO names the repository the build is for: basalt-nonfree (default) or
 # basalt-nonfree-testing, where every new build goes first (docs/publishing.md).
@@ -32,7 +37,10 @@
 # repositories (and updates-testing with NONFREE_TESTING_KERNELS=1, to have
 # the module ready before a kernel reaches updates), or NONFREE_KERNELS
 # ("K1 K2", uname -r form). LATEST, the kernel kmod-nvidia-open follows, is
-# the newest of fedora and updates (NONFREE_LATEST overrides).
+# the newest of fedora and updates (NONFREE_LATEST overrides); in a follower
+# build, the newest of them with a module of this driver version published in
+# OB_REPO, read from OB_PUBLIC_URL (default https://obpkg.org) with the
+# release key.
 #
 # Sources are pinned in packages/nvidia/source.conf (SHA-256 of the .run,
 # of its LICENSE, of every source archive) and cached in
@@ -57,9 +65,9 @@ case "$OB_REPO" in basalt-nonfree | basalt-nonfree-testing) ;; *) die "OB_REPO m
 cache="$BUILD_DIR/nonfree/cache"
 KBUILD_IMAGE="localhost/basalt-kmod-build:$FEDORA_RELEASE-$NVIDIA_VERSION"
 
-usage() { sed -n '2,29p' "$0" >&2; exit 2; }
+usage() { sed -n '2,32p' "$0" >&2; exit 2; }
 stage="${1:-}"; [[ $# -gt 0 ]] && shift
-case "$stage" in modules | packages) ;; *) usage ;; esac
+case "$stage" in modules | packages | follower) ;; *) usage ;; esac
 
 if [[ "$NONFREE_LAB" != 1 ]]; then
   [[ -z "$(git -C "$REPO_ROOT" status --porcelain 2>/dev/null)" ]] || die "the checkout has local changes; release builds come from a clean commit (NONFREE_LAB=1 for a lab build)"
@@ -156,6 +164,69 @@ if [[ "$stage" == modules ]]; then
   (cd "$out" && find . -name '*.ko' -printf '%P\n' | sort | xargs -d '\n' sha256sum >SHA256SUMS)
   log "unsigned modules in $out ($(find "$out" -name '*.ko' | wc -l) files); next: scripts/release/sign-modules.sh on the release signer"
   log "unsigned kmod RPMs (lab tests only, never published) in $out/unsigned-rpms"
+  exit 0
+fi
+
+# The kernels that have a module of this driver version published in OB_REPO.
+# The repository is read as a client reads it, its signed metadata checked.
+published_module_kernels() {
+  local res
+  res="$(in_fedora -v "${OB_RELEASE_PUBKEY:-$REPO_ROOT/packages/basalt-release/RPM-GPG-KEY-basalt}:/release-key.asc:ro" "$FEDORA_IMAGE" \
+    dnf -q -y repoquery --repofrompath="r,${OB_PUBLIC_URL:-https://obpkg.org}/$OB_REPO/$FEDORA_RELEASE/$ARCH/" --repo=r \
+    --setopt=r.repo_gpgcheck=1 --setopt=r.gpgkey=file:///release-key.asc --setopt=r.skip_if_unavailable=0 \
+    --qf '%{version} %{name}\n' 'kmod-nvidia-open-*' 2>/dev/null)" || die "cannot read the published $OB_REPO repository"
+  sed -n "s/^$NVIDIA_VERSION kmod-nvidia-open-//p" <<<"$res"
+}
+
+if [[ "$stage" == follower ]]; then
+  out="${1:?usage: $0 follower OUT_DIR}"
+  [[ ! -e "$out" ]] || die "$out exists; build into a new directory"
+  cert="$nv/basalt-nonfree-module-signing.der"
+  openssl verify -CAfile <(openssl x509 -inform DER -in "$REPO_ROOT/packages/basalt-security/basalt-module-ca.der") -purpose any \
+    <(openssl x509 -inform DER -in "$cert") >/dev/null || die "$cert was not issued by the OpenBasalt module CA"
+  mapfile -t stable < <(kernels_from_repos stable)
+  [[ ${#stable[@]} -gt 0 ]] || die "no kernels found for Fedora $FEDORA_RELEASE"
+  published="$(published_module_kernels)"
+  [[ -n "$published" ]] || die "$OB_REPO has no module for driver $NVIDIA_VERSION"
+  latest="${NONFREE_LATEST:-$(printf '%s\n' "${stable[@]}" | grep -xF "$published" | tail -1 || true)}"
+  [[ -n "$latest" ]] || die "no Fedora $FEDORA_RELEASE kernel has a module for driver $NVIDIA_VERSION in $OB_REPO"
+  # NONFREE_LATEST too: no system could install a follower whose module or
+  # kernel is missing.
+  grep -qxF "$latest" <<<"$published" || die "$OB_REPO has no module for $latest (driver $NVIDIA_VERSION)"
+  printf '%s\n' "${stable[@]}" | grep -qxF "$latest" || die "$latest is not a kernel of Fedora's fedora or updates repositories"
+  [[ "$latest" == "${stable[-1]}" ]] ||
+    log "WARNING: the newest kernel, ${stable[-1]}, has no module in $OB_REPO and stays held: build and sign it (the modules stage)"
+  log "kmod-nvidia-open follows $latest"
+  work="$(mktemp -d)"
+  trap 'sudo rm -rf "$work"' EXIT
+  mkdir -p "$work/SOURCES" "$work/SPECS" "$out"
+  cp -p "$nv/kmod-nvidia-open.spec" "$nv/basalt-nvidia/basalt-nvidia.spec" "$work/SPECS/"
+  find "$nv/basalt-nvidia" -maxdepth 1 -type f ! -name '*.spec' -exec cp -p {} "$work/SOURCES/" \;
+  install -m 0644 "$cert" "$work/SOURCES/basalt-nonfree-module-signing.der"
+  in_fedora -v "$work:/rpmbuild" -v "$REPO_ROOT/scripts/ci:/ci:ro" -e KVER="$latest" "$FEDORA_IMAGE" bash -euc '
+    dnf -q -y install rpm-build systemd-rpm-macros rpmlint >/dev/null 2>&1 || { echo "dnf install failed"; exit 1; }
+    for s in kmod-nvidia-open basalt-nvidia; do
+      rpmbuild --define "_topdir /rpmbuild" --define "kver $KVER" -ba /rpmbuild/SPECS/$s.spec >/rpmbuild/$s.log 2>&1 ||
+        { tail -60 /rpmbuild/$s.log; exit 1; }
+    done
+    find /rpmbuild/RPMS /rpmbuild/SRPMS -name "*.rpm" -exec rpmlint -c /ci/rpmlint-nonfree.toml {} +' || die "the follower build failed"
+  sudo find "$work/RPMS" "$work/SRPMS" -name '*.rpm' -exec cp {} "$out/" \;
+  sudo chown -R "$(id -u):$(id -g)" "$out"
+  cat >"$out/BUILD-INFO.txt" <<EOF
+Basalt OS non-free build (UNSIGNED packages, input for OB_REPO=$OB_REPO scripts/release/sign.sh)
+repository:     $OB_REPO
+$([[ "$NONFREE_LAB" == 1 ]] && echo "LAB BUILD:      never publish")
+follower only:  no kernel module built, the published ones stay
+fedora release: $FEDORA_RELEASE
+architecture:   $ARCH
+commit:         $commit
+nvidia:         $NVIDIA_VERSION
+latest:         $latest
+built:          $(date -u +%Y-%m-%dT%H:%M:%SZ)
+EOF
+  (cd "$out" && find . -maxdepth 1 -type f -name '*.rpm' -printf '%P\n' | sort | xargs -d '\n' sha256sum >SHA256SUMS)
+  log "$OB_REPO follower build in $out; next: OB_REPO=$OB_REPO scripts/release/merge-published.sh $out"
+  find "$out" -maxdepth 1 -name '*.rpm' -printf '  %P  %s bytes\n' | sort >&2
   exit 0
 fi
 

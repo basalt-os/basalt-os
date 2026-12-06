@@ -99,7 +99,7 @@ for r in "${repos[@]}"; do
     annotate error "$r has no NVIDIA module for $newest, the kernel of Fedora's updates: new installs cannot get the driver (build, sign and publish it, docs/publishing.md)"
     fail=1
   elif [[ "$follows" != "$newest" ]]; then
-    annotate error "$r: kmod-nvidia-open follows ${follows:-nothing}, not $newest: machines with the driver hold that kernel update"
+    annotate error "$r: kmod-nvidia-open follows ${follows:-nothing}, not $newest: machines with the driver hold that kernel update (build-nonfree.sh follower, docs/publishing.md)"
     fail=1
   fi
   if [[ -n "$testing" ]] && ! grep -qx "module $r $testing" <<<"$out"; then
