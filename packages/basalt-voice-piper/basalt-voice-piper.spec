@@ -30,7 +30,7 @@
 
 Name:           basalt-voice-piper
 Version:        %{piper_version}
-Release:        1%{?dist}
+Release:        2%{?dist}
 Summary:        Local text to speech for the Basalt OS desktop (Piper, no network)
 # piper1-gpl (libpiper and the program): GPL-3.0-or-later. Bundled headers:
 # nlohmann/json (MIT), uni-algo (MIT or public domain, "choose whatever
@@ -51,7 +51,10 @@ BuildRequires:  binutils
 Requires:       espeak-ng%{?_isa}
 Provides:       bundled(nlohmann_json)
 Provides:       bundled(uni-algo)
-Supplements:    basalt-voice
+# No Supplements: basalt-voice and basalt-shell recommend this package. dnf
+# takes a Supplements of a package that is already installed as a weak
+# dependency the person declined, and then leaves it out of the upgrade
+# that brings the new Recommends (exclude_from_weak_autodetect).
 
 %description
 The text-to-speech program of the Basalt OS desktop's spoken answers:
@@ -116,6 +119,10 @@ fi
 %{piperdir}/
 
 %changelog
+* Sun Dec 06 2026 Basalt OS project <noreply@basalt-os.org> - 1.8.0-2
+- No Supplements on basalt-voice: with it dnf left this package out of the
+  upgrade of a desktop that already had basalt-voice.
+
 * Fri Dec 04 2026 Basalt OS project <noreply@basalt-os.org> - 1.8.0-1
 - First version: piper1-gpl 1.8.0's C++ library and command line program,
   built against Fedora's onnxruntime and espeak-ng, with stdout flushed
