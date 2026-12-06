@@ -9,7 +9,7 @@
 # grub2-mkconfig writes /boot/grub2/grub.cfg from /etc/grub.d.
 
 Name:           basalt-logos
-Version:        0.3.1
+Version:        0.3.2
 Release:        1%{?dist}
 Summary:        Basalt OS logos and icons
 License:        CC-BY-SA-4.0
@@ -52,14 +52,18 @@ Requires:       glibc-common
 Requires:       plymouth
 Requires:       plymouth-scripts
 Requires(postun): plymouth-scripts
+# basalt-plymouth-initrd (run after an update) reads the theme in use.
+Requires(posttrans): plymouth-scripts
 
 %description -n plymouth-theme-basalt
 Boot splash in the family of the GRUB theme and the login screen: the
 basalt-column background of the GRUB menu, the Basalt mark drawing in with
 "Basalt OS" under it, a short terra roxa line sweeping while the system
 starts, and a passphrase card for encrypted disks (also the fallback when
-TPM2 unlock fails) that says when a passphrase did not work. Assets for
-standard and HiDPI screens. English (theme basalt) and Brazilian
+TPM2 unlock fails) that says when a passphrase did not work. Every
+display gets its own layout at its own scale (assets for standard and
+HiDPI screens), laid out again when the firmware framebuffer gives way to
+the real driver or a display comes or goes. English (theme basalt) and Brazilian
 Portuguese (theme basalt-pt_BR, same images): Plymouth cannot know the
 system's language in the initramfs, so the installer picks the theme of
 the system's language. Select one with plymouth-set-default-theme and
@@ -135,6 +139,20 @@ if [ $1 -eq 0 ] && [ -f /boot/grub2/grub.cfg ] && grep -q '^### basalt-grub2-the
     grub2-mkconfig -o /boot/grub2/grub.cfg >/dev/null 2>&1 || :
 fi
 
+%post -n plymouth-theme-basalt
+# An update: the splash lives in every initramfs (the passphrase prompt is
+# drawn from that copy), so %%posttrans rebuilds them once the transaction
+# is done. Not on a fresh install: the installer builds the initramfs.
+if [ $1 -ge 2 ]; then
+    mkdir -p /run/basalt 2>/dev/null && touch /run/basalt/plymouth-theme-updated 2>/dev/null || :
+fi
+
+%posttrans -n plymouth-theme-basalt
+if [ -e /run/basalt/plymouth-theme-updated ]; then
+    rm -f /run/basalt/plymouth-theme-updated
+    %{_libexecdir}/basalt/basalt-plymouth-initrd || :
+fi
+
 %postun -n plymouth-theme-basalt
 if [ $1 -eq 0 ]; then
     if [ "$(%{_bindir}/plymouth-set-default-theme)" = "basalt" ] || [ "$(%{_bindir}/plymouth-set-default-theme)" = "basalt-pt_BR" ]; then
@@ -169,6 +187,8 @@ fi
 %dir %{_prefix}/lib/systemd/system/plymouth-start.service.d
 %{_prefix}/lib/systemd/system/plymouth-start.service.d/50-basalt-utf8.conf
 %{_prefix}/lib/dracut/dracut.conf.d/50-basalt-plymouth.conf
+%dir %{_libexecdir}/basalt
+%{_libexecdir}/basalt/basalt-plymouth-initrd
 
 %files -n basalt-grub2-theme
 %license %{_datadir}/licenses/%{name}/COPYING
@@ -205,6 +225,23 @@ fi
 %{_datadir}/plymouth/themes/spinner/watermark.png
 
 %changelog
+* Fri Dec 04 2026 Basalt OS project <noreply@basalt-os.org> - 0.3.2-1
+- Boot splash on several displays and across the switch from the firmware
+  framebuffer to the real driver: the script read the screen size once,
+  when Plymouth started on simpledrm (often GRUB's 1920x1080), and kept
+  drawing for it after the driver brought the native mode, so the
+  passphrase card sat in a corner of a larger screen at the wrong scale,
+  and every display showed the first one's layout. Each display now has
+  its own scene (background, mark, line, card, message) sized for it,
+  rebuilt from Plymouth's display hotplug callback and whenever the
+  refresh callback sees the displays changed; the prompt, the bullets
+  and the messages carry over. Scale from each display's shorter side
+  (1, 2 from 1400 pixels, 3 from 2600).
+- After an update, basalt-plymouth-initrd rebuilds the initramfs of the
+  installed kernels when the theme in use is basalt or basalt-pt_BR, so
+  the new splash shows at the next boot (before, only after the next
+  kernel update).
+
 * Thu Nov 05 2026 Basalt OS project <noreply@basalt-os.org> - 0.3.1-1
 - Boot splash under pt_BR: letters such as "ç" and "ã" showed as missing
   glyphs in the initramfs. plymouthd runs there in the C locale: it calls

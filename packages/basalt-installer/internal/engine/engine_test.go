@@ -165,7 +165,7 @@ func TestFailureRollsBackInReverse(t *testing.T) {
 
 func TestOptionalFailureIsAWarning(t *testing.T) {
 	list, dir := testSteps(t, nil)
-	fr := &FakeRunner{Captured: "x-key", Fail: map[string]string{"efibootmgr --create": "no EFI variables"}}
+	fr := &FakeRunner{Captured: "x-key", Fail: map[string]string{"boot-entry": "no EFI variables"}}
 	var evs []Event
 	if err := newEngine(dir, fr).Run(context.Background(), list, collect(&evs)); err != nil {
 		t.Fatal(err)

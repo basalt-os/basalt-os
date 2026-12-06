@@ -44,6 +44,8 @@ func TestDescriptionsAreKnownTitles(t *testing.T) {
 		{RiskAccept, map[string]string{"item": "encryption", "by": "edimar"}},
 		{RiskReview, map[string]string{"item": "tpm"}},
 		{DesktopFallback, map[string]string{"target": "basalt"}},
+		{DriverRemove, map[string]string{"driver": "nvidia", "variant": "display"}},
+		{MOKEnroll, map[string]string{"cert": ModuleCAName, "hash": "$6$saltstring$svn8UoSVapNtMuq1ukKS4tPQd8iKwSMHWjl/O817G3uBnIFNjnQJuesI68u4OTLiBFdcbYEdFCoEOfaS35inz1"}},
 	}
 	kinds := map[string]bool{}
 	for _, a := range all {

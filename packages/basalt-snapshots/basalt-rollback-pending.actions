@@ -1,0 +1,11 @@
+# Basalt OS: no package transaction while a snapshot rollback waits for the
+# restart (libdnf5 actions plugin, see libdnf5-actions(8)). A change made now
+# goes into the root that the restart leaves, and a new kernel would become
+# the default boot entry with its modules only there. Checked once the
+# transaction is resolved, before anything is downloaded or a snapshot is
+# taken; raise_error=1: the refusal stops dnf (and every libdnf5 program:
+# GNOME Software through PackageKit when it uses libdnf5).
+#
+# Restart first; to go on anyway, dnf --disableplugin=actions (which also
+# skips the pre and post snapshots).
+goal_resolved:::enabled=host-only raise_error=1:/usr/libexec/basalt/basalt-rollback-pending

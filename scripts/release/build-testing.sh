@@ -11,7 +11,9 @@
 # (whisper.cpp speech to text from its release archive, pinned by version and
 # SHA-256 in packages/basalt-voice/build.sh; no speech model is packaged:
 # basalt-voice-fetch downloads them on the person's machine, checked against
-# packages/basalt-voice/models.manifest) and the Basalt desktop apps
+# packages/basalt-voice/models.manifest), basalt-voice-piper (the Piper
+# text-to-speech program, piper1-gpl pinned by version and SHA-256 in
+# packages/basalt-voice-piper/build.sh) and the Basalt desktop apps
 # (basalt-apps-selinux, basalt-security-activity and its -selinux, from
 # github.com/basalt-os/basalt-apps at the commit pinned in
 # packages/basalt-apps/source.conf) and basalt-audit-suite (the AI audit
@@ -33,7 +35,8 @@ export ENV_FILE
 source "$(dirname "$0")/../lib.sh"
 
 out="${1:?usage: $0 OUT_DIR}"
-for var in BASALT_SHELL_SRC BASALT_SHELL_COMMIT BASALT_APPS_SRC BASALT_APPS_COMMIT AUDIT_SUITE_SRC COTTY_SRC COTTY_COMMIT_OVERRIDE; do
+for var in BASALT_SHELL_SRC BASALT_SHELL_COMMIT BASALT_SHELL_VERSION_OVERRIDE BASALT_APPS_SRC BASALT_APPS_COMMIT AUDIT_SUITE_SRC \
+  COTTY_SRC COTTY_COMMIT_OVERRIDE COTTY_VERSION_OVERRIDE; do
   [[ -z "${!var:-}" ]] || die "$var is set: a release build uses the pinned public commit, unset it"
 done
 [[ -z "$(git -C "$REPO_ROOT" status --porcelain 2>/dev/null)" ]] || die "the checkout has local changes; release builds come from a clean commit"
@@ -51,6 +54,7 @@ stage="$BUILD_DIR/rpms/$FEDORA_RELEASE/testing"
 rm -rf "$stage"
 "$REPO_ROOT/packages/basalt-shell/build.sh" "$stage"
 "$REPO_ROOT/packages/basalt-voice/build.sh" "$stage"
+"$REPO_ROOT/packages/basalt-voice-piper/build.sh" "$stage"
 "$REPO_ROOT/packages/basalt-apps/build.sh" "$stage"
 "$REPO_ROOT/packages/basalt-audit-suite/build.sh" "$stage"
 "$REPO_ROOT/packages/cotty/build.sh" "$stage"
@@ -76,6 +80,7 @@ basalt-apps:    $BASALT_APPS_REPO_URL $BASALT_APPS_COMMIT
 audit suite:    $AUDIT_SUITE_REPO_URL $AUDIT_SUITE_COMMIT
 cotty:          $COTTY_REPO_URL $COTTY_COMMIT
 basalt-voice:   whisper.cpp $(awk '/^%global whisper_version/ {print $3}' "$REPO_ROOT/packages/basalt-voice/basalt-voice.spec")
+piper:          piper1-gpl $(awk '/^%global piper_version/ {print $3}' "$REPO_ROOT/packages/basalt-voice-piper/basalt-voice-piper.spec")
 built:          $(date -u +%Y-%m-%dT%H:%M:%SZ)
 INFO
 (cd "$out" && find . -maxdepth 1 -type f -name '*.rpm' -printf '%P\n' | sort | xargs -d '\n' sha256sum >SHA256SUMS)

@@ -10,6 +10,9 @@
 #
 # BASALT_SHELL_SRC=DIR builds from a local clone instead of fetching (the
 # pinned commit must exist there; BASALT_SHELL_COMMIT overrides the pin).
+# BASALT_SHELL_VERSION_OVERRIDE replaces the version read from the commit's
+# VERSION file (development builds, scripts/dev/dev-repo.sh). A release
+# build (scripts/release/build-testing.sh) refuses all three.
 # The SELinux subpackage builds against basalt_agent_base from this
 # repository (packages/basalt-agent/selinux), the interface that
 # basalt-agent-selinux installs.
@@ -42,6 +45,11 @@ fi
 [[ "$(git -C "$work/git" rev-parse FETCH_HEAD)" == "$BASALT_SHELL_COMMIT" ]] || die "fetched commit differs from the pin"
 ver="$(git -C "$work/git" show "$BASALT_SHELL_COMMIT:VERSION" | tr -d '[:space:]')"
 [[ "$ver" =~ ^[0-9]+(\.[0-9]+)*$ ]] || die "bad VERSION at $BASALT_SHELL_COMMIT: $ver"
+if [[ -n "${BASALT_SHELL_VERSION_OVERRIDE:-}" ]]; then
+  [[ "$BASALT_SHELL_VERSION_OVERRIDE" =~ ^[0-9][0-9A-Za-z.+~^]*$ ]] || die "bad BASALT_SHELL_VERSION_OVERRIDE: $BASALT_SHELL_VERSION_OVERRIDE"
+  log "basalt-shell version $BASALT_SHELL_VERSION_OVERRIDE (override; the commit's VERSION file says $ver)"
+  ver="$BASALT_SHELL_VERSION_OVERRIDE"
+fi
 # git archive honors the shell's export-ignore (media/ stays out).
 git -C "$work/git" archive --format=tar.gz --prefix="basalt-shell-$ver/" -o "$work/SOURCES/basalt-shell-$ver.tar.gz" "$BASALT_SHELL_COMMIT"
 git -C "$work/git" show "$BASALT_SHELL_COMMIT:packaging/basalt-shell.spec" >"$work/SPECS/basalt-shell.spec"
@@ -50,7 +58,7 @@ cp -p "$REPO_ROOT/packages/basalt-agent/selinux/basalt_agent_base.if" "$work/"
 tarball="$(go_toolchain)"
 log "basalt-shell $ver (commit ${BASALT_SHELL_COMMIT:0:12}) in $FEDORA_IMAGE (Go $GO_VERSION)"
 in_fedora -v "$work:/rpmbuild" -v "$tarball:/go.tar.gz:ro" -e VER="$ver" "$FEDORA_IMAGE" bash -euc '
-  dnf -q -y install rpm-build systemd systemd-rpm-macros gcc make selinux-policy-devel bzip2 >/dev/null 2>&1 ||
+  dnf -q -y install rpm-build systemd systemd-rpm-macros gcc make selinux-policy-devel bzip2 appstream desktop-file-utils >/dev/null 2>&1 ||
     { echo "dnf install failed"; exit 1; }
   tar -C /opt -xzf /go.tar.gz
   export PATH=/opt/go/bin:$PATH GOTOOLCHAIN=local GOPROXY=off

@@ -30,6 +30,58 @@ binaries; it adds keys at two points of this chain, in two modes.
 The two combine: custom db mode keeps shim, so the MOK list and the module
 CA work the same way.
 
+## Other systems in Basalt's boot menu
+
+When Basalt OS is installed next to other systems, its GRUB menu gets an
+entry for each one (`/etc/grub.d/35_basalt_other_systems`, see
+[installer.md](installer.md)). Windows' boot manager is chainloaded as it
+is. Another Linux that boots through its own shim (Fedora, Ubuntu,
+openSUSE and others) is not: its entry starts that system's own
+`grubx64.efi`, next to its shim.
+
+The reason is shim's last check. Basalt's GRUB was started by Basalt's
+shim, and when the kernel is about to take over (ExitBootServices) that
+shim checks that what was booted was verified through its own protocol.
+A second shim started from Basalt's GRUB installs its protocol over the
+first one's, the other system's GRUB verifies its kernel through that
+second shim, and Basalt's shim then stops the machine:
+
+```
+Bootloader has not verified loaded image.
+System is compromised.  halting.
+```
+
+Starting the other system's GRUB directly avoids the second shim: Basalt's
+shim verifies that GRUB (signed by the vendor's key that shim trusts:
+Fedora's built in, or the firmware's db, or the MOK list) and that GRUB
+verifies its kernel through Basalt's shim, the same chain Basalt itself
+boots with. An entry looks for the `grubx64.efi` when it is chosen; if
+there is none and Secure Boot is on, it says to start that system from
+the firmware boot menu instead of halting, and if the system's partition
+is not there at all, it says that. In the lab the halt shows when the
+two shims differ (Basalt's 16.1 and a Fedora 41 shim, 15.8, as released);
+with the same shim on both, chaining the second one happened to boot. A GRUB signed by a key
+Basalt's shim does not trust is refused with an error, and the menu
+comes back. The firmware boot menu (a key at power on, F12 or Esc on many
+machines) always works, because there the firmware starts the other shim
+itself.
+
+Installed with basalt-installer 0.2.5 or older, the entry starts the
+other system's shim and halts the machine. The installer writes the file
+once, so it is corrected by hand: look at the file, point each
+`chainloader` line that names a `shimx64.efi` at the `grubx64.efi` of the
+same directory, then regenerate the menu.
+
+```
+sudo cat /etc/grub.d/35_basalt_other_systems
+sudo sed -i -E 's|^\tchainloader (/EFI/[A-Za-z0-9._-]+/)shimx64\.efi$|\tchainloader \1grubx64.efi|' /etc/grub.d/35_basalt_other_systems
+sudo grub2-mkconfig -o /boot/grub2/grub.cfg
+```
+
+Windows' line (`bootmgfw.efi`) does not match and stays as it is. If the
+other system has no `grubx64.efi` next to its shim, delete its entry from
+the file instead and start it from the firmware boot menu.
+
 ## Kernel lockdown and module signatures
 
 Fedora kernels lock down (`integrity`) when Secure Boot is on, and then
@@ -95,6 +147,26 @@ line): press a key within 10 seconds, choose "Enroll MOK", "Continue",
 confirmation nothing changes; that physical presence step is the point of
 MOK. The lab drives it over the serial console
 (`scripts/lab/mok-console.py`).
+
+From the desktop, Settings, Additional drivers does the same without a
+terminal (the assistant's `mok.enroll`, `basalt drivers mok`): the
+assistant makes an 8 digit one-time password, digits only because
+MokManager reads the keyboard with the US layout, and keeps only its
+SHA-512 crypt hash, which `basalt-secureboot enroll-mok --password-hash`
+gives to `mokutil --import --hash-file` through a file under /run that it
+removes again. The password is shown once on the page and stored nowhere;
+the firmware keeps the same hash until the next start, as it does for
+`mokutil --import`. Each password comes with a check code, the first ten
+hex digits of the SHA-256 of its hash: the page shows it next to the
+password, the approval shows it too, and the page refuses to apply a
+proposal whose hash has another code. A new password is a new proposal and
+closes the one before it (never a new hash under the old id), and it
+replaces a request still waiting for the console, unless another key (of
+akmods or of another vendor) waits in that same request: then
+`basalt-secureboot` stops instead of dropping it, and says so. The page
+then walks the person through MokManager and, after the restart, says
+whether the CA was enrolled. The approval gate always
+asks for `mok.enroll` (hardlimits.json) and refuses it to agents.
 
 `basalt-secureboot unenroll-mok` queues the removal the same way.
 

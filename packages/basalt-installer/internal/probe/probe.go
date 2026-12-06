@@ -42,6 +42,24 @@ type Facts struct {
 	SecureBootDB SecureBootDB `json:"secure_boot_db"`
 	// Live is the language, keyboard and time zone of the live system.
 	Live LiveSettings `json:"live"`
+	// ESPStubs maps an EFI system partition of the target disk to the file
+	// system UUID of the /boot that its EFI/fedora/grub.cfg stub boots from
+	// ("" when it has none). The installer session reads them (read-only)
+	// when a plan reuses a /boot, to recognize the ESP of the system that
+	// plan replaces (an interrupted installation, for example).
+	ESPStubs map[string]string `json:"esp_stubs,omitempty"`
+	// ESPUnfinished lists the EFI system partitions of the target disk that
+	// hold no working boot loader (no EFI directory, an empty one, or only
+	// EFI/BOOT and EFI/fedora without the grub.cfg stub): what an
+	// installation cut off before its boot loader step leaves. Read with
+	// ESPStubs.
+	ESPUnfinished map[string]bool `json:"esp_unfinished,omitempty"`
+	// SerialConsole is true when the first serial port (ttyS0) is a real
+	// UART: its sysfs type is not 0 (PORT_UNKNOWN). The 8250 driver
+	// registers ttyS0 to ttyS3 on every PC, with or without the hardware,
+	// so the device node alone says nothing; QEMU's port reports 4
+	// (16550A).
+	SerialConsole bool `json:"serial_console"`
 }
 
 // KeyMedium is a writable file system on a removable disk.
@@ -392,6 +410,7 @@ func (p Prober) Probe(ctx context.Context) (Facts, error) {
 	f.MemoryMiB = memoryMiB(p.path("/proc/meminfo"))
 	f.Release = osRelease(p.path("/etc/os-release"))
 	f.Interfaces = interfaces(p.path("/sys/class/net"))
+	f.SerialConsole = SerialUART(p.path("/sys/class/tty/ttyS0/type"))
 	out, err := p.Read(ctx, "lsblk", "--json", "--bytes", "--tree", "--output",
 		"NAME,PATH,SIZE,TYPE,RM,RO,ROTA,MODEL,SERIAL,WWN,TRAN,FSTYPE,MOUNTPOINTS,LABEL,UUID,PARTTYPE,PARTUUID,PARTN,START,LOG-SEC,PTTYPE,PTUUID")
 	if err != nil {
@@ -470,6 +489,18 @@ func secureBootState(efivars string) string {
 		return "enabled"
 	}
 	return "disabled"
+}
+
+// SerialUART reads a serial port's sysfs type file: a port with
+// hardware behind it has a UART type other than 0. A missing or
+// unreadable file means no serial port.
+func SerialUART(typeFile string) bool {
+	b, err := os.ReadFile(typeFile)
+	if err != nil {
+		return false
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	return err == nil && n != 0
 }
 
 func tpm2Present(class string) bool {

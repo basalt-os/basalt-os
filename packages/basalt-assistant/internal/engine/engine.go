@@ -10,7 +10,9 @@ package engine
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -27,10 +29,13 @@ import (
 	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/config"
 	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/decide"
 	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/diag"
+	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/i18n"
 	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/journal"
 	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/proposal"
 	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/report"
+	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/runner"
 	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/selinux"
+	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/stale"
 )
 
 // Event kinds.
@@ -70,6 +75,19 @@ type Engine struct {
 	dnfMu     sync.Mutex // one dnf diagnosis at a time (several rpm records per transaction)
 	dnfOffset int64      // how far dnf5.log has been read
 	dnfSeen   bool
+	// The snapshot list last published, and whether a failure to publish
+	// it was already logged.
+	snapIndex    string
+	snapIndexErr bool
+
+	// PendingPath is where the pending list is published for the
+	// administrators' unprivileged tools (pending.json in
+	// diag.DefaultReportsDir); "" publishes nothing.
+	PendingPath string
+	pendingMu   sync.Mutex
+	pendingLast []byte // the content last published
+	pendingErr  bool   // a failure to publish was logged
+	pendingDir  string // the proposal directory's state at the last look
 }
 
 // New builds an engine.
@@ -87,12 +105,22 @@ func (g *Engine) Run(ctx context.Context) error {
 	g.logf("basalt-assistantd: watching the journal, disk usage every %s, snapshots every minute (decision backend %s)",
 		g.Cfg.DiskInterval, g.Decide.Backend.Name())
 	g.initialScan(ctx)
+	g.publishPending()
 
+	recheck := g.Cfg.RecheckInterval
+	if recheck <= 0 {
+		recheck = 10 * time.Minute
+	}
 	var wg sync.WaitGroup
-	wg.Add(3)
+	wg.Add(5)
 	go func() { defer wg.Done(); g.followJournal(ctx) }()
 	go func() { defer wg.Done(); g.every(ctx, g.Cfg.DiskInterval, g.checkDisk) }()
 	go func() { defer wg.Done(); g.every(ctx, time.Minute, g.checkDnf) }()
+	go func() { defer wg.Done(); g.every(ctx, recheck, g.recheckPending) }()
+	go func() {
+		defer wg.Done()
+		g.every(ctx, pendingPoll, func(context.Context) { g.publishPendingIfChanged() })
+	}()
 	<-ctx.Done()
 	wg.Wait()
 	return nil
@@ -114,13 +142,16 @@ func (g *Engine) every(ctx context.Context, d time.Duration, f func(context.Cont
 // initialScan reports what is already wrong at start.
 func (g *Engine) initialScan(ctx context.Context) {
 	res := g.Env.R.Read(ctx, "systemctl", "list-units", "--failed", "--plain", "--no-legend", "--no-pager")
-	for _, l := range strings.Split(res.Out, "\n") {
-		if f := strings.Fields(l); len(f) > 0 {
-			g.enqueue(Event{Kind: KindUnit, Subject: f[0], Time: time.Now()})
+	if why := runner.Failure(res); why != "" {
+		g.logf("basalt-assistantd: could not list the failed units at start: %s", why)
+	} else {
+		for _, u := range diag.ParseFailedUnits(res.Out) {
+			g.enqueue(Event{Kind: KindUnit, Subject: u, Time: time.Now()})
 		}
 	}
 	g.checkDisk(ctx)
 	g.checkDnf(ctx)
+	g.recheckPending(ctx)
 }
 
 // --- journal ---------------------------------------------------------------------
@@ -540,6 +571,7 @@ func (g *Engine) checkDnf(ctx context.Context) {
 		g.handleDnf(ctx, 0, at)
 	}
 	snaps := g.Env.Snapshots(ctx)
+	g.publishSnapshots(snaps)
 	g.resolveFinished(snaps)
 	for _, s := range diag.OrphanPre(snaps, time.Now(), g.Cfg.DnfMinAge) {
 		if s.Userdata["basalt"] != "dnf" {
@@ -547,6 +579,30 @@ func (g *Engine) checkDnf(ctx context.Context) {
 		}
 		g.handleDnf(ctx, s.Number, s.Time)
 	}
+}
+
+// publishSnapshots writes the snapshot list for the administrators'
+// unprivileged tools (diag.SnapshotIndex), once at start and then only
+// when the list changes. It is written only from a real listing: a
+// daemon that cannot list /.snapshots publishes nothing rather than an
+// empty list.
+func (g *Engine) publishSnapshots(snaps []diag.Snapshot) {
+	path := g.Env.SnapshotIndexPath
+	if path == "" || !g.Env.SnapshotsReadable() {
+		return
+	}
+	key, err := json.Marshal(snaps)
+	if err != nil || string(key) == g.snapIndex {
+		return
+	}
+	if err := diag.WriteSnapshotIndex(path, snaps, time.Now()); err != nil {
+		if !g.snapIndexErr {
+			g.logf("basalt-assistantd: cannot publish the snapshot list: %v", err)
+			g.snapIndexErr = true
+		}
+		return
+	}
+	g.snapIndex, g.snapIndexErr = string(key), false
 }
 
 // resolveFinished closes a pending "unfinished transaction" proposal
@@ -598,7 +654,15 @@ func (g *Engine) resolveUnits(ctx context.Context) {
 		if p.Kind != "unit" || time.Since(p.LastSeen) < 30*time.Second {
 			continue
 		}
-		if strings.TrimSpace(g.Env.R.Read(ctx, "systemctl", "is-active", p.Subject).Out) != "active" {
+		state := strings.TrimSpace(g.Env.R.Read(ctx, "systemctl", "is-active", p.Subject).Out)
+		if state != "active" {
+			// Still failed: the problem is seen again (once an hour at
+			// most, so a long failure does not rewrite the file every
+			// minute), and the age limit does not close it.
+			if state == "failed" && time.Since(p.LastSeen) >= time.Hour {
+				p.LastSeen = time.Now().UTC()
+				_ = g.Store.Save(p)
+			}
 			continue
 		}
 		p.Status = proposal.Resolved
@@ -609,6 +673,121 @@ func (g *Engine) resolveUnits(ctx context.Context) {
 			_, _ = g.Audit.Append("resolve", p.ID+": "+p.Subject+" is active again; proposal closed", map[string]any{"proposal": p.ID})
 		}
 		g.logf("%s: %s is active again; proposal closed", p.ID, p.Subject)
+	}
+}
+
+// recheckPending looks at every pending proposal again (internal/stale):
+// one whose problem went away is closed as resolved, one not seen again
+// for the age limit no longer applies. Each closing is audited. Snapshot
+// rollbacks and deletes are left to their own expiry.
+func (g *Engine) recheckPending(ctx context.Context) {
+	ps, _ := g.Store.List(proposal.Pending)
+	o := stale.Options{SELinuxQuiet: g.Cfg.SELinuxQuiet, MaxAge: g.Cfg.StaleAfter, Confined: g.Env.Confined}
+	for _, p := range ps {
+		o.Now = time.Now()
+		v := stale.Check(ctx, g.Env.R, p, o)
+		if v.Verdict != stale.Resolved && v.Verdict != stale.NoLonger {
+			continue
+		}
+		// Read it again: a person may have applied or ignored it while
+		// the checks ran.
+		cur, err := g.Store.Load(p.ID)
+		if err != nil || cur.Status != proposal.Pending || !stale.Close(cur, v) {
+			continue
+		}
+		if err := g.Store.Save(cur); err != nil {
+			g.logf("%s: cannot close it (%s): %v", cur.ID, v.Reason, err)
+			continue
+		}
+		typ, what := "resolve", "resolved"
+		if v.Verdict == stale.NoLonger {
+			typ, what = "expire", "no longer applies"
+		}
+		g.mu.Lock()
+		g.stats["closed_"+v.Verdict]++
+		g.mu.Unlock()
+		if g.Audit != nil {
+			_, _ = g.Audit.Append(typ, fmt.Sprintf("%s: %s (%s); proposal closed", cur.ID, what, v.Reason),
+				map[string]any{"proposal": cur.ID, "kind": cur.Kind, "verdict": v.Verdict, "reason": v.Reason,
+					"last_seen": v.LastSeen, "checks": v.Checks})
+		}
+		g.logf("%s: %s (%s); proposal closed", cur.ID, what, v.Reason)
+	}
+}
+
+// pendingPoll is how often the proposal directory is looked at for a
+// change of the pending list (one stat; the list is read only when the
+// directory changed: a proposal saved, applied, ignored or closed by
+// anyone, the command line included).
+var pendingPoll = 5 * time.Second
+
+func (g *Engine) dirState() string {
+	st, err := os.Stat(g.Store.Dir)
+	if err != nil {
+		return ""
+	}
+	var ctime int64
+	if s, ok := st.Sys().(*syscall.Stat_t); ok {
+		ctime = s.Ctim.Nano()
+	}
+	return fmt.Sprintf("%d/%d/%d", st.ModTime().UnixNano(), ctime, st.Size())
+}
+
+func (g *Engine) publishPendingIfChanged() {
+	if g.PendingPath == "" {
+		return
+	}
+	g.pendingMu.Lock()
+	same := g.pendingDir != "" && g.pendingDir == g.dirState()
+	g.pendingMu.Unlock()
+	if !same {
+		g.publishPending()
+	}
+}
+
+// publishPending writes the pending list for the administrators'
+// unprivileged tools (the desktop reads and watches it): the same JSON as
+// `basalt pending --json` in the system's language, without secrets
+// (report.PendingJSON). A new file mode 0640 renamed over the old one, so
+// a reader never sees half a list; the directory's group (wheel) may read
+// it. Written at start and whenever the list changes, never otherwise.
+func (g *Engine) publishPending() {
+	if g.PendingPath == "" {
+		return
+	}
+	g.pendingMu.Lock()
+	defer g.pendingMu.Unlock()
+	dir := g.dirState()
+	ps, err := g.Store.List(proposal.Pending)
+	if err != nil {
+		g.pendingErrorf("cannot read the proposals: %v", err)
+		return
+	}
+	b, err := report.PendingJSON(i18n.Local(), ps)
+	if err != nil {
+		return
+	}
+	g.pendingDir = dir
+	if bytes.Equal(b, g.pendingLast) {
+		return
+	}
+	tmp := g.PendingPath + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o640); err != nil {
+		g.pendingErrorf("cannot publish the pending list: %v", err)
+		return
+	}
+	if err := os.Rename(tmp, g.PendingPath); err != nil {
+		_ = os.Remove(tmp)
+		g.pendingErrorf("cannot publish the pending list: %v", err)
+		return
+	}
+	g.pendingLast, g.pendingErr = b, false
+}
+
+func (g *Engine) pendingErrorf(format string, args ...any) {
+	if !g.pendingErr {
+		g.logf("basalt-assistantd: "+format, args...)
+		g.pendingErr = true
 	}
 }
 

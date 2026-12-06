@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- AppStream metadata of the system assistant (docs/appstream.md).
+     @VERSION@ and @DATE@ are filled in by basalt-assistant.spec. -->
+<component type="console-application">
+  <id>org.basalt_os.Assistant</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>Apache-2.0</project_license>
+
+  <name>Basalt system assistant</name>
+  <name xml:lang="pt-BR">Assistente do sistema Basalt</name>
+  <summary>Find out what is wrong with the system and fix it after you confirm</summary>
+  <summary xml:lang="pt-BR">Descubra o que está errado no sistema e corrija depois de confirmar</summary>
+
+  <description>
+    <p>
+      The Basalt OS system assistant diagnoses the system without a language
+      model. basalt status, basalt why UNIT, basalt fix selinux, basalt
+      snapshots and basalt disk read the journal, unit state, SELinux
+      denials and policy, snapshots and disk usage, and explain what is
+      wrong.
+    </p>
+    <p xml:lang="pt-BR">
+      O assistente do sistema do Basalt OS diagnostica o sistema sem um
+      modelo de linguagem. basalt status, basalt why UNIDADE, basalt fix
+      selinux, basalt snapshots e basalt disk leem o journal, o estado das
+      unidades, as negações e a política do SELinux, os snapshots e o uso do
+      disco, e explicam o que está errado.
+    </p>
+    <p>
+      A fix is a proposal made of typed actions. basalt apply shows the
+      exact commands, asks for confirmation, takes a snapshot before and
+      after, runs them, verifies the result and writes a hash-chained audit
+      record. A background service watches the journal, disk usage and
+      package transactions and stores a diagnosis for each event; it never
+      changes the system. basalt-mcp offers the same diagnosis to AI agents
+      as MCP tools.
+    </p>
+    <p xml:lang="pt-BR">
+      Uma correção é uma proposta feita de ações tipadas. basalt apply
+      mostra os comandos exatos, pede confirmação, tira um snapshot antes e
+      depois, executa, verifica o resultado e grava um registro de auditoria
+      encadeado por hash. Um serviço em segundo plano acompanha o journal, o
+      uso do disco e as transações de pacotes e guarda um diagnóstico para
+      cada evento; ele nunca muda o sistema. O basalt-mcp oferece o mesmo
+      diagnóstico a agentes de IA como ferramentas MCP.
+    </p>
+  </description>
+
+  <provides>
+    <binary>basalt</binary>
+    <binary>basalt-mcp</binary>
+  </provides>
+  <categories>
+    <category>System</category>
+    <category>Monitor</category>
+  </categories>
+  <keywords>
+    <keyword>diagnosis</keyword>
+    <keyword>troubleshooting</keyword>
+    <keyword>selinux</keyword>
+    <keyword>snapshots</keyword>
+    <keyword>mcp</keyword>
+    <keyword xml:lang="pt-BR">diagnóstico</keyword>
+    <keyword xml:lang="pt-BR">problemas</keyword>
+  </keywords>
+
+  <url type="homepage">https://basalt-os.org/</url>
+  <url type="bugtracker">https://github.com/basalt-os/basalt-os/issues</url>
+  <url type="vcs-browser">https://github.com/basalt-os/basalt-os</url>
+  <developer id="org.basalt-os">
+    <name>Basalt OS</name>
+  </developer>
+
+  <content_rating type="oars-1.1"/>
+
+  <releases>
+    <release version="@VERSION@" date="@DATE@"/>
+  </releases>
+</component>

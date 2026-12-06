@@ -7,9 +7,10 @@
 #                                   has the tools (what CI does)
 #
 # Checks: `make lint` (shell and Python syntax, ShellCheck, ksvalidator),
-# the basalt-nvidia tests,
+# the basalt-nvidia tests, the basalt-dev tests (scripts/dev/tests),
 # ShellCheck on the CI scripts, the basalt-llm model selection tests, the upload.sh tests
-# (a local fake S3 endpoint), the repository metadata expiry tests, rpmlint on every package spec (filters in
+# (a local fake S3 endpoint), the repository metadata expiry tests, the AppStream metadata
+# and catalog tests, rpmlint on every package spec (filters in
 # scripts/ci/rpmlint.toml), ksvalidator on the kickstart for this Fedora
 # release, actionlint on the workflows, the security controls catalog
 # (scripts/ci/security-controls-check.sh, docs/security/).
@@ -21,10 +22,27 @@ ACTIONLINT_SHA256=8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3
 
 if [[ "${1:-}" == --container ]]; then
   log "running the checks in $FEDORA_IMAGE"
-  in_fedora -v "$REPO_ROOT:/src:ro" -w /src \
+  # The AppStream test renders an SVG icon; Fedora's image loaders (glycin)
+  # run each load in a bwrap sandbox, which needs user namespaces. A host
+  # that restricts them through AppArmor (Ubuntu 24.04) refuses that to the
+  # container, and compose then fails with file-read-error. On GitHub's
+  # throwaway runners, which do, this container may make its own namespaces.
+  # Never on a person's machine: rootful, with CAP_SYS_ADMIN and unconfined,
+  # it would be close to root there. Fedora hosts need nothing.
+  sandbox=()
+  if [[ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" == 1 ]]; then
+    if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+      sandbox=(--cap-add SYS_ADMIN --security-opt apparmor=unconfined --security-opt seccomp=unconfined)
+      log "GitHub runner that restricts user namespaces: the check container may create its own (image loader sandbox)"
+    else
+      log "this host restricts user namespaces: the AppStream catalog test will fail here (image loader sandbox)"
+    fi
+  fi
+  in_fedora "${sandbox[@]}" -v "$REPO_ROOT:/src:ro" -w /src \
     -e FEDORA_RELEASE="$FEDORA_RELEASE" -e ACTIONLINT_VERSION="$ACTIONLINT_VERSION" -e ACTIONLINT_SHA256="$ACTIONLINT_SHA256" \
     "$FEDORA_IMAGE" bash -euc '
-      dnf -q -y install make ShellCheck rpmlint pykickstart python3 python3-pyyaml tar gzip git zsh fish openssl libxml2 awscli2 bc createrepo_c gnupg2 >/dev/null 2>&1 ||
+      dnf -q -y install make ShellCheck rpmlint pykickstart python3 python3-pyyaml tar gzip git zsh fish openssl libxml2 awscli2 bc createrepo_c gnupg2 util-linux-core \
+        appstream-compose cpio rpm-build >/dev/null 2>&1 ||
         { echo "dnf install failed" >&2; exit 1; }
       tmp=$(mktemp -d)
       url="https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
@@ -45,14 +63,14 @@ step() { printf '\n--- %s\n' "$*" >&2; }
 step "make lint (syntax, ShellCheck, ksvalidator)"
 make --no-print-directory lint || fail=1
 
-step "ShellCheck: CI and release scripts, assistant and model service scripts, their lab scripts"
+step "ShellCheck: CI, release and dev-repo scripts, assistant and model service scripts, their lab scripts"
 shellcheck -x -S warning scripts/ci/*.sh packages/basalt-assistant/build.sh scripts/lab/assistant-*.sh scripts/lab/eval-capture.sh \
   packages/basalt-agent/build.sh scripts/lab/agent-test.sh packages/basalt-agent/tests/normal.sh packages/basalt-agent/tests/attacks.sh packages/basalt-agent/tests/driver.sh \
   packages/basalt-agent/tests/credwork.sh packages/basalt-agent/tests/credattacks.sh \
   packages/basalt-resolver/build.sh packages/basalt-ledger/build.sh scripts/lab/ledger-test.sh packages/basalt-ledger/tests/*.sh \
   packages/basalt-gate/build.sh scripts/lab/gate-test.sh packages/basalt-gate/tests/*.sh \
   packages/basalt-llm/build.sh packages/basalt-llm/basalt-llm-start packages/basalt-llm/basalt-llm-fetch \
-  packages/basalt-llm/basalt-llm-select packages/basalt-llm/tests/select-test.sh scripts/data-package.sh scripts/release/*.sh \
+  packages/basalt-llm/basalt-llm-select packages/basalt-llm/tests/select-test.sh scripts/data-package.sh scripts/release/*.sh scripts/dev/*.sh \
   packages/cotty/*.sh packages/cotty/deb/*.postinst packages/cotty/deb/*.prerm packages/cotty/deb/*.postrm || fail=1
 
 step "Security controls catalog: IDs, implementation paths, verifications, audit guide, generated controls.md"
@@ -94,9 +112,26 @@ scripts/release/tests/metadata-expiry-test.sh || fail=1
 python3 -m py_compile scripts/release/tests/fake-s3.py && rm -rf scripts/release/tests/__pycache__ || fail=1
 scripts/release/tests/upload-test.sh || fail=1
 
-step "basalt-release: ShellCheck, the dnf keys of a session without root"
-shellcheck -x -S warning packages/basalt-release/basalt-dnf-user-keys packages/basalt-release/tests/dnf-user-keys-test.sh || fail=1
+step "AppStream: the metadata of the packages validates, the catalog step builds a catalog dnf reads"
+shellcheck -x -S warning scripts/release/tests/appstream-test.sh || fail=1
+scripts/release/tests/appstream-test.sh || fail=1
+
+step "basalt-dev (scripts/dev/dev-repo.sh): ShellCheck, version ordering, Release marks, refusals, the lock"
+shellcheck -x -S warning scripts/dev/tests/dev-repo-test.sh || fail=1
+scripts/dev/tests/dev-repo-test.sh || fail=1
+
+step "basalt-release: ShellCheck, the dnf keys of a session without root, the desktop's serial console and Bluetooth repairs"
+shellcheck -x -S warning packages/basalt-release/basalt-dnf-user-keys packages/basalt-release/tests/dnf-user-keys-test.sh \
+  packages/basalt-release/basalt-serial-console-repair packages/basalt-release/tests/serial-console-repair-test.sh \
+  packages/basalt-release/basalt-desktop-bluetooth packages/basalt-release/tests/desktop-bluetooth-test.sh || fail=1
 packages/basalt-release/tests/dnf-user-keys-test.sh || fail=1
+packages/basalt-release/tests/serial-console-repair-test.sh || fail=1
+packages/basalt-release/tests/desktop-bluetooth-test.sh || fail=1
+
+step "basalt-snapshots: ShellCheck, basalt-rollback tests (kernels, the switch, relabel, prepared updates, the shutdown check, the dnf hook)"
+shellcheck -x -S warning packages/basalt-snapshots/basalt-rollback packages/basalt-snapshots/basalt-rollback-pending \
+  packages/basalt-snapshots/tests/rollback-test.sh || fail=1
+packages/basalt-snapshots/tests/rollback-test.sh || fail=1
 
 step "basalt-voice: ShellCheck, speech model manifest (pinned, checksummed, public-domain Piper voices only)"
 shellcheck -x -S warning packages/basalt-voice/build.sh packages/basalt-voice/basalt-voice-fetch packages/basalt-voice/tests/manifest-test.sh || fail=1
@@ -105,12 +140,15 @@ packages/basalt-voice/tests/manifest-test.sh || fail=1
 step "basalt-models: ShellCheck, tests (policy decision, requests, downloads against a local HTTPS server)"
 shellcheck -x -S warning packages/basalt-models/basalt-models-request packages/basalt-models/basalt-models-request-admin \
   packages/basalt-models/basalt-models-run packages/basalt-models/tests/models-test.sh || fail=1
+
+step "basalt-voice-piper: ShellCheck (the manifest's CC0 voices are checked with basalt-voice above)"
+shellcheck -x -S warning packages/basalt-voice-piper/build.sh || fail=1
 packages/basalt-models/tests/models-test.sh || fail=1
 
 step "NVIDIA driver (basalt-nonfree): ShellCheck, basalt-nvidia tests (trial, check, fallback, kernel guard)"
 shellcheck -x -S warning packages/nvidia/check-identical.sh packages/nvidia/basalt-nvidia/basalt-nvidia \
   packages/nvidia/basalt-nvidia/99-zz-basalt-nvidia.install packages/nvidia/basalt-nvidia/basalt-nvidia-run \
-  packages/nvidia/tests/basalt-nvidia-test.sh scripts/lab/nvidia-test.sh || fail=1
+  packages/nvidia/tests/basalt-nvidia-test.sh scripts/lab/nvidia-test.sh scripts/release/nonfree-kernels.sh || fail=1
 packages/nvidia/tests/basalt-nvidia-test.sh || fail=1
 
 step "Python syntax: evaluation suite tools, ledger and gate lab fixtures"
@@ -147,7 +185,9 @@ fi
 step "basalt-installer: ShellCheck and Python syntax (build, live image, lab test scripts)"
 shellcheck -x -S warning packages/basalt-installer/build.sh packages/basalt-installer/live/build-live.sh \
   packages/basalt-installer/live/mkosi.finalize.chroot packages/basalt-installer/live/mkosi.extra/usr/libexec/basalt-installer/ui-select packages/basalt-installer/live/mkosi.extra/usr/libexec/basalt-installer/ui-start \
+  packages/basalt-installer/live/mkosi.extra/usr/libexec/basalt-installer/gui-session \
   packages/basalt-installer/tests/*.sh || fail=1
+packages/basalt-installer/tests/gui-display-test.sh || fail=1
 python3 -m py_compile packages/basalt-installer/tests/*.py && rm -rf packages/basalt-installer/tests/__pycache__ || fail=1
 
 [[ $fail == 0 ]] || die "lint failed"

@@ -60,6 +60,9 @@ type Env struct {
 	Decide  *decide.Layer
 	// SnapshotDir is /.snapshots.
 	SnapshotDir string
+	// SnapshotIndexPath is the snapshot list basalt-assistantd publishes
+	// (DefaultReportsDir), read when SnapshotDir cannot be listed.
+	SnapshotIndexPath string
 	// SnapperConfig is snapper's configuration of the root
 	// (/etc/snapper/configs/root); empty skips the "snapshots are off"
 	// check.
@@ -69,6 +72,9 @@ type Env struct {
 	// Policy answers SELinux policy queries (retries, short cache); one is
 	// made from R when it is nil.
 	Policy *selinux.Policy
+	// SystemJournal says why this process cannot read the system journal,
+	// or "" when it can (nil: it can).
+	SystemJournal func() string
 	// Isolate wraps a config checker's argv so it runs without side effects
 	// (package sandbox), with replace[dst] = src copied over dst for the
 	// run. Nil only in tests: the argv then runs as it is.
@@ -108,10 +114,13 @@ func Real(confined bool, layer *decide.Layer) *Env {
 		ReadFile:      os.ReadFile,
 		Glob:          glob,
 		CanList:       canList,
+		SystemJournal: systemJournal,
 		Decide:        layer,
 		SnapshotDir:   "/.snapshots",
-		SnapperConfig: "/etc/snapper/configs/root",
-		HistoryPath:   "/var/lib/basalt-assistant/disk-history.jsonl",
+		// Published by basalt-assistantd for unprivileged readers.
+		SnapshotIndexPath: filepath.Join(DefaultReportsDir, "snapshots.json"),
+		SnapperConfig:     "/etc/snapper/configs/root",
+		HistoryPath:       "/var/lib/basalt-assistant/disk-history.jsonl",
 	}
 }
 
@@ -146,14 +155,49 @@ func inode(path string) (uint64, bool) {
 	return 0, false
 }
 
+// canList reports whether a directory can be listed. A missing one
+// lists as empty (no snapper configuration: no snapshots).
 func canList(dir string) bool {
 	f, err := os.Open(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return true
+	}
 	if err != nil {
 		return false
 	}
 	defer f.Close()
 	_, err = f.Readdirnames(1)
 	return err == nil || errors.Is(err, io.EOF)
+}
+
+// systemJournal checks that the system journal is readable here. Root and
+// the members of wheel, adm and systemd-journal read it (file ACLs); any
+// other account sees only its own messages, and "no denials" would then
+// say nothing.
+func systemJournal() string {
+	if os.Geteuid() == 0 {
+		return ""
+	}
+	for _, dir := range []string{"/var/log/journal", "/run/log/journal"} {
+		files, _ := filepath.Glob(filepath.Join(dir, "*", "system.journal"))
+		for _, f := range files {
+			if syscall.Access(f, 4) == nil { // R_OK
+				return ""
+			}
+		}
+		if len(files) > 0 {
+			return "this account cannot read the system journal (root and the groups wheel, adm and systemd-journal can)"
+		}
+	}
+	return ""
+}
+
+// JournalUnreadable says why the system journal cannot be read here, or "".
+func (e *Env) JournalUnreadable() string {
+	if e.SystemJournal == nil {
+		return ""
+	}
+	return e.SystemJournal()
 }
 
 func glob(pattern string) []string {

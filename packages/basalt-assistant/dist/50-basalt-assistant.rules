@@ -4,8 +4,13 @@
 // - basalt-apply@ID_CODE.service applies one confirmed proposal: always an
 //   administrator's password, never kept;
 // - basalt-updates-check.service refreshes the package lists (installs
-//   nothing) and basalt-drivers-refresh.service the drivers report (reads
-//   only): no password for an administrator at the computer;
+//   nothing), basalt-drivers-refresh.service the drivers report and
+//   basalt-snapshots-report@INSTANCE.service the Snapshots page's reports
+//   (read only): no password for an administrator at the computer;
+// - basalt-snapshot-keep.service keeps the snapshot started from the boot
+//   menu (the proposal store is read-only then): an administrator's
+//   password, asked only of a process in the active local session (an agent
+//   or a remote session cannot make the password dialog appear);
 // - basalt-offline-reboot.service restarts into an offline update the
 //   person already confirmed with a password (it refuses without one):
 //   no second password, like Restart in the power menu.
@@ -15,8 +20,12 @@ polkit.addRule(function(action, subject) {
     }
     var unit = action.lookup("unit") || "";
     var quiet = ["basalt-updates-check.service", "basalt-drivers-refresh.service", "basalt-offline-reboot.service"];
-    if (quiet.indexOf(unit) >= 0 && subject.local && subject.active && subject.isInGroup("wheel")) {
+    var snapshots = /^basalt-snapshots-report@(list|space|(packages|files)-[1-9][0-9]{0,6})\.service$/.test(unit);
+    if ((quiet.indexOf(unit) >= 0 || snapshots) && subject.local && subject.active && subject.isInGroup("wheel")) {
         return polkit.Result.YES;
+    }
+    if (unit == "basalt-snapshot-keep.service") {
+        return subject.local && subject.active ? polkit.Result.AUTH_ADMIN : polkit.Result.NO;
     }
     if (unit.indexOf("basalt-apply@") == 0) {
         return polkit.Result.AUTH_ADMIN;

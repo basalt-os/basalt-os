@@ -43,6 +43,11 @@
 # clean rpm database, gpg --verify of every repomd.xml.asc, and dnf with
 # gpgcheck=1 and repo_gpgcheck=1 against the tree. On success it writes
 # OUT_DIR/SIGNED-OK, which upload.sh requires.
+# AppStream: before repomd.xml of the binary tree is signed,
+# scripts/release/appstream-catalog.sh adds the catalog of the components
+# its packages describe (records appstream and appstream-icons, named by
+# checksum), so software centers list them (docs/appstream.md). The
+# verification reads it back through dnf.
 # Metadata validity: each repomd.xml.asc carries a signature expiration
 # time, OB_METADATA_VALID_DAYS after signing (default 30, 7 to 90). dnf
 # refuses metadata whose signature has expired, so a frozen or replayed
@@ -61,7 +66,10 @@ source "$(dirname "$0")/../lib.sh"
 : "${OP_ACCOUNT:=my.1password.com}"
 : "${OB_OP_VAULT:=OpenBasalt}"
 : "${SIGN_PODMAN:=podman}"
-SIGNER_IMAGE="localhost/basalt-signer:$FEDORA_RELEASE"
+# The signer image's tools; the tag carries a digest of this list, so a
+# change to it builds a new image instead of reusing an older one.
+SIGNER_PKGS="rpm-sign createrepo_c gnupg2 coreutils appstream-compose python3 cpio"
+SIGNER_IMAGE="localhost/basalt-signer:$FEDORA_RELEASE-$(printf '%s' "$SIGNER_PKGS" | sha256sum | cut -c1-8)"
 : "${OB_REPO:=basalt}"
 : "${OB_METADATA_VALID_DAYS:=30}"
 [[ "$OB_METADATA_VALID_DAYS" =~ ^[1-9][0-9]?$ ]] && (( OB_METADATA_VALID_DAYS >= 7 && OB_METADATA_VALID_DAYS <= 90 )) ||
@@ -106,6 +114,19 @@ mapfile -t rpms < <(cd "$in" && find . -maxdepth 1 -name '*.rpm' -printf '%P\n' 
 [[ ${#rpms[@]} -gt 0 ]] || die "no RPMs in $in"
 [[ "$(awk '{print $2}' "$in/SHA256SUMS" | sort)" == "$(printf '%s\n' "${rpms[@]}")" ]] ||
   die "the RPMs in $in and SHA256SUMS differ"
+# A development build (version <released>^dev<time>.g<commit>, or release
+# <release>.0.dev<time>.g<commit> for a package that keeps its upstream
+# version; scripts/dev/dev-repo.sh) never goes into a release, whatever
+# directory it was copied into: by its file name, and by the version and
+# release in its header where rpm is at hand.
+dev_mark='\^dev|\.0\.dev[0-9]{14}\.g[0-9a-f]{12}'
+dev_builds="$(printf '%s\n' "${rpms[@]}" | grep -E "$dev_mark" || true)"
+if [[ -z "$dev_builds" ]] && command -v rpm >/dev/null; then
+  dev_builds="$(cd "$in" && for f in "${rpms[@]}"; do
+    rpm -qp --nosignature --qf '%{VERSION}-%{RELEASE}\n' "$f" 2>/dev/null | grep -qE "$dev_mark" && echo "$f"
+  done || true)"
+fi
+[[ -z "$dev_builds" ]] || die "development builds (version ^dev or release .0.dev) in $in, never released: ${dev_builds//$'\n'/ }"
 # Published RPMs (already signed, kept as they are): each must be in
 # SHA256SUMS with the same checksum.
 release_subkey="${OB_SIGNING_SUBKEY^^}"
@@ -130,8 +151,8 @@ fi
 # 3. Signer image: Fedora with the tools, built while no secret exists yet.
 if ! $SIGN_PODMAN image exists "$SIGNER_IMAGE"; then
   log "building $SIGNER_IMAGE"
-  printf 'FROM %s\nRUN dnf -q -y install rpm-sign createrepo_c gnupg2 coreutils && dnf clean all\n' "$FEDORA_IMAGE" |
-    $SIGN_PODMAN build -q -t "$SIGNER_IMAGE" -f - >/dev/null 2>&1 || die "cannot build $SIGNER_IMAGE"
+  printf 'FROM %s\nRUN dnf -q -y install %s && dnf clean all\n' "$FEDORA_IMAGE" "$SIGNER_PKGS" |
+    $SIGN_PODMAN build -q -t "$SIGNER_IMAGE" -f - >/dev/null 2>&1 || die "cannot build $SIGNER_IMAGE (packages: $SIGNER_PKGS)"
 fi
 signer() {
   $SIGN_PODMAN run --rm -i --network none --security-opt label=disable --tmpfs /gnupg:rw,mode=0700,size=32m \
@@ -193,7 +214,9 @@ bin="$out/$OB_REPO/$FEDORA_RELEASE/$ARCH"
 src="$out/$OB_REPO/$FEDORA_RELEASE/source"
 [[ ! -e "$out/$OB_REPO" ]] || die "$out/$OB_REPO exists; sign into a new directory"
 mkdir -p "$bin"
-printf '%s\n' "${rpms[@]}" | grep -q '\.src\.rpm$' && mkdir -p "$src"
+# Not grep -q: it stops reading at the first match, and with pipefail the
+# SIGPIPE of a printf still writing a long list reads as "no source RPMs".
+printf '%s\n' "${rpms[@]}" | grep '\.src\.rpm$' >/dev/null && mkdir -p "$src"
 for f in "${rpms[@]}"; do
   case "$f" in
     *.src.rpm) cp -p "$in/$f" "$src/" ;;
@@ -207,9 +230,11 @@ chmod 644 "$presigned_list"
 trap 'cleanup; rm -f "$presigned_list"' EXIT
 
 # 6. Sign: import the subkey into the container's tmpfs keyring, sign every
-# RPM with exactly that subkey, index, sign repomd.xml.
+# RPM with exactly that subkey, index, add the AppStream catalog to the
+# binary tree, sign repomd.xml.
 log "signing $((${#rpms[@]} - ${#presigned[@]})) packages with subkey $fpr (${#presigned[@]} published ones kept as they are)"
 signer -v "$secret:/secret:ro" -v "$out/$OB_REPO:/repo/basalt" -v "$presigned_list:/presigned.list:ro" -e FPR="$fpr" -e REL="$FEDORA_RELEASE" -e ARCH="$ARCH" \
+  -v "$REPO_ROOT/scripts/release/appstream-catalog.sh:/appstream-catalog.sh:ro" -e ORIGIN="$OB_REPO" \
   -e VALID_DAYS="$OB_METADATA_VALID_DAYS" \
   "$SIGNER_IMAGE" bash -euc '
   shopt -s nullglob
@@ -241,6 +266,11 @@ signer -v "$secret:/secret:ro" -v "$out/$OB_REPO:/repo/basalt" -v "$presigned_li
   for d in /repo/basalt/$REL/$ARCH /repo/basalt/$REL/source; do
     [ -d "$d" ] || continue
     createrepo_c -q "$d"
+    # The AppStream catalog goes into repomd.xml, so it comes before the
+    # signature. Source RPMs have none. ORIGIN is the repository id clients use.
+    if [ "$d" = "/repo/basalt/$REL/$ARCH" ]; then
+      bash /appstream-catalog.sh "$d" "$ORIGIN" >&2 || { echo "AppStream catalog failed" >&2; exit 1; }
+    fi
     # The signature expires: dnf refuses the metadata after VALID_DAYS days.
     gpg $gpgopts --local-user "$FPR!" --default-sig-expire "${VALID_DAYS}d" \
       --detach-sign --armor -o "$d/repodata/repomd.xml.asc" "$d/repodata/repomd.xml"
@@ -308,6 +338,18 @@ repo_gpgcheck=1
 gpgkey=file:///pub/key.asc file:///pub/release.asc
 EOF
     dnf -q -y --disablerepo="*" --enablerepo=verify makecache >/dev/null 2>&1 || { echo "dnf rejected the repository metadata" >&2; bad=1; }
+    # The AppStream catalog, when there is one, as software centers fetch it
+    # (dnf checks each file against the signed repomd.xml).
+    if grep -q "<data type=\"appstream\">" /repo/basalt/$REL/$ARCH/repodata/repomd.xml; then
+      dnf -q -y --disablerepo="*" --enablerepo=verify --setopt=optional_metadata_types=comps,updateinfo,appstream \
+        makecache --refresh >/dev/null 2>&1 || { echo "dnf could not fetch the AppStream catalog" >&2; bad=1; }
+      cat=$(find /var/cache/libdnf5 -path "*/repodata/*-appstream.xml.gz" 2>/dev/null | head -1)
+      if [ -n "$cat" ]; then
+        echo "appstream: $(zcat "$cat" | grep -c "<component ") components in the catalog"
+      else
+        echo "the AppStream catalog was not fetched" >&2; bad=1
+      fi
+    fi
     dnf -q -y --disablerepo="*" --enablerepo=verify download --destdir /tmp/dl "$PKG" >/dev/null 2>&1 ||
       { echo "dnf could not fetch $PKG" >&2; bad=1; }
     echo "verified: $n packages, $(ls /repo/basalt/$REL/*/repodata/repomd.xml.asc | wc -l) repomd.xml.asc, failures: $bad"

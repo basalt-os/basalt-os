@@ -362,6 +362,20 @@ Expected: each unit rated OK or better, `NoNewPrivileges=yes`,
 `CAP_DAC_READ_SEARCH` for the assistant), no network for the ledger and
 the local model.
 
+### BSC-MAC-010
+
+```
+$ sysctl kernel.yama.ptrace_scope
+$ systemd-analyze cat-config sysctl.d | grep -n ptrace_scope
+$ sleep 600 & strace -p $! -e trace=none
+```
+
+Expected: `kernel.yama.ptrace_scope = 1`; the last `ptrace_scope` line of
+the merged configuration comes from `60-basalt-hardening.conf`
+(basalt-release-server), after elfutils' `10-default-yama-scope.conf`;
+`strace -p` on a process the shell started, not strace, is refused with
+"Operation not permitted" (`strace sleep 1` still works).
+
 ## GATE
 
 ### BSC-GATE-001

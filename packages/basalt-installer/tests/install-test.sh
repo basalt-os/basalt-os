@@ -6,6 +6,7 @@
 #   packages/basalt-installer/tests/install-test.sh iso        lab live ISO (plan on the media)
 #   packages/basalt-installer/tests/install-test.sh tui        install via the text installer (serial)
 #   packages/basalt-installer/tests/install-test.sh gui        install via the graphical installer (screenshots)
+#   packages/basalt-installer/tests/install-test.sh gui2       the same with two displays: the installer takes one
 #   packages/basalt-installer/tests/install-test.sh hold       boot the live ISO and keep it running (debugging)
 #   packages/basalt-installer/tests/install-test.sh dualboot-home
 #                                                            install next to another partition, adopting a LUKS
@@ -14,8 +15,14 @@
 #                                                            (OLD_WALK=FILE also times the pre-0.2.5 scan)
 #   packages/basalt-installer/tests/install-test.sh othersys-sb
 #                                                            Basalt OS on two disks, Secure Boot on: the second
-#                                                            install's menu boots the first (REPRODUCE_OLD=1 also
-#                                                            runs the pre-0.2.5 entry by hand and records the halt)
+#                                                            install's menu boots the first (REPRODUCE_OLD=1 runs
+#                                                            the pre-0.2.6 entry instead and records the halt; OTHER_SHIM_RELEASE=41
+#                                                            gives the other system Fedora 41's released shim, 15.8)
+#   packages/basalt-installer/tests/install-test.sh clock      the hardware clock in local time next to a Windows
+#                                                            layout: the installed system's clock is right
+#   packages/basalt-installer/tests/install-test.sh reinstall  a first install cut off by a reset, then a second one
+#                                                            over its leftovers (no free space, adopted /home);
+#                                                            CUT_AT names the step it is cut at (CUT_NAME tags the run)
 #   packages/basalt-installer/tests/install-test.sh kickstart  the same checks on a kickstart install of the same
 #                                                            repository (scripts/iso.sh build with SITE_DIR), for comparison
 #
@@ -32,6 +39,8 @@ source "$(dirname "$0")/../../../scripts/lib.sh"
 tests="$REPO_ROOT/packages/basalt-installer/tests"
 : "${SSH_PORT:=2291}"
 : "${REPO_PORT:=8191}"
+# Container names start with this (a shared lab host keeps runs apart).
+: "${TEST_NAME_PREFIX:=basalt-inst-test}"
 iso="$BUILD_DIR/live/$(iso_name server lab).iso"
 
 build_iso() {
@@ -54,7 +63,10 @@ repos:
     installed_url: http://10.0.2.2:$REPO_PORT
 finish: poweroff
 EOF
-  LIVE_PLANS="$plans" LIVE_NAME=lab LIVE_TIMEOUT=3 LIVE_CMDLINE="basalt.inst.debug-shell" \
+  # video=Virtual-2:e: the second head of a two-head virtio GPU (gui2) is
+  # connected (QEMU reports it only to a display that asks); no such
+  # connector exists in the other tests.
+  LIVE_PLANS="$plans" LIVE_NAME=lab LIVE_TIMEOUT=3 LIVE_CMDLINE="basalt.inst.debug-shell video=Virtual-2:e" \
     "$REPO_ROOT/packages/basalt-installer/live/build-live.sh"
   rm -rf "$plans"
 }
@@ -66,7 +78,7 @@ run_vm() {
   sudo rm -rf "$vmdir"
   mkdir -p "$vmdir"
   log "installer test ($mode) in $FEDORA_IMAGE (logs: $vmdir/logs)"
-  $PODMAN run --rm --name "basalt-inst-test-$mode" --network=host --security-opt label=disable --device /dev/kvm \
+  $PODMAN run --rm --name "$TEST_NAME_PREFIX-$mode" --network=host --security-opt label=disable --device /dev/kvm \
     -v "$tests:/t:ro" -v "$REPO_ROOT/scripts/ci:/ci:ro" -v "$iso:/vm/live.iso:ro" -v "$REPO_DIR:/repo:ro" \
     -v "$LAB_DIR/keys:/keys:ro" -v "$vmdir:/work" \
     -e MODE="$mode" -e SSH_PORT="$SSH_PORT" -e REPO_PORT="$REPO_PORT" -e HOST_OWNER="$(id -u):$(id -g)" \
@@ -90,7 +102,7 @@ run_dualboot_home() {
     extra=(-v "$vmdir/extra:/extra:ro")
   fi
   log "installer dual boot /home test in $FEDORA_IMAGE (logs: $vmdir/logs)"
-  $PODMAN run --rm --name basalt-inst-test-dualboot-home --network=host --security-opt label=disable --device /dev/kvm \
+  $PODMAN run --rm --name "$TEST_NAME_PREFIX-dualboot-home" --network=host --security-opt label=disable --device /dev/kvm \
     -v "$tests:/t:ro" -v "$iso:/vm/live.iso:ro" -v "$REPO_DIR:/repo:ro" -v "$LAB_DIR/keys:/keys:ro" "${extra[@]}" \
     -v "$vmdir:/work" -e REPO_PORT="$REPO_PORT" -e HOST_OWNER="$(id -u):$(id -g)" \
     -e FILES="${FILES:-300000}" -e MAX_RELABEL="${MAX_RELABEL:-120}" -e INSTALL_TIMEOUT="${INSTALL_TIMEOUT:-3600}" \
@@ -107,13 +119,34 @@ run_othersys_sb() {
   [[ -c /dev/kvm ]] || die "no /dev/kvm"
   sudo rm -rf "$vmdir"
   mkdir -p "$vmdir"
+  # The sed line docs/secure-boot.md gives for systems installed by 0.2.5.
+  sed -n 's/^sudo \(sed -i .*35_basalt_other_systems\)$/\1/p' "$REPO_ROOT/docs/secure-boot.md" >"$vmdir/fix-command.txt"
   log "installer other system under Secure Boot test in $FEDORA_IMAGE (logs: $vmdir/logs)"
-  $PODMAN run --rm --name basalt-inst-test-othersys-sb --network=host --security-opt label=disable --device /dev/kvm \
+  $PODMAN run --rm --name "$TEST_NAME_PREFIX-othersys-sb" --network=host --security-opt label=disable --device /dev/kvm \
     -v "$tests:/t:ro" -v "$iso:/vm/live.iso:ro" -v "$REPO_DIR:/repo:ro" -v "$LAB_DIR/keys:/keys:ro" \
     -v "$vmdir:/work" -e REPO_PORT="$REPO_PORT" -e HOST_OWNER="$(id -u):$(id -g)" \
-    -e REPRODUCE_OLD="${REPRODUCE_OLD:-1}" -e INSTALL_TIMEOUT="${INSTALL_TIMEOUT:-3600}" \
+    -e REPRODUCE_OLD="${REPRODUCE_OLD:-0}" -e EXTRA_PORT="${EXTRA_PORT:-8192}" -e OTHER_SHIM_RELEASE="${OTHER_SHIM_RELEASE:-}" -e INSTALL_TIMEOUT="${INSTALL_TIMEOUT:-3600}" \
     -e VM_MEMORY_MB="${VM_MEMORY_MB:-4096}" -e VM_VCPUS="${VM_VCPUS:-4}" \
     "$FEDORA_IMAGE" /t/vm-othersys-sb-test.sh || rc=$?
+  sudo rm -rf "$vmdir/state"
+  return "$rc"
+}
+
+# run_lab NAME SCRIPT: a VM test with its own script (clock, reinstall),
+# SSH to the installed system on SSH_PORT.
+run_lab() {
+  local name="$1" script="$2" vmdir="$BUILD_DIR/installer-test/$1" rc=0
+  [[ -f "$iso" ]] || die "no lab ISO at $iso (install-test.sh iso)"
+  [[ -c /dev/kvm ]] || die "no /dev/kvm"
+  sudo rm -rf "$vmdir"
+  mkdir -p "$vmdir"
+  log "installer $name test in $FEDORA_IMAGE (logs: $vmdir/logs)"
+  $PODMAN run --rm --name "$TEST_NAME_PREFIX-$name" --network=host --security-opt label=disable --device /dev/kvm \
+    -v "$tests:/t:ro" -v "$iso:/vm/live.iso:ro" -v "$REPO_DIR:/repo:ro" -v "$LAB_DIR/keys:/keys:ro" \
+    -v "$vmdir:/work" -e REPO_PORT="$REPO_PORT" -e SSH_PORT="$SSH_PORT" -e HOST_OWNER="$(id -u):$(id -g)" \
+    -e INSTALL_TIMEOUT="${INSTALL_TIMEOUT:-3600}" -e VM_MEMORY_MB="${VM_MEMORY_MB:-4096}" -e VM_VCPUS="${VM_VCPUS:-4}" \
+    -e CUT_AT="${CUT_AT:-Build the initramfs}" "$FEDORA_IMAGE" "/t/$script" || rc=$?
+  # The disks and the TPM state hold the lab install and its recovery keys.
   sudo rm -rf "$vmdir/state"
   return "$rc"
 }
@@ -125,7 +158,7 @@ run_kickstart() {
   sudo rm -rf "$vmdir"
   mkdir -p "$vmdir"
   log "kickstart comparison in $FEDORA_IMAGE (logs: $vmdir/logs)"
-  $PODMAN run --rm --name basalt-inst-test-kickstart --network=host --security-opt label=disable --device /dev/kvm \
+  $PODMAN run --rm --name "$TEST_NAME_PREFIX-kickstart" --network=host --security-opt label=disable --device /dev/kvm \
     -v "$REPO_ROOT/scripts/ci:/ci:ro" -v "$ks_iso:/vm/installer.iso:ro" -v "$REPO_DIR:/repo:ro" \
     -v "$LAB_DIR/keys:/keys:ro" -v "$vmdir:/work" \
     -e SSH_PORT="$SSH_PORT" -e REPO_PORT="$REPO_PORT" -e HOST_OWNER="$(id -u):$(id -g)" \
@@ -140,8 +173,10 @@ run_kickstart() {
 case "${1:-}" in
   kickstart) run_kickstart ;;
   iso) build_iso ;;
-  tui | gui | hold) run_vm "$1" ;;
+  tui | gui | gui2 | hold) run_vm "$1" ;;
   dualboot-home) run_dualboot_home ;;
   othersys-sb) run_othersys_sb ;;
-  *) sed -n '2,33p' "$0"; exit 2 ;;
+  clock) run_lab clock vm-clock-test.sh ;;
+  reinstall) run_lab "reinstall${CUT_NAME:+-$CUT_NAME}" vm-reinstall-test.sh ;;
+  *) sed -n '2,37p' "$0"; exit 2 ;;
 esac

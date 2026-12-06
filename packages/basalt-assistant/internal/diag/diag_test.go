@@ -2,10 +2,13 @@ package diag
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -517,7 +520,7 @@ func TestStatusAsUser(t *testing.T) {
 			t.Errorf("false problem: %q", p)
 		}
 	}
-	if !st.SnapshotsUnreadable {
+	if !st.SnapshotsUnreadable || !st.Unknown(PartSnapshots) {
 		t.Error("snapshot list should be reported unreadable")
 	}
 
@@ -530,4 +533,78 @@ func TestStatusAsUser(t *testing.T) {
 	if st := te.GetStatus(context.Background(), 0); !strings.HasPrefix(st.RollbackState, "pending") {
 		t.Errorf("other root: %q", st.RollbackState)
 	}
+}
+
+// TestStatusReadFailures: a query that could not run is reported as not
+// read, never as an answer (the error text of systemctl is not a unit
+// named "Failed"), and an administrator without root gets the snapshot
+// list basalt-assistantd published.
+func TestStatusReadFailures(t *testing.T) {
+	te := newEnv(t)
+	denied := runner.Result{Out: "Failed to connect to system scope bus via local transport: Permission denied", Code: 1}
+	te.fake.Answers["systemctl list-units --failed --plain --no-legend --no-pager"] = denied
+	te.fake.Answers["systemctl is-active basalt-assistantd.service"] = denied
+	te.CanList = func(string) bool { return false }
+	te.SnapshotIndexPath = "/var/lib/basalt-assistant-reports/snapshots.json"
+	te.SystemJournal = func() string { return "this account cannot read the system journal" }
+	st := te.GetStatus(context.Background(), 0)
+	if len(st.FailedUnits) != 0 || !st.Unknown(PartFailedUnits) {
+		t.Errorf("failed units %v, not read %v", st.FailedUnits, st.NotRead)
+	}
+	if st.Daemon != "unknown" || !st.Unknown(PartDaemon) {
+		t.Errorf("daemon %q, not read %v", st.Daemon, st.NotRead)
+	}
+	if !st.Unknown(PartDenials) {
+		t.Errorf("denials not marked unread: %v", st.NotRead)
+	}
+	for _, p := range st.Problems {
+		if strings.Contains(p, "Failed") {
+			t.Errorf("error text read as a unit: %q", p)
+		}
+	}
+	if !st.SnapshotsUnreadable || !strings.Contains(strings.Join(st.NotRead, "\n"), "could not be read") {
+		t.Errorf("no index: %+v %v", st, st.NotRead)
+	}
+
+	idx := SnapshotIndex{Time: time.Unix(1791037000, 0).UTC(), Snapshots: []Snapshot{
+		{Number: 1, Type: "single", Description: "first root filesystem"},
+		{Number: 2, Type: "pre", Description: "dnf upgrade"}, {Number: 3, Type: "post", Pre: 2}}}
+	b, _ := json.Marshal(idx)
+	te.files[te.SnapshotIndexPath] = string(b)
+	te.fake.Answers["systemctl list-units --failed --plain --no-legend --no-pager"] = runner.Result{Out: "nginx.service loaded failed failed The nginx HTTP server\n"}
+	te.fake.Answers["systemctl is-active basalt-assistantd.service"] = runner.Result{Out: "inactive", Code: 3}
+	st = te.GetStatus(context.Background(), 0)
+	if st.Snapshots != 3 || st.SnapshotsUnreadable || st.SnapshotsSource == "" || st.Unknown(PartSnapshots) {
+		t.Errorf("published list: %+v", st)
+	}
+	if len(st.FailedUnits) != 1 || st.FailedUnits[0] != "nginx.service" || st.Unknown(PartFailedUnits) {
+		t.Errorf("failed units %v", st.FailedUnits)
+	}
+	if st.Daemon != "inactive" || st.Unknown(PartDaemon) {
+		t.Errorf("daemon %q", st.Daemon)
+	}
+	if v := te.SnapshotsView(context.Background()); len(v.Snapshots) != 3 || v.Unread != "" {
+		t.Errorf("view %+v", v)
+	}
+}
+
+func TestSnapshotIndexRoundTrip(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "snapshots.json")
+	now := time.Unix(1791037000, 0)
+	if err := WriteSnapshotIndex(path, nil, now); err != nil {
+		t.Fatal(err)
+	}
+	idx, err := ReadSnapshotIndex(nil, path)
+	if err != nil || idx.Snapshots == nil || len(idx.Snapshots) != 0 || !idx.Time.Equal(now) {
+		t.Fatalf("empty list: %+v %v", idx, err)
+	}
+	if st, _ := os.Stat(path); st.Mode().Perm() != 0o640&^umask() {
+		t.Errorf("mode %v", st.Mode().Perm())
+	}
+}
+
+func umask() os.FileMode {
+	m := syscall.Umask(0)
+	syscall.Umask(m)
+	return os.FileMode(m)
 }

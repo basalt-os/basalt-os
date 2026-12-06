@@ -146,7 +146,8 @@ Read-only, no confirmation:
 | `basalt drivers` | the display controllers by PCI id and their kernel driver, the driver that fits (the NVIDIA driver of basalt-nonfree for Turing and newer GPUs, from NVIDIA's list of supported GPUs), what installing it changes, the Secure Boot state, and the state of an installed NVIDIA driver (waiting for its first start, in use, fell back to nouveau and why, a kernel held back); `basalt drivers license nvidia` prints the NVIDIA Driver License Agreement (docs/nvidia.md) |
 | `basalt updates` | what the last check for updates found, grouped (security, Basalt OS components, apps, system) with sizes and advisories, whether a restart is needed, an update being installed, the history and the last update that can be undone ([updates.md](updates.md)) |
 | `basalt channels` | Basalt's channels and how each is signed, the sources added through Basalt, other repositories, the catalog of well-known sources |
-| `basalt ask "REQUEST"` | (optional, needs the local model) the request translated into one of the commands above, which then runs; a change (apply, rollback) is only printed, see [local-model.md](local-model.md) |
+| `basalt ask "REQUEST"` | (optional, needs the local model) the request translated into one of the commands above, which then runs; a change (apply, rollback) is only printed, see [local-model.md](local-model.md). The everyday questions below are answered first, without the model |
+| `basalt answer [--lang LANG] [--json] "REQUEST"` | the everyday questions about this computer, answered without a model, the network or root (see below) |
 
 Options: `--json` (machine-readable output), `--verbose` (all evidence and
 the decisions), `--plain` (the template text even with humanize on),
@@ -162,7 +163,11 @@ Changes (root):
 | `basalt snapshots rollback N` or `--before ID` | proposes and runs `basalt-rollback N`; `--before` uses the snapshot `basalt apply` took before proposal ID |
 | `basalt why UNIT --apply`, `basalt fix selinux --apply`, `basalt disk --apply` | store the proposal and go straight to the confirmation |
 | `basalt drivers install nvidia [display\|compute] [--apply]` | the `driver.install` proposal for the recommended driver (refused without a supported GPU, while the basalt-nonfree repository is not published, when it is installed already, or with Secure Boot on and the Basalt module CA not enrolled) |
+| `basalt drivers install nvidia ... --license SHA256` | the same, with the SHA-256 of the license text the person accepted (the desktop sends it); any other text is refused, and the acceptance is recorded in the proposal |
 | `basalt drivers rollback [--apply]` | the rollback to the snapshot `basalt apply` took before the NVIDIA driver install |
+| `basalt drivers remove nvidia [--apply]` | the `driver.remove` proposal |
+| `basalt drivers mok` | the `mok.enroll` proposal for the Basalt kernel module CA, with a new one-time password printed once (root only; the proposal keeps only its hash) |
+| `basalt drivers progress [--json]` | the step of a driver change being applied, for the desktop |
 | `basalt updates check` | update.check: refresh the package lists (`dnf makecache --refresh`), without a proposal: nothing is installed; recorded as a `check` audit record |
 | `basalt updates install [--security] [--apply]` | the `update.install` proposal for exactly the updates shown (all, or the security ones) |
 | `basalt updates rollback [--apply]` | the `update.rollback` proposal: back to the snapshot taken before the last update |
@@ -190,6 +195,59 @@ environment, no privilege change); `basalt-ledger` decides what you may
 read, exactly as when you call it by its own name.
 
 
+## Everyday questions
+
+`basalt answer` answers a short, fixed list of questions about this
+computer: the time, the date, the day of the week, the time zone, the
+battery (level and whether it charges), how long the computer has been
+on, free disk space (the system disk, and `/home` when it is its own
+file system), the network (the Wi-Fi name and whether it is online), the
+system's version and the processor and memory. It needs no model and no
+network, runs as any user, reads only (`/proc`, `/sys/class/power_supply`,
+`/etc/os-release`, `/etc/localtime`, statfs, and NetworkManager's own state
+through `nmcli general` and `nmcli device wifi list --rescan no`, which
+sends no packet), and answers in English or Brazilian Portuguese.
+
+The scope is strict. A request matches only when, once lower-cased,
+without accents and punctuation and without a few polite words around it
+("hey Basalt", "por favor", "você sabe"), it is one of the fixed phrasings
+of `internal/quick/match.go` as a whole. "What time is it?", "Que horas
+são?" and "tá carregando?" match; "what time is it in Tokyo", "que horas
+o jogo começa", "quanto é 2 mais 2" or "why is the disk full" do not, and
+keep their current path (the desktop's rules and model, `basalt ask`, the
+diagnoses). There is no arithmetic and no general knowledge; a new
+question is added as phrasings in both languages plus tests with
+paraphrases and with requests that must not match
+(`internal/quick/quick_test.go`).
+
+The matching lives in the assistant, so every front end gets the same
+answers: `basalt ask` tries it before the translator, and the desktop
+shell, whose command bar and voice both end in its Ask, calls `basalt
+answer` before anything else that would refuse the request.
+
+Interface for front ends:
+
+```
+basalt answer --json --lang LANG -- REQUEST
+```
+
+- `--lang` is the person's answer language (`en`, `pt_BR`, `pt-BR`; a
+  language without a catalog answers in English). Without it, the
+  process's locale decides.
+- `--` ends the options: everything after it is the request.
+- Output, one line of JSON, exit 0 whether it matched or not:
+  `{"matched":true,"intent":"time","text":"São 18:45.","spoken":"São
+  18:45.","lang":"pt_BR"}`, or `{"matched":false,"intent":"","text":"",
+  "spoken":"","lang":""}` when the request is not one of the questions.
+  `intent` is one of `time`, `date`, `weekday`, `timezone`, `battery`,
+  `uptime`, `disk_free`, `network`, `os_version`, `hardware`; `text` is
+  for the screen, `spoken` is a sentence for the voice without symbols
+  (percent and gigabytes written out). Exit 2 means a usage error.
+- Without `--json`: the answer, exit 0; no match, a line saying what is
+  answered here, exit 1.
+- It takes a few milliseconds (no daemon, no privilege); the network
+  answer waits at most 3 seconds for `nmcli`.
+
 ## Proposals are typed actions
 
 A proposal stores what is wrong, the evidence, the decisions behind it and
@@ -210,7 +268,9 @@ changes, with parameters that pass strict validators:
 | `snapshot.delete` | `snapper -c root delete N` |
 | `journal.vacuum` | `journalctl --vacuum-size=SIZE` |
 | `dnf.clean` | `dnf clean packages` |
-| `driver.install` | `dnf -y install basalt-nonfree-release`, `dnf config-manager setopt basalt-nonfree.enabled=1`, `dnf -y install --skip-unavailable nvidia-driver` (or `nvidia-driver-compute`) `kmod-nvidia-open-KERNEL`, `basalt-nvidia arm` (docs/nvidia.md) |
+| `driver.install` | `basalt __drivers check CHANNEL KERNEL VARIANT` (read only), `dnf -y install basalt-nonfree-release`, `dnf config-manager setopt CHANNEL.enabled=1`, `dnf -y install nvidia-driver` (or `nvidia-driver-compute`) `kmod-nvidia-open-KERNEL`, `basalt-nvidia arm` (docs/nvidia.md) |
+| `driver.remove` | `dnf -y remove nvidia-driver` (or `nvidia-driver-compute`) `basalt-nvidia 'kmod-nvidia-open*'`, `dnf config-manager setopt basalt-nonfree.enabled=0 basalt-nonfree-testing.enabled=0` (checked: the packages are gone, nouveau is no longer off) |
+| `mok.enroll` | `basalt-secureboot enroll-mok --yes --password-hash=HASH` (HASH: the SHA-512 crypt hash of a one-time password; mokutil --hash-file reads it; no snapshot: the request lives in a firmware variable until the next start; checked: the CA is in mokutil --list-new) |
 | `update.check` | `dnf makecache --refresh` (run by `basalt updates check` without a proposal) |
 | `update.install` | `dnf -y upgrade --downloadonly NEVRA...`, `dnf -y upgrade NEVRA...` (exactly the packages shown) |
 | `update.rollback` | `basalt-rollback --yes N` (N: the snapshot taken before an applied update.install) |
@@ -415,6 +475,47 @@ was ignored stays quiet for the dedup window (default 1 h); at most 20 new
 proposals per hour (excess is recorded as `suppress`). The journal position
 is kept per boot, so after a rollback (the state directory is part of the
 root) the daemon does not report old events again.
+
+Proposals that went stale. A problem can go away without `basalt
+apply`: fixed by hand, or a one-off that never came back. Every
+`recheck_interval` (default 10 minutes, and at start) the daemon looks at
+each pending proposal again (`internal/stale`):
+
+| Kind | Closed as resolved when |
+|---|---|
+| unit | the unit is active again (also checked every minute) |
+| SELinux | no denial of its group came for `selinux_quiet` (default 6 h) and its fix is in place: the port carries the type in the loaded policy (`seinfo --portcon`), the boolean has the value (`getsebool`) |
+| filed by `basalt` or through MCP | every change is a state that already holds (the same checks; the confined daemon checks SELinux ports and booleans only, so it never trips a denial of its own, and `basalt recheck ID` as root checks every state: file labels, channels, keyboard, accepted risks, login screen, sources) |
+| disk, unfinished transaction | as before: usage below the threshold, the post snapshot appeared |
+
+A pending proposal not seen again for `stale_after` (default 7 days)
+no longer applies: its status becomes `expired`, shown as "no longer
+applies". `last_seen` is updated on every sighting: a repeat of the
+event, the same proposal asked for again (command line, MCP), a unit
+that is still failed (once an hour). Each closing is an audit record
+(`resolve` or `expire`, with the reason and the checks), and the
+proposal keeps the reason in `extra.closed_because`. `basalt apply` (and
+the approval gate's executor) answers a closed proposal with "proposal ID
+no longer applies (REASON); nothing was changed". `basalt recheck ID
+[--json]` runs the same checks for one proposal and changes nothing.
+Snapshot rollbacks and deletes and the undo of an update keep their own
+identity and expiry rules and are never closed here.
+
+The pending list for the desktop. `basalt-assistantd` publishes the
+pending proposals in `/var/lib/basalt-assistant-reports/pending.json`,
+the same JSON as `basalt pending --json` in the system's language, so the
+desktop reads and watches it without a root session. It is written at
+start and whenever the list changes (the daemon looks at the proposal
+directory every 5 seconds, one stat; any change, also one made by `basalt
+apply` or `basalt ignore`, rewrites it), never otherwise; a new file of
+mode 0640 renamed over the old one (root:wheel, label
+`basalt_assistant_report_t`, like `snapshots.json`). One field is
+withheld: the SHA-512 crypt hash of a MOK enrollment's one-time password
+(`mok.enroll`'s `hash`, a hash of 8 digits is easy to reverse) reads
+`(withheld)` wherever it appears. Nothing else in a proposal is secret:
+the password itself is never stored, a license is referred to by its
+hash, file contents are never stored, the confirmation code is not part
+of the list, and report text is redacted when it is written.
 
 Each proposal is printed to the service's journal from a text template:
 what is wrong, the evidence, the decisions, the proposed change with its
@@ -648,7 +749,8 @@ backend = rules
 |---|---|
 | `basalt_status`, `basalt_why_unit`, `basalt_selinux_denials`, `basalt_disk`, `basalt_snapshots`, `basalt_snapshot_diff`, `basalt_pending`, `basalt_proposal`, `basalt_audit_tail` | read (annotated read-only) |
 | `basalt_drivers` | read (annotated read-only): the Additional drivers report |
-| `basalt_propose_unit_fix`, `basalt_propose_selinux_fix`, `basalt_propose_rollback`, `basalt_propose_disk_cleanup`, `basalt_propose_driver_install`, `basalt_propose_action` | store a proposal and return its id and commands |
+| `basalt_propose_unit_fix`, `basalt_propose_selinux_fix`, `basalt_propose_rollback`, `basalt_propose_disk_cleanup`, `basalt_propose_action` | store a proposal and return its id and commands |
+| `basalt_propose_driver_install` | stores nothing: says whether the NVIDIA driver can be installed and that the person starts it in Settings, Additional drivers (or with `sudo basalt drivers install nvidia`), where they read and accept the license; `basalt_propose_action` refuses `driver.install`, `driver.remove` and `mok.enroll` the same way: an agent never accepts the license, enrolls a key or starts the install |
 
 No tool executes a change. The confirmation code is never returned to the
 client, by any tool (`basalt_proposal` included): the person reads it from
@@ -662,6 +764,31 @@ for `basalt confirm`. Example client configuration:
 { "mcpServers": { "basalt": { "command": "sudo", "args": ["basalt-mcp"] } } }
 ```
 
+An administrator's MCP client may also start `basalt-mcp` without `sudo`
+(as its user). The read tools then answer from what an administrator may
+read without root:
+
+- unit state from systemd over the system bus (read-only questions; the
+  domain may not start, stop or change a unit);
+- the snapshot list from `/var/lib/basalt-assistant-reports/snapshots.json`,
+  which `basalt-assistantd` writes at start and whenever the list changes
+  (`/.snapshots` itself stays root's: opening it would expose every old
+  root file system);
+- the Additional drivers report from
+  `/var/lib/basalt-assistant-reports/drivers.json`, the copy `basalt
+  drivers refresh` writes next to root's own (without the license text).
+- the pending proposals from
+  `/var/lib/basalt-assistant-reports/pending.json` (see Event engine).
+
+That directory is mode 2750 root:wheel: administrators read it, other
+accounts do not. What still needs root is said so, never answered as a
+negative: `basalt_pending`, `basalt_proposal` and `basalt_audit_tail`
+return "could not read" (the proposals and the audit log are root's),
+`basalt_status` lists the parts it could not read in `not_read`, and an
+account that cannot read the system journal gets "could not read the
+denials" instead of "no denials". The server looks commands up in
+`/usr/sbin:/usr/bin` only, never in the client's `PATH`.
+
 ## Confinement
 
 SELinux module `basalt_assistant` (package `basalt-assistant-selinux`):
@@ -672,8 +799,15 @@ SELinux module `basalt_assistant` (package `basalt-assistant-selinux`):
 - It may read what diagnosis needs: the journal (running `journalctl` in
   its own domain), unit state through systemd, SELinux policy and file
   contexts (`sesearch`, `seinfo`, `matchpathcon`, `getsebool`), snapshot
-  metadata under `/.snapshots`, file attributes, statfs, socket lists.
+  metadata under `/.snapshots`, file attributes (device nodes included,
+  attributes only), statfs, socket lists, user and group names (also
+  through systemd-userdbd and systemd-homed).
+- Run without root, it asks systemd over the system bus; it may reach the
+  bus and systemd only, and systemd's own checks allow it unit and manager
+  status, nothing else.
 - It may write only `/var/lib/basalt-assistant` (`basalt_assistant_var_lib_t`),
+  the administrators' reports in `/var/lib/basalt-assistant-reports`
+  (`basalt_assistant_report_t`),
   append to (not write) `/var/log/basalt-assistant` (`basalt_assistant_log_t`),
   and send to journald. It has no transitions out of its domain.
 - Probes that need more are skipped in the daemon and the MCP server and
@@ -795,6 +929,13 @@ scenarios on a lab VM: broken nginx config (the daemon's hint, confirmed
 as root), a config checker that must leave no file behind, a log
 directory moved from `/root` (hidden denial), nginx on an unlabeled port,
 a package whose `%post` fails, a disk filled by a file only a snapshot
-holds, the confinement probe and the MCP server. `make assistant-test` runs the unit tests (fixtures of
+holds, the confinement probe and the MCP server.
+`scripts/lab/assistant-reads-test.sh` runs every read tool of `basalt-mcp`
+(and `basalt status` and `basalt snapshots`) as root, as an administrator
+without root whose home holds symlinks and whose `PATH` starts there, and
+as an account outside wheel; it fails on any denial of
+`basalt_assistant_t` during the calls and on any answer that differs from
+what root sees or reads as a negative when the part was not read.
+`make assistant-test` runs the unit tests (fixtures of
 real journal, AVC, sesearch, seinfo, btrfs and snapper output) in a Fedora
 container. Results: [milestone-2a-report.md](milestone-2a-report.md).

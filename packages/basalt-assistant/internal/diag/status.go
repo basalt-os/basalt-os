@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/decide"
+	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/runner"
 	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/selinux"
 )
 
@@ -42,16 +43,58 @@ type Status struct {
 	DiskPct     float64   `json:"disk_pct"`
 	Snapshots   int       `json:"snapshots"`
 	// SnapshotsUnreadable: the snapshot list could not be read (a normal
-	// user cannot list /.snapshots); Snapshots is then not a count.
-	SnapshotsUnreadable bool     `json:"snapshots_unreadable,omitempty"`
-	SnapshotsOff        string   `json:"snapshots_off,omitempty"`
-	LastSnapshot        string   `json:"last_snapshot"`
-	OrphanPre           []int    `json:"unfinished_transactions,omitempty"`
-	RollbackState       string   `json:"rollback_state"`
-	Daemon              string   `json:"daemon"`
-	Pending             int      `json:"pending"`
-	Problems            []string `json:"problems"`
+	// user cannot list /.snapshots and the list basalt-assistantd
+	// publishes was not readable either); Snapshots is then not a count.
+	SnapshotsUnreadable bool `json:"snapshots_unreadable,omitempty"`
+	// SnapshotsSource is where the list came from when it was not read
+	// from /.snapshots (the list basalt-assistantd published, and when).
+	SnapshotsSource string   `json:"snapshots_source,omitempty"`
+	SnapshotsOff    string   `json:"snapshots_off,omitempty"`
+	LastSnapshot    string   `json:"last_snapshot"`
+	OrphanPre       []int    `json:"unfinished_transactions,omitempty"`
+	RollbackState   string   `json:"rollback_state"`
+	Daemon          string   `json:"daemon"`
+	Pending         int      `json:"pending"`
+	Problems        []string `json:"problems"`
+	// NotRead lists what this process could not read, and why (a denied
+	// query, a file only root may read). A part named here is unknown, not
+	// healthy: an empty FailedUnits with "failed services" in NotRead says
+	// nothing about the services.
+	NotRead []string `json:"not_read,omitempty"`
 }
+
+// Unknown says whether a part of the status could not be read.
+func (s Status) Unknown(part string) bool {
+	for _, n := range s.NotRead {
+		if strings.HasPrefix(n, part+": ") {
+			return true
+		}
+	}
+	return false
+}
+
+// Parts of the status that NotRead names.
+const (
+	PartFailedUnits = "failed services"
+	PartDenials     = "SELinux denials"
+	PartSnapshots   = "snapshots"
+	PartDaemon      = "assistant service"
+	PartPending     = "proposals"
+)
+
+// SetPendingUnread records that the proposals could not be read: Pending
+// is then not a count.
+func (s *Status) SetPendingUnread(err error) {
+	s.NotRead = append(s.NotRead, PartPending+": "+err.Error())
+}
+
+func (s *Status) notRead(part, why string) {
+	s.NotRead = append(s.NotRead, part+": "+why)
+}
+
+// unitStates are the answers of systemctl is-active.
+var unitStates = map[string]bool{"active": true, "inactive": true, "failed": true, "activating": true,
+	"deactivating": true, "reloading": true, "maintenance": true, "refreshing": true}
 
 // GetStatus collects the summary (read-only, no root needed for most).
 func (e *Env) GetStatus(ctx context.Context, pending int) Status {
@@ -60,16 +103,21 @@ func (e *Env) GetStatus(ctx context.Context, pending int) Status {
 	if s.SELinux != "Enforcing" {
 		s.Problems = append(s.Problems, "SELinux is "+orDash(s.SELinux)+", not Enforcing, so it is not protecting the system")
 	}
+	// A query that did not run (no access to systemd, a timeout) must never
+	// read as a list: its error text is not a unit name.
 	res := e.R.Read(ctx, "systemctl", "list-units", "--failed", "--plain", "--no-legend", "--no-pager")
-	for _, l := range strings.Split(res.Out, "\n") {
-		if f := strings.Fields(l); len(f) > 0 {
-			s.FailedUnits = append(s.FailedUnits, f[0])
-		}
+	if why := runner.Failure(res); why != "" {
+		s.notRead(PartFailedUnits, "systemctl list-units: "+why)
+	} else {
+		s.FailedUnits = ParseFailedUnits(res.Out)
 	}
 	if len(s.FailedUnits) > 0 {
 		for _, u := range s.FailedUnits {
 			s.Problems = append(s.Problems, u+" has failed. See why: basalt why "+u)
 		}
+	}
+	if why := e.JournalUnreadable(); why != "" {
+		s.notRead(PartDenials, why)
 	}
 	s.Denials24h = len(e.CollectAVCs(ctx, e.now().Add(-24*time.Hour)))
 	if s.Denials24h > 0 {
@@ -81,10 +129,12 @@ func (e *Env) GetStatus(ctx context.Context, pending int) Status {
 			s.Problems = append(s.Problems, fmt.Sprintf("The root file system is %.0f %% full. See what uses it: basalt disk", s.DiskPct))
 		}
 	}
-	snaps := e.Snapshots(ctx)
-	s.Snapshots = len(snaps)
-	if len(snaps) == 0 && e.CanList != nil && e.SnapshotDir != "" && !e.CanList(e.SnapshotDir) {
+	view := e.SnapshotsView(ctx)
+	snaps := view.Snapshots
+	s.Snapshots, s.SnapshotsSource = len(snaps), view.Source
+	if view.Unread != "" {
 		s.SnapshotsUnreadable = true
+		s.notRead(PartSnapshots, view.Unread)
 	}
 	if len(snaps) > 0 {
 		last := snaps[len(snaps)-1]
@@ -109,11 +159,36 @@ func (e *Env) GetStatus(ctx context.Context, pending int) Status {
 			s.Problems = append(s.Problems, "A rollback is waiting: it takes effect at the next boot")
 		}
 	}
-	s.Daemon = strings.TrimSpace(e.R.Read(ctx, "systemctl", "is-active", "basalt-assistantd.service").Out)
+	// is-active exits non-zero for every state but active: only its answer
+	// tells a state from a failed query.
+	d := e.R.Read(ctx, "systemctl", "is-active", "basalt-assistantd.service")
+	if st := strings.TrimSpace(d.Out); d.Err == nil && unitStates[st] {
+		s.Daemon = st
+	} else {
+		s.Daemon = "unknown"
+		why := runner.Failure(d)
+		if why == "" {
+			why = "unexpected answer " + strconv.Quote(firstLine(d.Out))
+		}
+		s.notRead(PartDaemon, "systemctl is-active: "+why)
+	}
 	if pending > 0 {
 		s.Problems = append(s.Problems, fmt.Sprintf("%s waiting for your decision. See: basalt pending", plural(pending, "proposal is", "proposals are")))
 	}
 	return s
+}
+
+// ParseFailedUnits reads `systemctl list-units --failed --plain
+// --no-legend`: the first field of each line that names a unit.
+func ParseFailedUnits(out string) []string {
+	var units []string
+	for _, l := range strings.Split(out, "\n") {
+		f := strings.Fields(l)
+		if len(f) > 0 && strings.Contains(f[0], ".") {
+			units = append(units, f[0])
+		}
+	}
+	return units
 }
 
 // rollbackPending compares the default btrfs subvolume (the root used at

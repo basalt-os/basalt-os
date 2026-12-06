@@ -12,7 +12,7 @@
 
 Name:           basalt-security
 Version:        0.1.0
-Release:        3%{?dist}
+Release:        4%{?dist}
 Summary:        TPM2 unlock and Secure Boot helpers for Basalt OS
 License:        Apache-2.0
 URL:            https://github.com/basalt-os/basalt-os
@@ -92,6 +92,12 @@ install -d licenses && install -pm 0644 LICENSE licenses/
 %{_prefix}/lib/basalt/module-keys/basalt-module-signing.der
 
 %changelog
+* Fri Dec 04 2026 Basalt OS project <noreply@basalt-os.org> - 0.1.0-4
+- basalt-secureboot enroll-mok --password-hash=HASH: the one-time
+  password as its SHA-512 crypt hash (the system assistant's mok.enroll).
+  A request for the Basalt module CA still waiting for its confirmation is
+  replaced; one that also holds another key is refused, never dropped.
+
 * Sun Oct 04 2026 Basalt OS project <noreply@basalt-os.org> - 0.1.0-3
 - Ship the OpenBasalt kernel module CA and module signing certificate
   instead of placeholders.

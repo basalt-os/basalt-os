@@ -14,6 +14,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -29,6 +30,10 @@ const MutationGrace = 10 * time.Second
 type Command struct {
 	Argv        []string `json:"argv"`
 	Description string   `json:"description,omitempty"`
+	// Step names what the command is for, whatever its position among the
+	// action's commands ("guard", "rollback", "delete", ...): the desktop
+	// words each step by it. "" when the action does not name its steps.
+	Step string `json:"step,omitempty"`
 	// AfterRecord: run only once the apply's result is recorded (a
 	// restart that ends the apply itself). Shown like any other command.
 	AfterRecord bool `json:"-"`
@@ -49,6 +54,43 @@ type Result struct {
 
 // OK reports a clean zero exit.
 func (r Result) OK() bool { return r.Err == nil && r.Code == 0 }
+
+// SystemPath is the command search path of the confined programs (the
+// event engine and the MCP server). They never look a command up in the
+// PATH they were started with: an MCP client passes its user's PATH, whose
+// directories (often symlinks in a home directory) the assistant's domain
+// may not read, and a command found there would not be the system's.
+const SystemPath = "/usr/sbin:/usr/bin"
+
+// UseSystemPath makes SystemPath this process's PATH, and so the PATH of
+// every command it runs.
+func UseSystemPath() { _ = os.Setenv("PATH", SystemPath) }
+
+// Failure says why a read could not be done, or "" when it ran: the
+// command was missing, timed out or ended with a non-zero code. Callers
+// that read a command whose non-zero exit is an answer (systemctl
+// is-active) check the code themselves.
+func Failure(r Result) string {
+	switch {
+	case r.Err != nil && r.Out != "":
+		return r.Err.Error() + ": " + firstLine(r.Out)
+	case r.Err != nil:
+		return r.Err.Error()
+	case r.Code != 0 && strings.TrimSpace(r.Out) != "":
+		return firstLine(r.Out)
+	case r.Code != 0:
+		return "exit status " + strconv.Itoa(r.Code)
+	}
+	return ""
+}
+
+func firstLine(s string) string {
+	s = strings.TrimSpace(s)
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		return strings.TrimSpace(s[:i])
+	}
+	return s
+}
 
 // ErrNotFound reports a missing binary.
 var ErrNotFound = errors.New("command not found")

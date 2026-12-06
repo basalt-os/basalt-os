@@ -17,11 +17,17 @@
 # Whisper models named .en understand English only; the others
 # (ggml-base, ggml-small, their q5_1 quantizations, large-v3-turbo) are
 # multilingual: a person's speech language other than English needs one.
-# No Piper voice for another language is listed: at the pinned revision
-# every Portuguese voice (pt_BR cadu, faber, jeff; pt_PT tugão) is
+# Portuguese: until November 2026 every Portuguese Piper voice was
 # fine-tuned from "lessac", or from "ryan" (CC BY-NC-SA data) with CC BY
-# data of its own (pt_BR edresson). Answers in those languages are shown
-# and not spoken.
+# data of its own (pt_BR edresson). Revision 0e65c26 (2026-12-04) has
+# pt_BR cadu and jeff retrained (2026-11-09) from the "rdh" base model,
+# which was trained from scratch on a CC0 dataset (r-dh/dutch-vl-tts,
+# CC0-1.0, Common Voice sentences), on the CC0 datasets of
+# OHF-Voice/voice-datasets: CC0 data all the way, listed as cc0-data.
+# pt_BR faber and pt_PT tugão are now fine-tuned from hifi_tts_92 (Hi-Fi
+# TTS, CC BY 4.0: attribution required) and stay out of the manifest; a
+# person can add them for themselves from Settings, Voice, with their
+# license shown first. Other languages: the same, from the catalog.
 # A Piper voice is two entries: the model (.onnx) and its settings (.json).
 ggml-tiny.en            921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f  77704715   MIT  https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-tiny.en.bin
 ggml-base.en            a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002  147964211  MIT  https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.en.bin
@@ -44,3 +50,7 @@ en_US-norman-medium     b9739443232a80a59c7d18810dd856899bf16a7964725f5ab81ea49b
 en_US-norman-medium.json  6c2db7f558a4a8deb9fe822583c1c5105f6c4e834dd0f9de8ad17a888ee9fe1d  4968  public-domain-data  https://huggingface.co/rhasspy/piper-voices/resolve/c10ece1aade47bb51c153c893d14e5bf8e5b7117/en/en_US/norman/medium/en_US-norman-medium.onnx.json
 en_US-john-medium       789c6c875726e627ddee93d51d8727859abe9c091c3d141591f4b83c2072e988  63531379   public-domain-data  https://huggingface.co/rhasspy/piper-voices/resolve/c10ece1aade47bb51c153c893d14e5bf8e5b7117/en/en_US/john/medium/en_US-john-medium.onnx
 en_US-john-medium.json  af60f177b6b550f3d7a302720c0fb89e7f94a82b5dca464775ef63b1c69ba09a  4965  public-domain-data  https://huggingface.co/rhasspy/piper-voices/resolve/c10ece1aade47bb51c153c893d14e5bf8e5b7117/en/en_US/john/medium/en_US-john-medium.onnx.json
+pt_BR-cadu-medium  d5a662e3f606d5a49dd29ba9ce90c304ae45dd9543f8b0c773bcb0de282499de  63221984  cc0-data  https://huggingface.co/rhasspy/piper-voices/resolve/0e65c26a78e9a841beb05f417d0240aca74d38cb/pt/pt_BR/cadu/medium/pt_BR-cadu-medium.onnx
+pt_BR-cadu-medium.json  28c27ae86debf5e304176c5be533bbb3a483e456f42272eeb7dbfede48dae741  6256  cc0-data  https://huggingface.co/rhasspy/piper-voices/resolve/0e65c26a78e9a841beb05f417d0240aca74d38cb/pt/pt_BR/cadu/medium/pt_BR-cadu-medium.onnx.json
+pt_BR-jeff-medium  82ddcdb01a0342f078bd89ce2815eda27185818d15e15f06fb9a72ac3bce94e1  63221984  cc0-data  https://huggingface.co/rhasspy/piper-voices/resolve/0e65c26a78e9a841beb05f417d0240aca74d38cb/pt/pt_BR/jeff/medium/pt_BR-jeff-medium.onnx
+pt_BR-jeff-medium.json  8dc6e33760a02bc217ae83f8a8ede973c08b0e46c240f48f7f9fb9f0dbe45e0b  6256  cc0-data  https://huggingface.co/rhasspy/piper-voices/resolve/0e65c26a78e9a841beb05f417d0240aca74d38cb/pt/pt_BR/jeff/medium/pt_BR-jeff-medium.onnx.json

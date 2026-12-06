@@ -10,7 +10,7 @@
 
 Name:           basalt-agent
 Version:        0.4.1
-Release:        2%{?dist}
+Release:        3%{?dist}
 Summary:        Run AI coding agents confined by SELinux (container or native)
 License:        Apache-2.0
 URL:            https://github.com/basalt-os/basalt-os
@@ -24,6 +24,8 @@ BuildRequires:  systemd-rpm-macros
 BuildRequires:  selinux-policy-devel
 BuildRequires:  make
 BuildRequires:  bzip2
+# %%check validates the AppStream metadata.
+BuildRequires:  appstream
 
 Requires:       podman
 Requires:       nftables
@@ -91,10 +93,17 @@ bzip2 -9 selinux/basalt_agent_base.pp selinux/basalt_agent.pp
 %check
 export GOFLAGS="-mod=mod" GOTOOLCHAIN=local GOPROXY=off
 go test ./...
+appstreamcli validate --no-net %{buildroot}%{_metainfodir}/org.basalt_os.Agent.metainfo.xml
 
 %install
 # The launcher in PATH; the role helpers in libexec (own SELinux types).
 install -Dpm 0755 bin/basalt-agent-launcher %{buildroot}%{_bindir}/basalt-agent
+# AppStream metadata for software centers (docs/appstream.md): this
+# version, dated by SOURCE_DATE_EPOCH (the newest changelog entry).
+appstream_date=$(date -u -d "@${SOURCE_DATE_EPOCH:-$(date +%%s)}" +%%Y-%%m-%%d)
+install -d %{buildroot}%{_metainfodir}
+sed -e "s/@VERSION@/%{version}/" -e "s/@DATE@/$appstream_date/" dist/org.basalt_os.Agent.metainfo.xml.in \
+    >%{buildroot}%{_metainfodir}/org.basalt_os.Agent.metainfo.xml
 for n in exec proxy grant; do
     install -Dpm 0755 bin/basalt-agent-$n %{buildroot}%{_libexecdir}/basalt-agent/basalt-agent-$n
 done
@@ -154,6 +163,7 @@ fi
 %files
 %license licenses/LICENSE
 %{_bindir}/basalt-agent
+%{_metainfodir}/org.basalt_os.Agent.metainfo.xml
 %dir %{_libexecdir}/basalt-agent
 %{_libexecdir}/basalt-agent/basalt-agent-exec
 %{_libexecdir}/basalt-agent/basalt-agent-proxy
@@ -179,6 +189,10 @@ fi
 %{_datadir}/selinux/devel/include/distributed/basalt_agent.if
 
 %changelog
+* Fri Dec 04 2026 Basalt OS project <noreply@basalt-os.org> - 0.4.1-3
+- AppStream metadata (org.basalt_os.Agent.metainfo.xml), so software
+  centers describe the confined agent sessions.
+
 * Mon Nov 16 2026 Basalt OS project <noreply@basalt-os.org> - 0.4.1-2
 - Built with the official Go 1.27.4 (checksum pinned) instead of Fedora's
   golang 1.26, which has standard library vulnerabilities on reachable

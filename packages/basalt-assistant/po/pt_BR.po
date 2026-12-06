@@ -1533,8 +1533,8 @@ msgstr "remover os pacotes guardados em cache"
 
 #: internal/explain/prose.go:576
 #, c-format
-msgid "turn on the basalt-nonfree repository, install the NVIDIA driver with the signed kernel module for kernel %s and turn nouveau off from the next start"
-msgstr "ligar o repositório basalt-nonfree, instalar o driver NVIDIA com o módulo do kernel assinado para o kernel %s e desligar o nouveau a partir da próxima inicialização"
+msgid "turn on the %s repository, install the NVIDIA driver with the signed kernel module for kernel %s and turn nouveau off from the next start"
+msgstr "ligar o repositório %s, instalar o driver NVIDIA com o módulo do kernel assinado para o kernel %s e desligar o nouveau a partir da próxima inicialização"
 
 #: internal/explain/prose.go:578
 msgid "download the newest list of packages"
@@ -2508,3 +2508,420 @@ msgstr "desligar o %s como tela de login"
 
 msgid "make %s the login screen from the next start"
 msgstr "fazer do %s a tela de login a partir do próximo início"
+
+#, c-format
+msgid "From: %s (%s)"
+msgstr "De: %s (%s)"
+
+#, c-format
+msgid "The NVIDIA driver %s for %s cannot be installed now."
+msgstr "O driver NVIDIA %s para %s não pode ser instalado agora."
+
+#, c-format
+msgid "the %s repository is on"
+msgstr "o repositório %s está ligado"
+
+#, c-format
+msgid "turn the %s repository on"
+msgstr "ligar o repositório %s"
+
+#, c-format
+msgid "check that the %s repository answers and has %s and the module for kernel %s (nothing changes)"
+msgstr "verificar que o repositório %s responde e tem %s e o módulo para o kernel %s (nada muda)"
+
+#, c-format
+msgid "One-time password: %s"
+msgstr "Senha de uso único: %s"
+
+msgid "Write it down now: it is not stored and is shown only this once. Apply the proposal below, restart, and type it on the blue MokManager screen (Enroll MOK, Continue, Yes, the password, Reboot)."
+msgstr "Anote agora: ela não é guardada e aparece só desta vez. Aplique a proposta abaixo, reinicie e digite a senha na tela azul do MokManager (Enroll MOK, Continue, Yes, a senha, Reboot)."
+
+msgid "No driver change is being applied."
+msgstr "Nenhuma mudança de driver está sendo aplicada."
+
+#, c-format
+msgid "The NVIDIA driver %s is removed, and nouveau drives the GPU again."
+msgstr "O driver NVIDIA %s é removido, e o nouveau volta a controlar a GPU."
+
+msgid "Restart the computer after applying it. A snapshot is taken first, so the change can be undone."
+msgstr "Reinicie o computador depois de aplicar. Um snapshot é feito antes, então a mudança pode ser desfeita."
+
+msgid "Secure Boot is on and the Basalt kernel module CA is not enrolled, so the kernel refuses the kernel modules Basalt OS signs, such as NVIDIA's."
+msgstr "O Secure Boot está ligado e a CA de módulos do kernel do Basalt não está registrada, então o kernel recusa os módulos que o Basalt OS assina, como o da NVIDIA."
+
+msgid "Enrolling it takes one confirmation at the computer: at the next start a blue screen (MokManager) asks for the one-time password shown when you asked for this."
+msgstr "Registrá-la pede uma confirmação no próprio computador: na próxima inicialização uma tela azul (MokManager) pede a senha de uso único mostrada quando você pediu isto."
+
+msgid "Restart after applying it. On the blue screen press a key within 10 seconds, then choose Enroll MOK, Continue, Yes, type the one-time password and choose Reboot."
+msgstr "Reinicie depois de aplicar. Na tela azul aperte uma tecla em até 10 segundos e escolha Enroll MOK, Continue, Yes, digite a senha de uso único e escolha Reboot."
+
+msgid "remove the NVIDIA driver and its kernel modules, turn the basalt-nonfree channels off and use nouveau again from the next start"
+msgstr "remover o driver NVIDIA e seus módulos do kernel, desligar os canais basalt-nonfree e voltar a usar o nouveau a partir da próxima inicialização"
+
+msgid "ask the firmware to enroll the Basalt kernel module CA, confirmed with a one-time password on the MokManager screen at the next start"
+msgstr "pedir ao firmware que registre a CA de módulos do kernel do Basalt, confirmada com uma senha de uso único na tela do MokManager na próxima inicialização"
+
+msgid "the NVIDIA driver is removed; nouveau drives the GPU again from the next start"
+msgstr "o driver NVIDIA é removido; o nouveau volta a controlar a GPU a partir da próxima inicialização"
+
+msgid "the firmware learns one more key it trusts for kernel modules, once you confirm it on the MokManager screen at the next start"
+msgstr "o firmware passa a confiar em mais uma chave para módulos do kernel, depois que você confirmar na tela do MokManager na próxima inicialização"
+
+#, c-format
+msgid "%s is not installed"
+msgstr "%s não está instalado"
+
+msgid "nouveau is used again from the next start"
+msgstr "o nouveau volta a ser usado a partir da próxima inicialização"
+
+msgid "the Basalt kernel module CA waits for its confirmation at the next start"
+msgstr "a CA de módulos do kernel do Basalt aguarda a confirmação na próxima inicialização"
+
+#, c-format
+msgid "remove the NVIDIA driver %s"
+msgstr "remover o driver NVIDIA %s"
+
+msgid "enroll the Basalt kernel module CA for Secure Boot"
+msgstr "registrar a CA de módulos do kernel do Basalt para o Secure Boot"
+
+#, c-format
+msgid "remove %s, basalt-nvidia and the NVIDIA kernel modules (nouveau is used again from the next start)"
+msgstr "remover %s, basalt-nvidia e os módulos do kernel da NVIDIA (o nouveau volta a ser usado a partir da próxima inicialização)"
+
+msgid "turn the basalt-nonfree channels off"
+msgstr "desligar os canais basalt-nonfree"
+
+msgid "ask shim to enroll the Basalt kernel module CA at the next start: the MokManager screen asks to confirm it with the one-time password"
+msgstr "pedir ao shim que registre a CA de módulos do kernel do Basalt na próxima inicialização: a tela do MokManager pede a confirmação com a senha de uso único"
+
+msgid "Check code: %s (the approval shows the same code)"
+msgstr "Código de conferência: %s (a aprovação mostra o mesmo código)"
+
+msgid "could not be read here (sudo basalt status)"
+msgstr "não foi possível ler daqui (sudo basalt status)"
+
+msgid "background service %s, proposals readable by root only (sudo basalt pending)"
+msgstr "serviço em segundo plano %s, propostas legíveis só pelo root (sudo basalt pending)"
+
+msgid "delete snapshot %d"
+msgstr "apagar o snapshot %d"
+
+msgid "delete %d snapshots (%s)"
+msgstr "apagar %d snapshots (%s)"
+
+msgid "clean up %d old snapshots"
+msgstr "limpar %d snapshots antigos"
+
+msgid "take a snapshot of the system now: %s"
+msgstr "tirar um snapshot do sistema agora: %s"
+
+msgid "a new snapshot holds space as the system changes after it; delete it when it is no longer needed"
+msgstr "um snapshot novo ocupa espaço à medida que o sistema muda depois dele; apague-o quando não for mais necessário"
+
+msgid "no extra snapshot: taking one is the change itself"
+msgstr "sem snapshot extra: tirar um é a própria mudança"
+
+msgid "Warning: %s: %s"
+msgstr "Aviso: %s: %s"
+
+msgid "AM"
+msgstr "AM"
+
+msgid "PM"
+msgstr "PM"
+
+msgid "{h12}:{mm} {ampm}"
+msgstr "{hh24}:{mm}"
+
+#, c-format
+msgid "It is %s."
+msgid_plural "It is %s."
+msgstr[0] "É %s."
+msgstr[1] "São %s."
+
+#, c-format
+msgid "Today is %s."
+msgstr "Hoje é %s."
+
+msgid "{weekday}, {month} {day}, {year}"
+msgstr "{weekday}, {day} de {month} de {year}"
+
+msgid "Sunday"
+msgstr "domingo"
+
+msgid "Monday"
+msgstr "segunda-feira"
+
+msgid "Tuesday"
+msgstr "terça-feira"
+
+msgid "Wednesday"
+msgstr "quarta-feira"
+
+msgid "Thursday"
+msgstr "quinta-feira"
+
+msgid "Friday"
+msgstr "sexta-feira"
+
+msgid "Saturday"
+msgstr "sábado"
+
+msgid "January"
+msgstr "janeiro"
+
+msgid "February"
+msgstr "fevereiro"
+
+msgid "March"
+msgstr "março"
+
+msgid "April"
+msgstr "abril"
+
+msgid "May"
+msgstr "maio"
+
+msgid "June"
+msgstr "junho"
+
+msgid "July"
+msgstr "julho"
+
+msgid "August"
+msgstr "agosto"
+
+msgid "September"
+msgstr "setembro"
+
+msgid "October"
+msgstr "outubro"
+
+msgid "November"
+msgstr "novembro"
+
+msgid "December"
+msgstr "dezembro"
+
+msgid "plus"
+msgstr "mais"
+
+msgid "minus"
+msgstr "menos"
+
+msgid "UTC"
+msgstr "UTC"
+
+#, c-format
+msgid "UTC %s %d hour"
+msgid_plural "UTC %s %d hours"
+msgstr[0] "UTC %s %d hora"
+msgstr[1] "UTC %s %d horas"
+
+#, c-format
+msgid "Your time zone is %s."
+msgstr "Seu fuso horário é %s."
+
+#, c-format
+msgid "Your time zone is %s (%s)."
+msgstr "Seu fuso horário é %s (%s)."
+
+#, c-format
+msgid "Your time zone is %s, %s."
+msgstr "Seu fuso horário é %s, %s."
+
+#, c-format
+msgid "%d%%"
+msgstr "%d%%"
+
+#, c-format
+msgid "%d percent"
+msgstr "%d por cento"
+
+msgid "This computer has no battery: it runs on mains power."
+msgstr "Este computador não tem bateria: funciona ligado na tomada."
+
+msgid "This computer has no battery."
+msgstr "Este computador não tem bateria."
+
+#, c-format
+msgid "The battery is at %s and charging."
+msgstr "A bateria está em %s e carregando."
+
+#, c-format
+msgid "The battery is full (%s)."
+msgstr "A bateria está cheia (%s)."
+
+msgid "The battery is full."
+msgstr "A bateria está cheia."
+
+#, c-format
+msgid "The battery is at %s, plugged in but not charging."
+msgstr "A bateria está em %s, na tomada mas sem carregar."
+
+#, c-format
+msgid "The battery is at %s, running on battery."
+msgstr "A bateria está em %s, funcionando na bateria."
+
+#, c-format
+msgid "The battery is at %s."
+msgstr "A bateria está em %s."
+
+#, c-format
+msgid "%d day"
+msgid_plural "%d days"
+msgstr[0] "%d dia"
+msgstr[1] "%d dias"
+
+msgid "less than a minute"
+msgstr "menos de um minuto"
+
+msgid "I could not read how long the computer has been on."
+msgstr "Não consegui ler há quanto tempo o computador está ligado."
+
+#, c-format
+msgid "The computer was started %s ago."
+msgstr "O computador foi ligado há %s."
+
+msgid "{whole}.{fraction}"
+msgstr "{whole},{fraction}"
+
+#, c-format
+msgid "%s GB"
+msgstr "%s GB"
+
+#, c-format
+msgid "%s gigabytes"
+msgstr "%s gigabytes"
+
+#, c-format
+msgid "%s MB"
+msgstr "%s MB"
+
+#, c-format
+msgid "%s megabytes"
+msgstr "%s megabytes"
+
+msgid "I could not read the free space of the system disk."
+msgstr "Não consegui ler o espaço livre do disco do sistema."
+
+#, c-format
+msgid "%s free of %s on the system disk."
+msgstr "%s livres de %s no disco do sistema."
+
+#, c-format
+msgid "%s free of %s."
+msgstr "%s livres de %s."
+
+#, c-format
+msgid "Personal files (/home): %s free of %s."
+msgstr "Arquivos pessoais (/home): %s livres de %s."
+
+msgid "I could not ask NetworkManager about the network."
+msgstr "Não consegui perguntar ao NetworkManager sobre a rede."
+
+#, c-format
+msgid "You are on the Wi-Fi network %s, but it asks you to sign in on a web page before the internet works."
+msgstr "Você está na rede Wi-Fi %s, mas ela pede para entrar em uma página da web antes de a internet funcionar."
+
+msgid "The network asks you to sign in on a web page before the internet works."
+msgstr "A rede pede para entrar em uma página da web antes de a internet funcionar."
+
+#, c-format
+msgid "You are online, on the Wi-Fi network %s."
+msgstr "Você está online, na rede Wi-Fi %s."
+
+msgid "You are online, on a wired or mobile connection."
+msgstr "Você está online, por cabo ou rede móvel."
+
+#, c-format
+msgid "You are on the Wi-Fi network %s, but the internet cannot be reached."
+msgstr "Você está na rede Wi-Fi %s, mas a internet não responde."
+
+msgid "You are on a network, but the internet cannot be reached."
+msgstr "Você está em uma rede, mas a internet não responde."
+
+msgid "Networking is off."
+msgstr "A rede está desligada."
+
+msgid "You are offline: no network is connected."
+msgstr "Você está offline: nenhuma rede conectada."
+
+msgid "The computer is connecting to a network."
+msgstr "O computador está se conectando a uma rede."
+
+msgid "I could not tell whether you are online."
+msgstr "Não consegui saber se você está online."
+
+msgid "I could not read the system's version."
+msgstr "Não consegui ler a versão do sistema."
+
+msgid "desktop edition"
+msgstr "edição desktop"
+
+msgid "server edition"
+msgstr "edição servidor"
+
+#, c-format
+msgid "%s, %s"
+msgstr "%s, %s"
+
+#, c-format
+msgid "This is %s, Linux kernel %s."
+msgstr "Este é o %s, kernel Linux %s."
+
+#, c-format
+msgid "This is %s."
+msgstr "Este é o %s."
+
+#, c-format
+msgid "Processor: %s, %d thread."
+msgid_plural "Processor: %s, %d threads."
+msgstr[0] "Processador: %s, %d thread."
+msgstr[1] "Processador: %s, %d threads."
+
+#, c-format
+msgid "The processor is %s, with %d thread."
+msgid_plural "The processor is %s, with %d threads."
+msgstr[0] "O processador é %s, com %d thread."
+msgstr[1] "O processador é %s, com %d threads."
+
+#, c-format
+msgid "Memory: %s in use of %s."
+msgstr "Memória: %s em uso de %s."
+
+#, c-format
+msgid "%s of memory in use, of %s."
+msgstr "%s de memória em uso, de %s."
+
+msgid "I could not read the processor and memory."
+msgstr "Não consegui ler o processador e a memória."
+
+msgid "That is not one of the questions answered here: the time, the date, the day of the week, the time zone, the battery, how long the computer has been on, free disk space, the network, the system's version, the processor and memory."
+msgstr "Essa não é uma das perguntas respondidas aqui: as horas, a data, o dia da semana, o fuso horário, a bateria, há quanto tempo o computador está ligado, o espaço livre em disco, a rede, a versão do sistema, o processador e a memória."
+
+#, c-format
+msgid "%s is resolved: %s. The assistant closes it on its next round."
+msgstr "%s está resolvida: %s. O assistente a fecha na próxima verificação."
+
+#, c-format
+msgid "%s no longer applies: %s. The assistant closes it on its next round."
+msgstr "%s não se aplica mais: %s. O assistente a fecha na próxima verificação."
+
+#, c-format
+msgid "%s is a snapshot rollback or delete: it expires on its own."
+msgstr "%s é uma restauração ou exclusão de snapshot: ela expira sozinha."
+
+#, c-format
+msgid "%s is not pending (%s)."
+msgstr "%s não está pendente (%s)."
+
+#, c-format
+msgid "%s still applies."
+msgstr "%s ainda se aplica."
+
+msgid "no longer applies"
+msgstr "não se aplica mais"
+
+msgid "No longer applies"
+msgstr "Não se aplica mais"
