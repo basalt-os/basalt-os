@@ -1,0 +1,274 @@
+Subject: [PATCH 3/4] input: resize floating windows from outside their edges
+
+A floating window with sway's border can be resized with the pointer only
+on the border itself (one pixel wide in the Basalt desktop), and one with
+its own decorations not at all: its resize handles are in the shadow
+margin, outside of the window geometry, which SwayFX clips when a window
+has a shadow or rounded corners.
+
+floating_resize_margin <px> (0 by default): an invisible zone of that
+width around floating views, where the existing border resize starts.
+Not for windows of a fixed size, without a border (border none),
+fullscreen, or that were told they are maximized.
+---
+ include/sway/commands.h                |  1 +
+ include/sway/config.h                  |  1 +
+ include/sway/tree/container.h          |  9 +++++++++
+ sway/commands.c                        |  1 +
+ sway/commands/floating_resize_margin.c | 25 +++++++++++++++++++++++++
+ sway/config.c                          |  1 +
+ sway/desktop/transaction.c             |  9 +++++++++
+ sway/input/seatop_default.c            | 31 +++++++++++++++++++++++++------
+ sway/meson.build                       |  1 +
+ sway/sway.5.scd                        |  6 ++++++
+ sway/tree/container.c                  | 20 ++++++++++++++++++++
+ 11 files changed, 99 insertions(+), 6 deletions(-)
+
+diff --git a/include/sway/commands.h b/include/sway/commands.h
+index 9cb4ff4..149f1c6 100644
+--- a/include/sway/commands.h
++++ b/include/sway/commands.h
+@@ -152,6 +152,7 @@ sway_cmd cmd_floating_maximum_size;
+ sway_cmd cmd_floating_minimum_size;
+ sway_cmd cmd_floating_modifier;
+ sway_cmd cmd_floating_scroll;
++sway_cmd cmd_floating_resize_margin;
+ sway_cmd cmd_focus;
+ sway_cmd cmd_focus_follows_mouse;
+ sway_cmd cmd_focus_on_window_activation;
+diff --git a/include/sway/config.h b/include/sway/config.h
+index 19072f2..d9a1ee0 100644
+--- a/include/sway/config.h
++++ b/include/sway/config.h
+@@ -514,6 +514,7 @@ struct sway_config {
+ 	bool titlebar_separator;
+ 	bool scratchpad_minimize;
+ 	bool client_window_requests;
++	int floating_resize_margin;
+ 
+ 	list_t *layer_criteria;
+ 
+diff --git a/include/sway/tree/container.h b/include/sway/tree/container.h
+index 5a36df8..b095442 100644
+--- a/include/sway/tree/container.h
++++ b/include/sway/tree/container.h
+@@ -98,6 +98,9 @@ struct sway_container {
+ 
+ 	struct wlr_scene_rect *dim_rect;
+ 
++	// Invisible, around a floating view: where the pointer resizes it
++	struct wlr_scene_rect *resize_rect;
++
+ 	struct wlr_scene_tree *content_tree;
+ 
+ 	struct sway_container_state current;
+@@ -399,6 +402,12 @@ void container_update_itself_and_parents(struct sway_container *con);
+ 
+ bool container_has_shadow(struct sway_container *con);
+ 
++/**
++ * How far outside of the container the pointer resizes it, in pixels: the
++ * floating_resize_margin of a floating view that can be resized, or 0.
++ */
++int container_resize_margin(struct sway_container *con, struct sway_container_state *state);
++
+ bool container_has_corner_radius(struct sway_container *con);
+ 
+ #endif
+diff --git a/sway/commands.c b/sway/commands.c
+index 9d8cf12..283c9a0 100644
+--- a/sway/commands.c
++++ b/sway/commands.c
+@@ -77,6 +77,7 @@ static const struct cmd_handler handlers[] = {
+ 	{ "floating_maximum_size", cmd_floating_maximum_size },
+ 	{ "floating_minimum_size", cmd_floating_minimum_size },
+ 	{ "floating_modifier", cmd_floating_modifier },
++	{ "floating_resize_margin", cmd_floating_resize_margin },
+ 	{ "focus", cmd_focus },
+ 	{ "focus_follows_mouse", cmd_focus_follows_mouse },
+ 	{ "focus_on_window_activation", cmd_focus_on_window_activation },
+diff --git a/sway/commands/floating_resize_margin.c b/sway/commands/floating_resize_margin.c
+new file mode 100644
+index 0000000..74e4fd5
+--- /dev/null
++++ b/sway/commands/floating_resize_margin.c
+@@ -0,0 +1,25 @@
++#include <stdlib.h>
++#include "sway/commands.h"
++#include "sway/config.h"
++#include "sway/tree/arrange.h"
++
++struct cmd_results *cmd_floating_resize_margin(int argc, char **argv) {
++	struct cmd_results *error = NULL;
++	if ((error = checkarg(argc, "floating_resize_margin", EXPECTED_EQUAL_TO, 1))) {
++		return error;
++	}
++
++	char *end;
++	long margin = strtol(argv[0], &end, 10);
++	if (*end || margin < 0 || margin > 100) {
++		return cmd_results_new(CMD_INVALID,
++			"Expected 'floating_resize_margin <0-100>'");
++	}
++	config->floating_resize_margin = margin;
++
++	if (config->active) {
++		arrange_root();
++	}
++
++	return cmd_results_new(CMD_SUCCESS, NULL);
++}
+diff --git a/sway/config.c b/sway/config.c
+index 3e16f74..2b9cf64 100644
+--- a/sway/config.c
++++ b/sway/config.c
+@@ -375,6 +375,7 @@ static void config_defaults(struct sway_config *config) {
+ 	config->titlebar_separator = true;
+ 	config->scratchpad_minimize = false;
+ 	config->client_window_requests = false;
++	config->floating_resize_margin = 0;
+ 
+ 	if (!(config->layer_criteria = create_list())) {
+ 		goto cleanup;
+diff --git a/sway/desktop/transaction.c b/sway/desktop/transaction.c
+index 3a37b40..f8deb81 100644
+--- a/sway/desktop/transaction.c
++++ b/sway/desktop/transaction.c
+@@ -665,6 +665,15 @@ static void _arrange_container(struct sway_container *con,
+ 		wlr_scene_node_set_position(&con->border.right->node,
+ 			width - border_right, border_top + vert_border_offset);
+ 
++		int resize_margin = container_resize_margin(con, &con->current);
++		wlr_scene_node_set_enabled(&con->resize_rect->node, resize_margin > 0);
++		wlr_scene_node_set_position(&con->resize_rect->node, -resize_margin, -resize_margin);
++		wlr_scene_rect_set_size(con->resize_rect,
++			width + 2 * resize_margin, height + 2 * resize_margin);
++		wlr_scene_rect_set_clipped_region(con->resize_rect, (struct clipped_region) {
++			.area = { resize_margin, resize_margin, width, height },
++		});
++
+ 		int content_width = width - border_left - border_right;
+ 		int content_height = height - border_top - border_bottom;
+ 
+diff --git a/sway/input/seatop_default.c b/sway/input/seatop_default.c
+index df8232a..18074c0 100644
+--- a/sway/input/seatop_default.c
++++ b/sway/input/seatop_default.c
+@@ -79,28 +79,47 @@ static enum wlr_edges find_edge(struct sway_container *cont,
+ 	if (!cont->view || (surface && cont->view->surface != surface)) {
+ 		return WLR_EDGE_NONE;
+ 	}
+-	if (cont->pending.border == B_NONE || !cont->pending.border_thickness ||
+-			cont->pending.border == B_CSD) {
++	int margin = container_resize_margin(cont, &cont->pending);
++	int thickness = cont->pending.border_thickness;
++	if (cont->pending.border == B_NONE || cont->pending.border == B_CSD) {
++		thickness = 0;
++	}
++	if (!thickness && !margin) {
+ 		return WLR_EDGE_NONE;
+ 	}
+ 	if (cont->pending.fullscreen_mode) {
+ 		return WLR_EDGE_NONE;
+ 	}
+ 
++	double left = cursor->cursor->x - cont->pending.x;
++	double top = cursor->cursor->y - cont->pending.y;
++	double right = cont->pending.width - left;
++	double bottom = cont->pending.height - top;
++
+ 	enum wlr_edges edge = 0;
+-	if (cursor->cursor->x < cont->pending.x + cont->pending.border_thickness) {
++	if (left < thickness) {
+ 		edge |= WLR_EDGE_LEFT;
+ 	}
+-	if (cursor->cursor->y < cont->pending.y + cont->pending.border_thickness) {
++	if (top < thickness) {
+ 		edge |= WLR_EDGE_TOP;
+ 	}
+-	if (cursor->cursor->x >= cont->pending.x + cont->pending.width - cont->pending.border_thickness) {
++	if (right <= thickness) {
+ 		edge |= WLR_EDGE_RIGHT;
+ 	}
+-	if (cursor->cursor->y >= cont->pending.y + cont->pending.height - cont->pending.border_thickness) {
++	if (bottom <= thickness) {
+ 		edge |= WLR_EDGE_BOTTOM;
+ 	}
+ 
++	// The corners are easier to hit
++	int corner = 2 * margin;
++	if (edge && margin) {
++		if (!(edge & (WLR_EDGE_LEFT | WLR_EDGE_RIGHT))) {
++			edge |= left < corner ? WLR_EDGE_LEFT : right <= corner ? WLR_EDGE_RIGHT : 0;
++		} else if (!(edge & (WLR_EDGE_TOP | WLR_EDGE_BOTTOM))) {
++			edge |= top < corner ? WLR_EDGE_TOP : bottom <= corner ? WLR_EDGE_BOTTOM : 0;
++		}
++	}
++
+ 	return edge;
+ }
+ 
+diff --git a/sway/meson.build b/sway/meson.build
+index 7154d6a..4269f3e 100644
+--- a/sway/meson.build
++++ b/sway/meson.build
+@@ -74,6 +74,7 @@ sway_sources = files(
+ 	'commands/floating.c',
+ 	'commands/floating_minmax_size.c',
+ 	'commands/floating_modifier.c',
++	'commands/floating_resize_margin.c',
+ 	'commands/focus.c',
+ 	'commands/focus_follows_mouse.c',
+ 	'commands/focus_on_window_activation.c',
+diff --git a/sway/sway.5.scd b/sway/sway.5.scd
+index 20d26c8..6b70f36 100644
+--- a/sway/sway.5.scd
++++ b/sway/sway.5.scd
+@@ -819,6 +819,12 @@ The default colors are:
+ 	disables this feature. If _inverse_ is specified, left click is used for
+ 	resizing and right click for moving.
+ 
++*floating_resize_margin* <px>
++	A floating window can also be resized with the pointer from this many
++	pixels outside of its edges, whoever draws its decorations. Windows of a
++	fixed size and windows without a border (*border* none) cannot. Default is
++	_0_.
++
+ *focus_follows_mouse* yes|no|always
+ 	If set to _yes_, moving your mouse over a window will focus that window. If
+ 	set to _always_, the window under the cursor will always be focused, even
+diff --git a/sway/tree/container.c b/sway/tree/container.c
+index 6fe1206..2ebfc6c 100644
+--- a/sway/tree/container.c
++++ b/sway/tree/container.c
+@@ -93,6 +93,13 @@ struct sway_container *container_create(struct sway_view *view) {
+ 		c->dim_rect = alloc_rect_node(c->border.tree, &failed);
+ 		// Disable rect input
+ 		c->dim_rect->accepts_input = false;
++
++		c->resize_rect = alloc_rect_node(c->scene_tree, &failed);
++		if (!failed) {
++			wlr_scene_rect_set_color(c->resize_rect, (float[4]){0.f, 0.f, 0.f, 0.f});
++			wlr_scene_node_lower_to_bottom(&c->resize_rect->node);
++			wlr_scene_node_set_enabled(&c->resize_rect->node, false);
++		}
+ 	}
+ 
+ 	if (!failed && !scene_descriptor_assign(&c->scene_tree->node,
+@@ -2034,3 +2041,16 @@ bool container_has_corner_radius(struct sway_container *con) {
+ 			con->corner_radius;
+ }
+ 
++int container_resize_margin(struct sway_container *con, struct sway_container_state *state) {
++	if (!con->view || con->view->maximized || state->parent ||
++			state->fullscreen_mode != FULLSCREEN_NONE || state->border == B_NONE ||
++			!container_is_floating(con)) {
++		return 0;
++	}
++	double min_width, max_width, min_height, max_height;
++	view_get_constraints(con->view, &min_width, &max_width, &min_height, &max_height);
++	if (min_width >= max_width && min_height >= max_height) {
++		return 0;
++	}
++	return config->floating_resize_margin;
++}

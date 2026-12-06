@@ -1,0 +1,764 @@
+Subject: [PATCH 2/4] ipc: pass the clients' maximize, minimize and menu requests on
+
+sway has no maximized or minimized state, so xdg_toplevel's set_maximized,
+set_minimized and show_window_menu, and their X11 equivalents, do nothing.
+A desktop that keeps these states itself over IPC (the Basalt shell) has
+no way to learn that the client asked, and the client none to learn the
+state it was given.
+
+- client_window_requests enable (off by default): window events
+  request_maximize, request_unmaximize, request_minimize,
+  request_unminimize and request_menu (with its position), and the
+  matching wm_capabilities. sway does not act on the request. A menu
+  request counts only with the serial of the last click.
+- maximized enable|disable (a window command): the state the client is
+  told. The size does not change.
+- The tree: "maximized", and "transient_for" (the container a dialog
+  belongs to).
+- A "move" window event when the person ends an interactive move or
+  resize, which had none.
+
+Design: https://github.com/basalt-os/basalt-os/issues/42
+---
+ include/sway/commands.h                |  2 ++
+ include/sway/config.h                  |  1 +
+ include/sway/input/seat.h              |  1 +
+ include/sway/ipc-server.h              |  3 ++
+ include/sway/tree/view.h               | 21 +++++++++++
+ sway/commands.c                        |  2 ++
+ sway/commands/client_window_requests.c | 28 +++++++++++++++
+ sway/commands/maximized.c              | 21 +++++++++++
+ sway/config.c                          |  1 +
+ sway/desktop/xdg_shell.c               | 66 ++++++++++++++++++++++++++++------
+ sway/desktop/xwayland.c                | 40 +++++++++++++++++++++
+ sway/input/seat.c                      |  3 ++
+ sway/input/seatop_move_floating.c      |  5 +++
+ sway/input/seatop_resize_floating.c    |  4 +++
+ sway/ipc-json.c                        |  6 ++++
+ sway/ipc-server.c                      | 22 ++++++++++++
+ sway/meson.build                       |  2 ++
+ sway/sway-ipc.7.scd                    | 20 +++++++++++
+ sway/sway.5.scd                        | 14 ++++++++
+ sway/tree/view.c                       | 46 ++++++++++++++++++++++++
+ 20 files changed, 298 insertions(+), 10 deletions(-)
+
+diff --git a/include/sway/commands.h b/include/sway/commands.h
+index d3be916..9cb4ff4 100644
+--- a/include/sway/commands.h
++++ b/include/sway/commands.h
+@@ -134,6 +134,7 @@ sway_cmd cmd_client_urgent;
+ sway_cmd cmd_client_placeholder;
+ sway_cmd cmd_client_background;
+ sway_cmd cmd_commands;
++sway_cmd cmd_client_window_requests;
+ sway_cmd cmd_corner_radius;
+ sway_cmd cmd_create_output;
+ sway_cmd cmd_default_border;
+@@ -173,6 +174,7 @@ sway_cmd cmd_layout;
+ sway_cmd cmd_log_colors;
+ sway_cmd cmd_mark;
+ sway_cmd cmd_max_render_time;
++sway_cmd cmd_maximized;
+ sway_cmd cmd_mode;
+ sway_cmd cmd_mouse_warping;
+ sway_cmd cmd_move;
+diff --git a/include/sway/config.h b/include/sway/config.h
+index 849411b..19072f2 100644
+--- a/include/sway/config.h
++++ b/include/sway/config.h
+@@ -513,6 +513,7 @@ struct sway_config {
+ 
+ 	bool titlebar_separator;
+ 	bool scratchpad_minimize;
++	bool client_window_requests;
+ 
+ 	list_t *layer_criteria;
+ 
+diff --git a/include/sway/input/seat.h b/include/sway/input/seat.h
+index 0766e71..3cf2a1b 100644
+--- a/include/sway/input/seat.h
++++ b/include/sway/input/seat.h
+@@ -112,6 +112,7 @@ struct sway_seat {
+ 	void *seatop_data;
+ 
+ 	uint32_t last_button_serial;
++	uint32_t last_button_press_serial;
+ 
+ 	uint32_t idle_inhibit_sources, idle_wake_sources;
+ 
+diff --git a/include/sway/ipc-server.h b/include/sway/ipc-server.h
+index d4c0094..5308b87 100644
+--- a/include/sway/ipc-server.h
++++ b/include/sway/ipc-server.h
+@@ -1,6 +1,7 @@
+ #ifndef _SWAY_IPC_SERVER_H
+ #define _SWAY_IPC_SERVER_H
+ #include <sys/socket.h>
++#include <wlr/util/box.h>
+ #include "sway/config.h"
+ #include "sway/input/input-manager.h"
+ #include "sway/tree/container.h"
+@@ -15,6 +16,8 @@ struct sockaddr_un *ipc_user_sockaddr(void);
+ void ipc_event_workspace(struct sway_workspace *old,
+ 		struct sway_workspace *new, const char *change);
+ void ipc_event_window(struct sway_container *window, const char *change);
++void ipc_event_window_request(struct sway_container *window, const char *change,
++	const struct wlr_box *position);
+ void ipc_event_barconfig_update(struct bar_config *bar);
+ void ipc_event_bar_state_update(struct bar_config *bar);
+ void ipc_event_mode(const char *mode, bool pango);
+diff --git a/include/sway/tree/view.h b/include/sway/tree/view.h
+index 420a437..4459596 100644
+--- a/include/sway/tree/view.h
++++ b/include/sway/tree/view.h
+@@ -52,6 +52,7 @@ struct sway_view_impl {
+ 			int width, int height);
+ 	void (*set_activated)(struct sway_view *view, bool activated);
+ 	void (*set_tiled)(struct sway_view *view, bool tiled);
++	void (*set_maximized)(struct sway_view *view, bool maximized);
+ 	void (*set_fullscreen)(struct sway_view *view, bool fullscreen);
+ 	void (*set_resizing)(struct sway_view *view, bool resizing);
+ 	bool (*wants_floating)(struct sway_view *view);
+@@ -89,6 +90,9 @@ struct sway_view {
+ 
+ 	bool using_csd;
+ 
++	// Whether the client was told that it is maximized (the maximized command)
++	bool maximized;
++
+ 	struct timespec urgent;
+ 	bool allow_request_urgent;
+ 	struct wl_event_source *urgent_timer;
+@@ -140,6 +144,7 @@ struct sway_xdg_shell_view {
+ 	struct wl_listener request_resize;
+ 	struct wl_listener request_maximize;
+ 	struct wl_listener request_minimize;
++	struct wl_listener request_show_window_menu;
+ 	struct wl_listener request_fullscreen;
+ 	struct wl_listener set_title;
+ 	struct wl_listener set_app_id;
+@@ -294,6 +299,22 @@ void view_update_csd_from_client(struct sway_view *view, bool enabled);
+ 
+ void view_set_tiled(struct sway_view *view, bool tiled);
+ 
++/**
++ * Tell the client that it is maximized, or not. This does not change its size.
++ */
++void view_set_maximized(struct sway_view *view, bool maximized);
++
++/**
++ * Tell the client which window management requests are acted upon.
++ */
++void view_update_wm_capabilities(struct sway_view *view);
++
++/**
++ * The view this one is a dialog of (its xdg_toplevel parent, or the X11 window
++ * it is transient for), or NULL.
++ */
++struct sway_view *view_get_parent(struct sway_view *view);
++
+ void view_close(struct sway_view *view);
+ 
+ void view_close_popups(struct sway_view *view);
+diff --git a/sway/commands.c b/sway/commands.c
+index 9e9adef..9d8cf12 100644
+--- a/sway/commands.c
++++ b/sway/commands.c
+@@ -64,6 +64,7 @@ static const struct cmd_handler handlers[] = {
+ 	{ "client.placeholder", cmd_client_noop },
+ 	{ "client.unfocused", cmd_client_unfocused },
+ 	{ "client.urgent", cmd_client_urgent },
++	{ "client_window_requests", cmd_client_window_requests },
+ 	{ "corner_radius", cmd_corner_radius },
+ 	{ "default_border", cmd_default_border },
+ 	{ "default_dim_inactive", cmd_default_dim_inactive },
+@@ -147,6 +148,7 @@ static const struct cmd_handler command_handlers[] = {
+ 	{ "layout", cmd_layout },
+ 	{ "mark", cmd_mark },
+ 	{ "max_render_time", cmd_max_render_time },
++	{ "maximized", cmd_maximized },
+ 	{ "move", cmd_move },
+ 	{ "nop", cmd_nop },
+ 	{ "opacity", cmd_opacity },
+diff --git a/sway/commands/client_window_requests.c b/sway/commands/client_window_requests.c
+new file mode 100644
+index 0000000..1acd165
+--- /dev/null
++++ b/sway/commands/client_window_requests.c
+@@ -0,0 +1,28 @@
++#include "sway/commands.h"
++#include "sway/config.h"
++#include "sway/tree/container.h"
++#include "sway/tree/root.h"
++#include "sway/tree/view.h"
++#include "util.h"
++
++static void update_capabilities(struct sway_container *con, void *data) {
++	if (con->view) {
++		view_update_wm_capabilities(con->view);
++	}
++}
++
++struct cmd_results *cmd_client_window_requests(int argc, char **argv) {
++	struct cmd_results *error = NULL;
++	if ((error = checkarg(argc, "client_window_requests", EXPECTED_EQUAL_TO, 1))) {
++		return error;
++	}
++
++	config->client_window_requests =
++		parse_boolean(argv[0], config->client_window_requests);
++
++	if (config->active) {
++		root_for_each_container(update_capabilities, NULL);
++	}
++
++	return cmd_results_new(CMD_SUCCESS, NULL);
++}
+diff --git a/sway/commands/maximized.c b/sway/commands/maximized.c
+new file mode 100644
+index 0000000..a56e521
+--- /dev/null
++++ b/sway/commands/maximized.c
+@@ -0,0 +1,21 @@
++#include "sway/commands.h"
++#include "sway/config.h"
++#include "sway/tree/container.h"
++#include "sway/tree/view.h"
++#include "util.h"
++
++struct cmd_results *cmd_maximized(int argc, char **argv) {
++	struct cmd_results *error = NULL;
++	if ((error = checkarg(argc, "maximized", EXPECTED_EQUAL_TO, 1))) {
++		return error;
++	}
++	struct sway_container *container = config->handler_context.container;
++	if (!container || !container->view) {
++		return cmd_results_new(CMD_INVALID, "Only views can be maximized");
++	}
++
++	view_set_maximized(container->view,
++		parse_boolean(argv[0], container->view->maximized));
++
++	return cmd_results_new(CMD_SUCCESS, NULL);
++}
+diff --git a/sway/config.c b/sway/config.c
+index d5ee34c..3e16f74 100644
+--- a/sway/config.c
++++ b/sway/config.c
+@@ -374,6 +374,7 @@ static void config_defaults(struct sway_config *config) {
+ 
+ 	config->titlebar_separator = true;
+ 	config->scratchpad_minimize = false;
++	config->client_window_requests = false;
+ 
+ 	if (!(config->layer_criteria = create_list())) {
+ 		goto cleanup;
+diff --git a/sway/desktop/xdg_shell.c b/sway/desktop/xdg_shell.c
+index c3b4e4f..f783c8e 100644
+--- a/sway/desktop/xdg_shell.c
++++ b/sway/desktop/xdg_shell.c
+@@ -12,6 +12,7 @@
+ #include "sway/input/cursor.h"
+ #include "sway/input/input-manager.h"
+ #include "sway/input/seat.h"
++#include "sway/ipc-server.h"
+ #include "sway/output.h"
+ #include "sway/tree/arrange.h"
+ #include "sway/tree/container.h"
+@@ -211,6 +212,13 @@ static void set_tiled(struct sway_view *view, bool tiled) {
+ 	}
+ }
+ 
++static void set_maximized(struct sway_view *view, bool maximized) {
++	if (xdg_shell_view_from_view(view) == NULL) {
++		return;
++	}
++	wlr_xdg_toplevel_set_maximized(view->wlr_xdg_toplevel, maximized);
++}
++
+ static void set_fullscreen(struct sway_view *view, bool fullscreen) {
+ 	if (xdg_shell_view_from_view(view) == NULL) {
+ 		return;
+@@ -279,6 +287,7 @@ static const struct sway_view_impl view_impl = {
+ 	.configure = configure,
+ 	.set_activated = set_activated,
+ 	.set_tiled = set_tiled,
++	.set_maximized = set_maximized,
+ 	.set_fullscreen = set_fullscreen,
+ 	.set_resizing = set_resizing,
+ 	.wants_floating = wants_floating,
+@@ -300,8 +309,7 @@ static void handle_commit(struct wl_listener *listener, void *data) {
+ 		}
+ 		// XXX: https://github.com/swaywm/sway/issues/2176
+ 		wlr_xdg_surface_schedule_configure(xdg_surface);
+-		wlr_xdg_toplevel_set_wm_capabilities(view->wlr_xdg_toplevel,
+-			WLR_XDG_TOPLEVEL_WM_CAPABILITIES_FULLSCREEN);
++		view_update_wm_capabilities(view);
+ 		// TODO: wlr_xdg_toplevel_set_bounds()
+ 		return;
+ 	}
+@@ -390,12 +398,44 @@ static void handle_request_maximize(struct wl_listener *listener, void *data) {
+ 		return;
+ 	}
+ 	wlr_xdg_surface_schedule_configure(toplevel->base);
++	if (config->client_window_requests) {
++		ipc_event_window_request(xdg_shell_view->view.container,
++			toplevel->requested.maximized ? "request_maximize" : "request_unmaximize", NULL);
++	}
++}
++
++static void handle_request_show_window_menu(struct wl_listener *listener, void *data) {
++	struct sway_xdg_shell_view *xdg_shell_view =
++		wl_container_of(listener, xdg_shell_view, request_show_window_menu);
++	struct sway_view *view = &xdg_shell_view->view;
++	struct wlr_xdg_toplevel_show_window_menu_event *e = data;
++	struct sway_seat *seat = e->seat->seat->data;
++	// Only right after a click: the menu takes the keyboard
++	if (!config->client_window_requests || !e->serial ||
++			(e->serial != seat->last_button_serial &&
++			e->serial != seat->last_button_press_serial)) {
++		return;
++	}
++	int lx, ly;
++	wlr_scene_node_coords(&view->content_tree->node, &lx, &ly);
++	struct wlr_box pos = {
++		.x = lx + e->x - view->geometry.x,
++		.y = ly + e->y - view->geometry.y,
++	};
++	ipc_event_window_request(view->container, "request_menu", &pos);
+ }
+ 
+ static void handle_request_minimize(struct wl_listener *listener, void *data) {
+ 	struct sway_xdg_shell_view *xdg_shell_view =
+ 		wl_container_of(listener, xdg_shell_view, request_minimize);
+ 	struct sway_container *container = xdg_shell_view->view.container;
++	if (config->client_window_requests) {
++		ipc_event_window_request(container, "request_minimize", NULL);
++		return;
++	}
++	if (!config->scratchpad_minimize) {
++		return;
++	}
+ 	if (!container->pending.workspace) {
+ 		while (container->pending.parent) {
+ 			container = container->pending.parent;
+@@ -482,9 +522,8 @@ static void handle_unmap(struct wl_listener *listener, void *data) {
+ 
+ 	wl_list_remove(&xdg_shell_view->new_popup.link);
+ 	wl_list_remove(&xdg_shell_view->request_maximize.link);
+-	if (xdg_shell_view->request_minimize.notify) {
+-		wl_list_remove(&xdg_shell_view->request_minimize.link);
+-	}
++	wl_list_remove(&xdg_shell_view->request_minimize.link);
++	wl_list_remove(&xdg_shell_view->request_show_window_menu.link);
+ 	wl_list_remove(&xdg_shell_view->request_fullscreen.link);
+ 	wl_list_remove(&xdg_shell_view->request_move.link);
+ 	wl_list_remove(&xdg_shell_view->request_resize.link);
+@@ -529,11 +568,13 @@ static void handle_map(struct wl_listener *listener, void *data) {
+ 	wl_signal_add(&toplevel->events.request_maximize,
+ 			&xdg_shell_view->request_maximize);
+ 
+-	if (config->scratchpad_minimize) {
+-		xdg_shell_view->request_minimize.notify = handle_request_minimize;
+-		wl_signal_add(&toplevel->events.request_minimize,
+-				&xdg_shell_view->request_minimize);
+-	}
++	xdg_shell_view->request_minimize.notify = handle_request_minimize;
++	wl_signal_add(&toplevel->events.request_minimize,
++			&xdg_shell_view->request_minimize);
++
++	xdg_shell_view->request_show_window_menu.notify = handle_request_show_window_menu;
++	wl_signal_add(&toplevel->events.request_show_window_menu,
++			&xdg_shell_view->request_show_window_menu);
+ 
+ 	xdg_shell_view->request_fullscreen.notify = handle_request_fullscreen;
+ 	wl_signal_add(&toplevel->events.request_fullscreen,
+@@ -554,6 +595,11 @@ static void handle_map(struct wl_listener *listener, void *data) {
+ 	xdg_shell_view->set_app_id.notify = handle_set_app_id;
+ 	wl_signal_add(&toplevel->events.set_app_id,
+ 			&xdg_shell_view->set_app_id);
++
++	// The client asked for it before its window was shown
++	if (config->client_window_requests && toplevel->requested.maximized) {
++		ipc_event_window_request(view->container, "request_maximize", NULL);
++	}
+ }
+ 
+ static void handle_destroy(struct wl_listener *listener, void *data) {
+diff --git a/sway/desktop/xwayland.c b/sway/desktop/xwayland.c
+index 98062d9..dc997da 100644
+--- a/sway/desktop/xwayland.c
++++ b/sway/desktop/xwayland.c
+@@ -13,6 +13,7 @@
+ #include "sway/input/cursor.h"
+ #include "sway/input/input-manager.h"
+ #include "sway/input/seat.h"
++#include "sway/ipc-server.h"
+ #include "sway/output.h"
+ #include "sway/scene_descriptor.h"
+ #include "sway/tree/arrange.h"
+@@ -299,6 +300,13 @@ static void set_tiled(struct sway_view *view, bool tiled) {
+ 	wlr_xwayland_surface_set_maximized(surface, tiled, tiled);
+ }
+ 
++static void set_maximized(struct sway_view *view, bool maximized) {
++	if (xwayland_view_from_view(view) == NULL) {
++		return;
++	}
++	wlr_xwayland_surface_set_maximized(view->wlr_xwayland_surface, maximized, maximized);
++}
++
+ static void set_fullscreen(struct sway_view *view, bool fullscreen) {
+ 	if (xwayland_view_from_view(view) == NULL) {
+ 		return;
+@@ -405,6 +413,7 @@ static const struct sway_view_impl view_impl = {
+ 	.configure = configure,
+ 	.set_activated = set_activated,
+ 	.set_tiled = set_tiled,
++	.set_maximized = set_maximized,
+ 	.set_fullscreen = set_fullscreen,
+ 	.wants_floating = wants_floating,
+ 	.is_transient_for = is_transient_for,
+@@ -469,6 +478,7 @@ static void handle_destroy(struct wl_listener *listener, void *data) {
+ 	wl_list_remove(&xwayland_view->request_configure.link);
+ 	wl_list_remove(&xwayland_view->request_fullscreen.link);
+ 	wl_list_remove(&xwayland_view->request_minimize.link);
++	wl_list_remove(&xwayland_view->request_maximize.link);
+ 	wl_list_remove(&xwayland_view->request_move.link);
+ 	wl_list_remove(&xwayland_view->request_resize.link);
+ 	wl_list_remove(&xwayland_view->request_activate.link);
+@@ -529,6 +539,7 @@ static void handle_map(struct wl_listener *listener, void *data) {
+ 	xwayland_view->commit.notify = handle_commit;
+ 
+ 	// Put it back into the tree
++	bool maximized = xsurface->maximized_horz && xsurface->maximized_vert;
+ 	view_map(view, xsurface->surface, xsurface->fullscreen, NULL, false);
+ 
+ 	xwayland_view->surface_tree = wlr_scene_subsurface_tree_create(
+@@ -544,6 +555,11 @@ static void handle_map(struct wl_listener *listener, void *data) {
+ 		wlr_scene_surface_create(&xwayland_view->view.image_capture_scene->tree, xsurface->surface);
+ 
+ 	transaction_commit_dirty();
++
++	// The client asked for it before its window was shown
++	if (config->client_window_requests && maximized) {
++		ipc_event_window_request(view->container, "request_maximize", NULL);
++	}
+ }
+ 
+ static void handle_dissociate(struct wl_listener *listener, void *data);
+@@ -629,6 +645,11 @@ static void handle_request_minimize(struct wl_listener *listener, void *data) {
+ 	}
+ 
+ 	struct wlr_xwayland_minimize_event *e = data;
++	if (config->client_window_requests) {
++		ipc_event_window_request(view->container,
++			e->minimize ? "request_minimize" : "request_unminimize", NULL);
++		return;
++	}
+ 	if (config->scratchpad_minimize) {
+ 		struct sway_container *container = view->container;
+ 		if (!container->pending.workspace) {
+@@ -656,6 +677,21 @@ static void handle_request_minimize(struct wl_listener *listener, void *data) {
+ 	wlr_xwayland_surface_set_minimized(xsurface, !focused && e->minimize);
+ }
+ 
++static void handle_request_maximize(struct wl_listener *listener, void *data) {
++	struct sway_xwayland_view *xwayland_view =
++		wl_container_of(listener, xwayland_view, request_maximize);
++	struct sway_view *view = &xwayland_view->view;
++	struct wlr_xwayland_surface *xsurface = view->wlr_xwayland_surface;
++	if (xsurface->surface == NULL || !xsurface->surface->mapped) {
++		return;
++	}
++	if (config->client_window_requests) {
++		ipc_event_window_request(view->container,
++			xsurface->maximized_horz && xsurface->maximized_vert ?
++			"request_maximize" : "request_unmaximize", NULL);
++	}
++}
++
+ static void handle_request_move(struct wl_listener *listener, void *data) {
+ 	struct sway_xwayland_view *xwayland_view =
+ 		wl_container_of(listener, xwayland_view, request_move);
+@@ -849,6 +885,10 @@ struct sway_xwayland_view *create_xwayland_view(struct wlr_xwayland_surface *xsu
+ 		&xwayland_view->request_minimize);
+ 	xwayland_view->request_minimize.notify = handle_request_minimize;
+ 
++	wl_signal_add(&xsurface->events.request_maximize,
++		&xwayland_view->request_maximize);
++	xwayland_view->request_maximize.notify = handle_request_maximize;
++
+ 	wl_signal_add(&xsurface->events.request_activate,
+ 		&xwayland_view->request_activate);
+ 	xwayland_view->request_activate.notify = handle_request_activate;
+diff --git a/sway/input/seat.c b/sway/input/seat.c
+index 0434d63..ebabd36 100644
+--- a/sway/input/seat.c
++++ b/sway/input/seat.c
+@@ -1521,6 +1521,9 @@ void seat_pointer_notify_button(struct sway_seat *seat, uint32_t time_msec,
+ 		uint32_t button, enum wl_pointer_button_state state) {
+ 	seat->last_button_serial = wlr_seat_pointer_notify_button(seat->wlr_seat,
+ 			time_msec, button, state);
++	if (state == WL_POINTER_BUTTON_STATE_PRESSED) {
++		seat->last_button_press_serial = seat->last_button_serial;
++	}
+ }
+ 
+ void seat_consider_warp_to_focus(struct sway_seat *seat) {
+diff --git a/sway/input/seatop_move_floating.c b/sway/input/seatop_move_floating.c
+index 37b7aad..2ecfa31 100644
+--- a/sway/input/seatop_move_floating.c
++++ b/sway/input/seatop_move_floating.c
+@@ -2,6 +2,7 @@
+ #include "sway/desktop/transaction.h"
+ #include "sway/input/cursor.h"
+ #include "sway/input/seat.h"
++#include "sway/ipc-server.h"
+ 
+ struct seatop_move_floating_event {
+ 	struct sway_container *con;
+@@ -18,6 +19,10 @@ static void finalize_move(struct sway_seat *seat) {
+ 
+ 	e->con->animation_state.seat_is_moving_float = false;
+ 
++	if (config->client_window_requests) {
++		ipc_event_window(e->con, "move");
++	}
++
+ 	seatop_begin_default(seat);
+ }
+ 
+diff --git a/sway/input/seatop_resize_floating.c b/sway/input/seatop_resize_floating.c
+index bec86e3..6a5ee07 100644
+--- a/sway/input/seatop_resize_floating.c
++++ b/sway/input/seatop_resize_floating.c
+@@ -4,6 +4,7 @@
+ #include "sway/desktop/transaction.h"
+ #include "sway/input/cursor.h"
+ #include "sway/input/seat.h"
++#include "sway/ipc-server.h"
+ #include "sway/tree/arrange.h"
+ #include "sway/tree/view.h"
+ #include "sway/tree/workspace.h"
+@@ -28,6 +29,9 @@ static void handle_button(struct sway_seat *seat, uint32_t time_msec,
+ 		container_set_resizing(con, false);
+ 		arrange_container(con); // Send configure w/o resizing hint
+ 		transaction_commit_dirty();
++		if (config->client_window_requests) {
++			ipc_event_window(con, "move");
++		}
+ 		seatop_begin_default(seat);
+ 	}
+ }
+diff --git a/sway/ipc-json.c b/sway/ipc-json.c
+index bb0566a..3e578ba 100644
+--- a/sway/ipc-json.c
++++ b/sway/ipc-json.c
+@@ -688,6 +688,12 @@ static void ipc_json_describe_view(struct sway_container *c, json_object *object
+ 	struct wlr_box geometry = {0, 0, c->view->natural_width, c->view->natural_height};
+ 	json_object_object_add(object, "geometry", ipc_json_create_rect(&geometry));
+ 
++	json_object_object_add(object, "maximized", json_object_new_boolean(c->view->maximized));
++
++	struct sway_view *parent = view_get_parent(c->view);
++	json_object_object_add(object, "transient_for",
++		parent ? json_object_new_int(parent->container->node.id) : NULL);
++
+ 	json_object_object_add(object, "max_render_time", json_object_new_int(c->view->max_render_time));
+ 
+ 	json_object_object_add(object, "allow_tearing", json_object_new_boolean(view_can_tear(c->view)));
+diff --git a/sway/ipc-server.c b/sway/ipc-server.c
+index b934bb5..99f406c 100644
+--- a/sway/ipc-server.c
++++ b/sway/ipc-server.c
+@@ -319,6 +319,28 @@ void ipc_event_workspace(struct sway_workspace *old,
+ 	json_object_put(obj);
+ }
+ 
++void ipc_event_window_request(struct sway_container *window, const char *change,
++		const struct wlr_box *position) {
++	if (!ipc_has_event_listeners(IPC_EVENT_WINDOW)) {
++		return;
++	}
++	sway_log(SWAY_DEBUG, "Sending window::%s event", change);
++	json_object *obj = json_object_new_object();
++	json_object_object_add(obj, "change", json_object_new_string(change));
++	json_object_object_add(obj, "container",
++			ipc_json_describe_node_recursive(&window->node));
++	if (position) {
++		json_object *pos = json_object_new_object();
++		json_object_object_add(pos, "x", json_object_new_int(position->x));
++		json_object_object_add(pos, "y", json_object_new_int(position->y));
++		json_object_object_add(obj, "position", pos);
++	}
++
++	const char *json_string = json_object_to_json_string(obj);
++	ipc_send_event(json_string, IPC_EVENT_WINDOW);
++	json_object_put(obj);
++}
++
+ void ipc_event_window(struct sway_container *window, const char *change) {
+ 	if (!ipc_has_event_listeners(IPC_EVENT_WINDOW)) {
+ 		return;
+diff --git a/sway/meson.build b/sway/meson.build
+index ecd2865..7154d6a 100644
+--- a/sway/meson.build
++++ b/sway/meson.build
+@@ -59,6 +59,7 @@ sway_sources = files(
+ 	'commands/blur_saturation.c',
+ 	'commands/border.c',
+ 	'commands/client.c',
++	'commands/client_window_requests.c',
+ 	'commands/corner_radius.c',
+ 	'commands/create_output.c',
+ 	'commands/default_border.c',
+@@ -94,6 +95,7 @@ sway_sources = files(
+ 	'commands/input.c',
+ 	'commands/layout.c',
+ 	'commands/layer_effects.c',
++	'commands/maximized.c',
+ 	'commands/mode.c',
+ 	'commands/mouse_warping.c',
+ 	'commands/move.c',
+diff --git a/sway/sway-ipc.7.scd b/sway/sway-ipc.7.scd
+index 862f45e..cc80ca6 100644
+--- a/sway/sway-ipc.7.scd
++++ b/sway/sway-ipc.7.scd
+@@ -432,6 +432,13 @@ node and will have the following properties:
+ |- shell
+ :  string
+ :  (Only windows) The shell of the window, such as _xdg\_shell_ or _xwayland_
++|- maximized
++:  boolean
++:  (Only views) Whether the client was told that it is maximized (the
++   *maximized* command)
++|- transient_for
++:  integer
++:  (Only views) The id of the view this one is a dialog of, or _null_
+ |- inhibit_idle
+ :  boolean
+ :  (Only windows) Whether the window is inhibiting the idle state
+@@ -1685,6 +1692,10 @@ object with the following properties:
+ |- container
+ :  object
+ :  An object representing the affected window
++|- position
++:  object
++:  (Only _request_menu_) Where the client wants the menu, the layout
++   coordinates _x_ and _y_
+ 
+ 
+ The following change types are currently available:
+@@ -1708,6 +1719,15 @@ The following change types are currently available:
+ :  The window's urgency hint has changed status
+ |- mark
+ :  A mark has been added or removed from the window
++|- request_maximize, request_unmaximize
++:  (With *client_window_requests*) The client asks to be maximized, or not
++   to be anymore
++|- request_minimize, request_unminimize
++:  (With *client_window_requests*) The client asks to be minimized, or (X11)
++   to be shown again
++|- request_menu
++:  (With *client_window_requests*) The client asks for its window menu, after a
++   click
+ 
+ 
+ *Example Event:*
+diff --git a/sway/sway.5.scd b/sway/sway.5.scd
+index 97a1f65..20d26c8 100644
+--- a/sway/sway.5.scd
++++ b/sway/sway.5.scd
+@@ -197,6 +197,11 @@ set|plus|minus|toggle <amount>
+ *layout* toggle [split|tabbed|stacking|splitv|splith] [split|tabbed|stacking|splitv|splith]...
+ 	Cycles the layout mode of the focused container through a list of layouts.
+ 
++*maximized* enable|disable|toggle
++	Tells the client of the window that it is maximized, or that it is not (it
++	then draws its title bar's buttons and edges accordingly). It does not
++	change the window's size.
++
+ *max_render_time* off|<msec>
+ 	Controls when the relevant application is told to render this window, as a
+ 	positive number of milliseconds before the next time sway composites the
+@@ -702,6 +707,15 @@ The default colors are:
+ :  #000000
+ :  #0c0c0c
+ 
++*client_window_requests* enable|disable
++	Lets another program manage maximized and minimized windows. When enabled,
++	sway tells clients that maximizing, minimizing and the window menu are
++	available, and sends a window event over IPC when a client asks for them
++	(see *sway-ipc*(7)); sway itself does not act on the request, and does not
++	minimize to the scratchpad (*scratchpad_minimize*). It also sends a _move_
++	event when the person ends moving or resizing a floating window with the
++	pointer. Default is _disable_.
++
+ *corner_radius* <radius>
+ 	Set corner radius in pixels for new windows.
+ 	This can range between 0 to 99
+diff --git a/sway/tree/view.c b/sway/tree/view.c
+index 764e56d..1d252a2 100644
+--- a/sway/tree/view.c
++++ b/sway/tree/view.c
+@@ -544,6 +544,51 @@ void view_set_tiled(struct sway_view *view, bool tiled) {
+ 	}
+ }
+ 
++void view_set_maximized(struct sway_view *view, bool maximized) {
++	view->maximized = maximized;
++	if (view->impl->set_maximized) {
++		view->impl->set_maximized(view, maximized);
++	}
++	if (view->foreign_toplevel) {
++		wlr_foreign_toplevel_handle_v1_set_maximized(view->foreign_toplevel, maximized);
++	}
++	// resized by dragging its edges or not
++	node_set_dirty(&view->container->node);
++}
++
++void view_update_wm_capabilities(struct sway_view *view) {
++	if (view->type != SWAY_VIEW_XDG_SHELL) {
++		return;
++	}
++	uint32_t caps = WLR_XDG_TOPLEVEL_WM_CAPABILITIES_FULLSCREEN;
++	if (config->client_window_requests) {
++		caps |= WLR_XDG_TOPLEVEL_WM_CAPABILITIES_MAXIMIZE |
++			WLR_XDG_TOPLEVEL_WM_CAPABILITIES_MINIMIZE |
++			WLR_XDG_TOPLEVEL_WM_CAPABILITIES_WINDOW_MENU;
++	}
++	wlr_xdg_toplevel_set_wm_capabilities(view->wlr_xdg_toplevel, caps);
++}
++
++struct sway_view *view_get_parent(struct sway_view *view) {
++	struct sway_view *parent = NULL;
++	switch (view->type) {
++	case SWAY_VIEW_XDG_SHELL:
++		if (view->wlr_xdg_toplevel && view->wlr_xdg_toplevel->parent) {
++			parent = view_from_wlr_xdg_surface(view->wlr_xdg_toplevel->parent->base);
++		}
++		break;
++	case SWAY_VIEW_XWAYLAND:
++#if WLR_HAS_XWAYLAND
++		if (view->wlr_xwayland_surface && view->wlr_xwayland_surface->parent &&
++				!view->wlr_xwayland_surface->parent->override_redirect) {
++			parent = view_from_wlr_xwayland_surface(view->wlr_xwayland_surface->parent);
++		}
++#endif
++		break;
++	}
++	return parent && parent != view && parent->surface && parent->container ? parent : NULL;
++}
++
+ void view_close(struct sway_view *view) {
+ 	if (view->impl->close) {
+ 		view->impl->close(view);
+@@ -842,6 +887,7 @@ void view_map(struct sway_view *view, struct wlr_surface *wlr_surface,
+ 		return;
+ 	}
+ 	view->surface = wlr_surface;
++	view->maximized = false;
+ 	view_populate_pid(view);
+ 	view->container = container_create(view);
+ 

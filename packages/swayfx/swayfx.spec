@@ -10,17 +10,32 @@
 # never replaces an installed swayfx; switching is explicit, in either
 # direction (dnf swap sway swayfx, dnf swap swayfx sway). The desktop
 # edition installs swayfx directly.
+#
+# Patches 2 to 4 add commands and behavior that upstream does not have; the
+# commands (client_window_requests, floating_resize_margin) are off unless
+# the Basalt shell turns them on.
 %global tag 0.6
 # The sway release this SwayFX version is based on.
 %global sway_base 1.11
 
 Name:           swayfx
 Version:        %{tag}
-Release:        2%{?dist}
+Release:        3%{?dist}
 Summary:        Sway with eye candy: rounded corners, shadows, blur, dimming
 License:        MIT
 URL:            https://github.com/WillPower3309/swayfx
 Source0:        %{url}/archive/refs/tags/%{tag}/%{name}-%{tag}.tar.gz
+# Surfaces were stretched to their container's size on every frame, input
+# was not: text selected a line away from the pointer, a maximized foot cut
+# off at the bottom. Not fixed upstream (0.6.1, main, 2026-12).
+Patch1:         0001-draw-a-surface-at-its-own-size-when-nothing-is-animated.patch
+# The maximize, minimize and menu buttons of applications that draw their
+# own title bar: handed to the shell over IPC (basalt-os issue 42).
+Patch2:         0002-pass-the-clients-window-requests-to-IPC.patch
+# Pointer resize from outside a floating window's edges.
+Patch3:         0003-resize-floating-windows-from-outside-their-edges.patch
+# Dialogs open over their window and stay above it.
+Patch4:         0004-keep-dialogs-with-their-window.patch
 
 BuildRequires:  gcc
 BuildRequires:  meson >= 1.3
@@ -67,7 +82,7 @@ sway's, plus the SwayFX commands (corner_radius, shadows, blur,
 default_dim_inactive and others). It replaces the sway package.
 
 %prep
-%autosetup -n %{name}-%{tag}
+%autosetup -p1 -n %{name}-%{tag}
 
 %build
 %meson \
@@ -102,6 +117,15 @@ rm -f %{buildroot}%{_datadir}/wayland-sessions/sway.desktop
 %{zsh_completions_dir}/_sway*
 
 %changelog
+* Sun Dec 06 2026 Basalt OS developers - 0.6-3
+- Draw a window's surface at its own size unless it is animated: what is
+  drawn under the pointer is what the application gets (text selection
+  off by the height of a title bar, foot cut off when maximized).
+- Pass the clients' maximize, minimize and window menu requests to the
+  shell over IPC, and tell them when they are maximized.
+- Resize floating windows with the pointer from outside their edges.
+- Open dialogs over their window and keep them above it.
+
 * Fri Dec 04 2026 Basalt OS developers - 0.6-2
 - Require scenefx 0.5-2 or later (NULL dereference when a layer's blur
   transparency mask is cleared crashed the session).

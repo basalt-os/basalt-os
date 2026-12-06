@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Build swayfx in a Fedora container: SwayFX from its release archive,
-# pinned by version and SHA-256 (the version is the spec's), against
-# Fedora's wlroots and scenefx. Not part of `make rpms` or CI (a C build
-# with its own dependencies); scripts/release/build.sh includes it.
+# pinned by version and SHA-256 (the version is the spec's), with the
+# patches in this directory, against Fedora's wlroots and scenefx. Not
+# part of `make rpms` or CI (a C build with its own dependencies);
+# scripts/release/build.sh includes it.
 #
 #   packages/swayfx/build.sh
 source "$(dirname "$0")/../../scripts/lib.sh"
@@ -19,6 +20,7 @@ tarball="$work/SOURCES/swayfx-$SWAYFX_VERSION.tar.gz"
 curl -fsSL --proto '=https' -o "$tarball" "https://github.com/WillPower3309/swayfx/archive/refs/tags/$SWAYFX_VERSION/swayfx-$SWAYFX_VERSION.tar.gz" ||
   die "download of SwayFX $SWAYFX_VERSION failed"
 echo "$SWAYFX_SHA256  $tarball" | sha256sum -c --quiet - || die "SwayFX archive checksum mismatch"
+cp -p "$pkg"/*.patch "$work/SOURCES/"
 cp -p "$pkg/swayfx.spec" "$work/SPECS/"
 
 log "swayfx: build in $FEDORA_IMAGE"

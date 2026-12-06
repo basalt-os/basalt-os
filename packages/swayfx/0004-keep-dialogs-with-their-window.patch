@@ -1,0 +1,101 @@
+Subject: [PATCH 4/4] tree: open dialogs over their window and keep them above it
+
+A floating dialog (an xdg_toplevel with a parent, an X11 window that is
+transient for another) was centered on the workspace, and its own window
+went over it when that one was focused. Center it on its window, inside
+the workspace, and raise a window's dialogs with it.
+---
+ sway/tree/container.c | 62 ++++++++++++++++++++++++++++++++++++++++++++-------
+ 1 file changed, 54 insertions(+), 8 deletions(-)
+
+diff --git a/sway/tree/container.c b/sway/tree/container.c
+index 2ebfc6c..b04836b 100644
+--- a/sway/tree/container.c
++++ b/sway/tree/container.c
+@@ -974,6 +974,30 @@ static void floating_natural_resize(struct sway_container *con) {
+ 	}
+ }
+ 
++// A dialog is centered over the window it belongs to, inside the workspace
++// when it fits there.
++static void center_on_parent(struct sway_container *con, struct sway_workspace *ws) {
++	struct sway_view *parent_view = view_get_parent(con->view);
++	struct sway_container *parent = parent_view ? parent_view->container : NULL;
++	if (!parent || parent->pending.workspace != ws || parent->pending.width <= 0) {
++		return;
++	}
++	double x = parent->pending.x + (parent->pending.width - con->pending.width) / 2;
++	double y = parent->pending.y + (parent->pending.height - con->pending.height) / 2;
++	if (con->pending.width <= ws->width) {
++		x = fmax(ws->x, fmin(x, ws->x + ws->width - con->pending.width));
++	}
++	if (con->pending.height <= ws->height) {
++		y = fmax(ws->y, fmin(y, ws->y + ws->height - con->pending.height));
++	}
++	x = floor(x);
++	y = floor(y);
++	con->pending.content_x += x - con->pending.x;
++	con->pending.content_y += y - con->pending.y;
++	con->pending.x = x;
++	con->pending.y = y;
++}
++
+ void container_floating_resize_and_center(struct sway_container *con) {
+ 	struct sway_workspace *ws = con->pending.workspace;
+ 	if (!ws) {
+@@ -1017,6 +1041,7 @@ void container_floating_resize_and_center(struct sway_container *con) {
+ 		con->pending.border_left = con->pending.border_right = true;
+ 
+ 		container_set_geometry_from_content(con);
++		center_on_parent(con, ws);
+ 	}
+ }
+ 
+@@ -1755,18 +1780,39 @@ void container_add_mark(struct sway_container *con, char *mark) {
+ 	ipc_event_window(con, "mark");
+ }
+ 
+-void container_raise_floating(struct sway_container *con) {
++static void raise_floating(struct sway_container *con, int depth) {
+ 	// Bring container to front by putting it at the end of the floating list.
+ 	struct sway_container *floater = container_toplevel_ancestor(con);
+-	if (container_is_floating(floater) && floater->pending.workspace) {
+-		// it's okay to just raise the scene directly instead of waiting
+-		// for the transaction to go through. We won't be reconfiguring
+-		// surfaces
+-		wlr_scene_node_raise_to_top(&floater->scene_tree->node);
++	if (!container_is_floating(floater) || !floater->pending.workspace) {
++		return;
++	}
++	// it's okay to just raise the scene directly instead of waiting
++	// for the transaction to go through. We won't be reconfiguring
++	// surfaces
++	wlr_scene_node_raise_to_top(&floater->scene_tree->node);
++
++	list_t *floating = floater->pending.workspace->floating;
++	list_move_to_end(floating, floater);
++	node_set_dirty(&floater->pending.workspace->node);
+ 
+-		list_move_to_end(floater->pending.workspace->floating, floater);
+-		node_set_dirty(&floater->pending.workspace->node);
++	// Its dialogs stay above it
++	if (!floater->view || depth <= 0) {
++		return;
++	}
++	list_t *others = create_list();
++	list_cat(others, floating);
++	for (int i = 0; i < others->length; i++) {
++		struct sway_container *other = others->items[i];
++		if (other != floater && other->view &&
++				view_get_parent(other->view) == floater->view) {
++			raise_floating(other, depth - 1);
++		}
+ 	}
++	list_free(others);
++}
++
++void container_raise_floating(struct sway_container *con) {
++	raise_floating(con, 8);
+ }
+ 
+ bool container_is_scratchpad_hidden(struct sway_container *con) {
