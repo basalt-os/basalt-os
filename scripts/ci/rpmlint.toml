@@ -30,15 +30,20 @@ Filters = [
     # basalt-vm-cursor (basalt-shell 0.5.1) is built the same way: Go runtime
     # and the DRM cursor ioctl through syscall, no shared library.
     'statically-linked-binary /usr/libexec/basalt-shell/basalt-vm-cursor',
+    # Likewise the Settings launcher and the helper that copies a kept
+    # display layout for the login screen (basalt-shell 0.11.0).
+    'statically-linked-binary /usr/libexec/basalt-shell/basalt-settings-launch',
+    'statically-linked-binary /usr/libexec/basalt-shell/basalt-greeter-displays',
     # cotty and cotty-guard are static Go builds without cgo on purpose: the
     # confinement drops capabilities on every thread with AllThreadsSyscall,
     # which Go refuses in cgo binaries.
     'statically-linked-binary /usr/bin/cotty',
     'statically-linked-binary /usr/bin/cotty-guard',
-    # basalt-shell's Settings entry shows only in the Basalt session
+    # basalt-shell's Settings and Screenshot entries show only in the Basalt session
     # (OnlyShowIn=Basalt; the session sets XDG_CURRENT_DESKTOP=sway:Basalt and
     # the shell's launcher matches it). desktop-file-validate, which rpmlint runs,
     # wants unregistered desktop names to start with X-; moving to X-Basalt
     # is a change in basalt-shell (entry and session together).
     'invalid-desktopfile /usr/share/applications/org.basalt.Settings.desktop value "Basalt;" for key "OnlyShowIn"',
+    'invalid-desktopfile /usr/share/applications/org.basalt.Screenshot.desktop value "Basalt;" for key "OnlyShowIn"',
 ]
