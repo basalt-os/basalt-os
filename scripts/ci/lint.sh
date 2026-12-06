@@ -24,14 +24,19 @@ if [[ "${1:-}" == --container ]]; then
   log "running the checks in $FEDORA_IMAGE"
   # The AppStream test renders an SVG icon; Fedora's image loaders (glycin)
   # run each load in a bwrap sandbox, which needs user namespaces. A host
-  # that restricts them through AppArmor (Ubuntu 24.04, GitHub's runners)
-  # refuses that to the container, and compose then fails with
-  # file-read-error. There, and only there, this throwaway container may
-  # make its own namespaces. Fedora hosts need nothing.
+  # that restricts them through AppArmor (Ubuntu 24.04) refuses that to the
+  # container, and compose then fails with file-read-error. On GitHub's
+  # throwaway runners, which do, this container may make its own namespaces.
+  # Never on a person's machine: rootful, with CAP_SYS_ADMIN and unconfined,
+  # it would be close to root there. Fedora hosts need nothing.
   sandbox=()
   if [[ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" == 1 ]]; then
-    sandbox=(--cap-add SYS_ADMIN --security-opt apparmor=unconfined --security-opt seccomp=unconfined)
-    log "this host restricts user namespaces: the check container may create its own (image loader sandbox)"
+    if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+      sandbox=(--cap-add SYS_ADMIN --security-opt apparmor=unconfined --security-opt seccomp=unconfined)
+      log "GitHub runner that restricts user namespaces: the check container may create its own (image loader sandbox)"
+    else
+      log "this host restricts user namespaces: the AppStream catalog test will fail here (image loader sandbox)"
+    fi
   fi
   in_fedora "${sandbox[@]}" -v "$REPO_ROOT:/src:ro" -w /src \
     -e FEDORA_RELEASE="$FEDORA_RELEASE" -e ACTIONLINT_VERSION="$ACTIONLINT_VERSION" -e ACTIONLINT_SHA256="$ACTIONLINT_SHA256" \
