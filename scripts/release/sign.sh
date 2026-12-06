@@ -214,7 +214,9 @@ bin="$out/$OB_REPO/$FEDORA_RELEASE/$ARCH"
 src="$out/$OB_REPO/$FEDORA_RELEASE/source"
 [[ ! -e "$out/$OB_REPO" ]] || die "$out/$OB_REPO exists; sign into a new directory"
 mkdir -p "$bin"
-printf '%s\n' "${rpms[@]}" | grep -q '\.src\.rpm$' && mkdir -p "$src"
+# Not grep -q: it stops reading at the first match, and with pipefail the
+# SIGPIPE of a printf still writing a long list reads as "no source RPMs".
+printf '%s\n' "${rpms[@]}" | grep '\.src\.rpm$' >/dev/null && mkdir -p "$src"
 for f in "${rpms[@]}"; do
   case "$f" in
     *.src.rpm) cp -p "$in/$f" "$src/" ;;
