@@ -31,7 +31,7 @@ work="$(mktemp -d)"
 trap 'sudo rm -rf "$work"' EXIT
 cotty_fetch "$work"
 mkdir -p "$work/deb" "$work/dist"
-cp -p "$pkg"/deb/* "$pkg/third-party-licenses.sh" "$pkg/org.openbasalt.cotty.metainfo.xml.in" "$work/deb/"
+cp -p "$pkg"/deb/* "$pkg/third-party-licenses.sh" "$work/deb/"
 
 # Go: the official release pinned in scripts/go-toolchain.conf, as for the
 # RPM build (it cross-compiles arm64 too).
@@ -39,7 +39,7 @@ tarball="$(go_toolchain)"
 log "cotty $COTTY_VERSION .deb (commit ${COTTY_COMMIT:0:12}; ${arches[*]}) in $FEDORA_IMAGE (Go $GO_VERSION)"
 in_fedora -v "$work:/w" -v "$tarball:/go.tar.gz:ro" -e VER="$COTTY_VERSION" -e EPOCH="$COTTY_EPOCH" -e ARCHES="${arches[*]}" \
   -e NFPM_VERSION="$NFPM_VERSION" "$FEDORA_IMAGE" bash -euc '
-  dnf -q -y install tar gzip git appstream >/dev/null 2>&1 || { echo "dnf install failed"; exit 1; }
+  dnf -q -y install tar gzip git appstream desktop-file-utils >/dev/null 2>&1 || { echo "dnf install failed"; exit 1; }
   tar -C /opt -xzf /go.tar.gz
   export PATH=/opt/go/bin:$PATH
   export SOURCE_DATE_EPOCH="$EPOCH" GOTOOLCHAIN=local CGO_ENABLED=0 GOOS=linux
@@ -50,6 +50,10 @@ in_fedora -v "$work:/w" -v "$tarball:/go.tar.gz:ro" -e VER="$COTTY_VERSION" -e E
   # nfpm for the build host, at the pinned version.
   (cd / && GOBIN=/tmp/tools GOFLAGS= go install "github.com/goreleaser/nfpm/v2/cmd/nfpm@$NFPM_VERSION") >/dev/null 2>&1 ||
     { echo "cannot build nfpm $NFPM_VERSION"; exit 1; }
+  # The launcher and the AppStream metadata that cotty.yaml installs
+  # (docs/appstream.md).
+  appstreamcli validate --no-net "$src/dist/metainfo/org.openbasalt.cotty.metainfo.xml"
+  desktop-file-validate "$src/dist/desktop/org.openbasalt.cotty.desktop"
   changes="$(LC_ALL=C date -u -d "@$EPOCH" -R)"
   for arch in $ARCHES; do
     build="/tmp/build/$arch"
@@ -59,11 +63,6 @@ in_fedora -v "$work:/w" -v "$tarball:/go.tar.gz:ro" -e VER="$COTTY_VERSION" -e E
     done
     printf "cotty (%s-1) testing; urgency=medium\n\n  * Snapshot of cotty at commit %s for the testing suite.\n\n -- Basalt OS project <noreply@basalt-os.org>  %s\n" \
       "$VER" "${VER##*.}" "$changes" | gzip -9n >"$build/doc/changelog.Debian.gz"
-    # AppStream metadata (docs/appstream.md), dated by the pinned commit.
-    sed -e "s/@VERSION@/$VER/" -e "s/@DATE@/$(date -u -d "@$EPOCH" +%Y-%m-%d)/" \
-      /w/deb/org.openbasalt.cotty.metainfo.xml.in >"$build/org.openbasalt.cotty.metainfo.xml"
-    appstreamcli validate --no-net "$build/org.openbasalt.cotty.metainfo.xml" >/dev/null ||
-      { appstreamcli validate --no-net "$build/org.openbasalt.cotty.metainfo.xml"; exit 1; }
     bash /w/deb/third-party-licenses.sh "$src/vendor" | gzip -9n >"$build/doc/THIRD-PARTY-LICENSES.gz"
     for p in cotty cotty-guard; do
       (cd /w/deb && ARCH="$arch" PKG_VERSION="$VER" BUILD="$build" SRC="$src" \

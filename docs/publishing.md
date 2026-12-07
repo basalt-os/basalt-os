@@ -172,6 +172,26 @@ already published for one of them is kept byte-identical by
 merge-published.sh (the newly built one is dropped), so building again for
 an older kernel costs only a signature.
 
+When that kernel then reaches updates, its module is already published and
+only `kmod-nvidia-open` has to follow it. `build-nonfree.sh follower` builds
+just that package and `basalt-nvidia`, for the newest kernel of Fedora's
+fedora and updates repositories whose module the channel already has. No
+module is built, so neither `sign-modules.sh` nor the module signing key is
+needed:
+
+```sh
+OB_REPO=basalt-nonfree-testing scripts/release/build-nonfree.sh follower /tmp/follower-in
+OB_REPO=basalt-nonfree-testing scripts/release/merge-published.sh /tmp/follower-in
+OB_REPO=basalt-nonfree-testing scripts/release/sign.sh --op /tmp/follower-in /tmp/follower-out
+OB_REPO=basalt-nonfree-testing CLIENT_TEST_DEPS_URL=https://obpkg.org/basalt scripts/release/client-test.sh /tmp/follower-out packages/basalt-release/RPM-GPG-KEY-basalt nvidia-driver-compute
+scripts/release/upload.sh /tmp/follower-out
+scripts/release/nonfree-kernels.sh
+```
+
+It refuses a kernel without a published module and an updates-testing
+kernel: no system could install that follower. The modules of older
+kernels stay published.
+
 ## Build
 
 `build.sh` builds every package from a clean checkout of a commit:

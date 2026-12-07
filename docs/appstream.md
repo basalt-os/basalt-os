@@ -93,10 +93,11 @@ handles every component type.
 | basalt-prompt | basalt | `org.basalt_os.Prompt` | console-application | not needed |
 | basalt-shell | basalt-testing | `org.basalt_os.Shell` | desktop-application | `org.basalt.Settings.desktop`; the Basalt mark as its catalog icon |
 | basalt-security-activity | basalt-testing | `org.basalt_os.SecurityActivity` | desktop-application | yes |
-| cotty | basalt-testing, apt testing | `org.openbasalt.cotty` | console-application | not needed |
+| cotty | basalt-testing, apt testing | `org.openbasalt.cotty` | desktop-application | yes (`Terminal=true`: the session manager) |
 
-The metadata of basalt-shell and basalt-security-activity lives in their
-own repositories (basalt-os/basalt-shell, basalt-os/basalt-apps); the rest
+The metadata of basalt-shell, basalt-security-activity and cotty lives in
+their own repositories (basalt-os/basalt-shell, basalt-os/basalt-apps,
+openbasalt/cotty); the rest
 lives next to each spec here. A package's metadata reaches the catalog when
 that package is next built with a new version: an unchanged version keeps
 the published RPM (see Later publishes in docs/publishing.md).
@@ -152,8 +153,8 @@ the published RPM (see Later publishes in docs/publishing.md).
 
 - The apt repository has no DEP-11 catalog (`Components-<arch>.yml.gz`
   and icon archives referenced from `Release`). The cotty .deb already
-  ships its metainfo; the catalog step for `sign-apt.sh` is a follow-up.
-- Screenshots exist for the shell, Security and Activity and cotty only.
+  ships its metainfo, launcher and icon; the catalog step for `sign-apt.sh` is a follow-up.
+- Screenshots exist for the shell and Security and Activity only.
 - GNOME Software lists no `console-application`; a command line tool shows
   there only with a launcher (a desktop file with `Terminal=true`), which
   is a product decision per tool.

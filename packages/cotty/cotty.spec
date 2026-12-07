@@ -28,15 +28,15 @@ ExclusiveArch:  x86_64 aarch64
 Source0:        cotty-%{version}.tar.gz
 Source1:        cotty-%{version}-vendor.tar.gz
 Source2:        third-party-licenses.sh
-Source3:        org.openbasalt.cotty.metainfo.xml.in
 
 # Go: built with the official Go release pinned in scripts/go-toolchain.conf,
 # not Fedora's golang, which can lag behind Go's security releases (cotty's
 # go.mod names go 1.27.4 since its 2026-11-16 commit). build.sh puts a
 # checksum-verified copy first in PATH; nothing is downloaded here.
 BuildRequires:  systemd-rpm-macros
-# %%check validates the AppStream metadata.
+# %%check validates the AppStream metadata and the desktop entry.
 BuildRequires:  appstream
+BuildRequires:  desktop-file-utils
 
 %description
 cotty runs one real terminal session that a person and an AI coding agent
@@ -78,12 +78,11 @@ bash %{SOURCE2} vendor >THIRD-PARTY-LICENSES
 %install
 install -Dpm 0755 bin/cotty %{buildroot}%{_bindir}/cotty
 install -Dpm 0755 bin/cotty-guard %{buildroot}%{_bindir}/cotty-guard
-# AppStream metadata for software centers (docs/appstream.md): this
-# version, dated by SOURCE_DATE_EPOCH (build.sh sets it to the time of the pinned commit).
-appstream_date=$(date -u -d "@${SOURCE_DATE_EPOCH:-$(date +%%s)}" +%%Y-%%m-%%d)
-install -d %{buildroot}%{_metainfodir}
-sed -e "s/@VERSION@/%{version}/" -e "s/@DATE@/$appstream_date/" %{SOURCE3} \
-    >%{buildroot}%{_metainfodir}/org.openbasalt.cotty.metainfo.xml
+# The launcher (the session manager in a terminal), its icon and the
+# AppStream metadata for software centers (docs/appstream.md), upstream's.
+install -Dpm 0644 dist/desktop/org.openbasalt.cotty.desktop %{buildroot}%{_datadir}/applications/org.openbasalt.cotty.desktop
+install -Dpm 0644 dist/icons/hicolor/scalable/apps/org.openbasalt.cotty.svg %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/org.openbasalt.cotty.svg
+install -Dpm 0644 dist/metainfo/org.openbasalt.cotty.metainfo.xml %{buildroot}%{_metainfodir}/org.openbasalt.cotty.metainfo.xml
 install -Dpm 0644 dist/systemd/cotty-guard.service %{buildroot}%{_unitdir}/cotty-guard.service
 
 %check
@@ -92,6 +91,7 @@ install -Dpm 0644 dist/systemd/cotty-guard.service %{buildroot}%{_unitdir}/cotty
 export CGO_ENABLED=0 GOFLAGS=-mod=vendor GOTOOLCHAIN=local GOPROXY=off
 go test ./internal/... ./cmd/...
 appstreamcli validate --no-net %{buildroot}%{_metainfodir}/org.openbasalt.cotty.metainfo.xml
+desktop-file-validate %{buildroot}%{_datadir}/applications/org.openbasalt.cotty.desktop
 
 %post guard
 %systemd_post cotty-guard.service
@@ -122,6 +122,8 @@ fi
 %license LICENSE THIRD-PARTY-LICENSES
 %doc README.md SECURITY.md CHANGELOG.md docs
 %{_bindir}/cotty
+%{_datadir}/applications/org.openbasalt.cotty.desktop
+%{_datadir}/icons/hicolor/scalable/apps/org.openbasalt.cotty.svg
 %{_metainfodir}/org.openbasalt.cotty.metainfo.xml
 
 %files guard
@@ -133,7 +135,14 @@ fi
 # The newest entry's version comes from packages/cotty/source.conf, so a pin
 # bump changes no line here; older entries name the version they shipped.
 %changelog
-* Fri Dec 04 2026 Basalt OS project <noreply@basalt-os.org> - %{version}-%{release}
+* Sun Dec 06 2026 Basalt OS project <noreply@basalt-os.org> - %{version}-%{release}
+- Snapshot of cotty main: reattach to a session from another terminal (the
+  code box, the attach and approval prompts), a status line that says when
+  root is at work, the state of the running command.
+- A launcher and its icon: cotty's session manager shows in application
+  menus and software centers. The AppStream metadata is upstream's now.
+
+* Fri Dec 04 2026 Basalt OS project <noreply@basalt-os.org> - 0.1.0~git20261204213845.13dfa1eeb83a-1
 - Snapshot of cotty main with the session manager (cotty tui, and cotty
   alone on a terminal) and fixes: cotty ls typed in a shared session no
   longer hides it from its agents, term_run on a narrow terminal, the

@@ -64,7 +64,15 @@ contents:
     dst: /usr/share/doc/cotty/THIRD-PARTY-LICENSES.gz
     expand: true
     file_info: {mode: 0644}
-  - src: ${BUILD}/org.openbasalt.cotty.metainfo.xml
+  - src: ${SRC}/dist/desktop/org.openbasalt.cotty.desktop
+    dst: /usr/share/applications/org.openbasalt.cotty.desktop
+    expand: true
+    file_info: {mode: 0644}
+  - src: ${SRC}/dist/icons/hicolor/scalable/apps/org.openbasalt.cotty.svg
+    dst: /usr/share/icons/hicolor/scalable/apps/org.openbasalt.cotty.svg
+    expand: true
+    file_info: {mode: 0644}
+  - src: ${SRC}/dist/metainfo/org.openbasalt.cotty.metainfo.xml
     dst: /usr/share/metainfo/org.openbasalt.cotty.metainfo.xml
     expand: true
     file_info: {mode: 0644}
