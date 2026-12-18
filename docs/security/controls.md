@@ -297,13 +297,15 @@ Requirement: Every published repomd.xml signature MUST carry an expiration time 
 
 Rationale: A valid signature does not prove that metadata is current. Someone who controls the bucket, the CDN or the network path could keep serving an older, validly signed repository and hold machines on vulnerable packages; the expiration bounds how long that can last.
 
-Implemented in: `scripts/release/sign.sh`, `scripts/release/upload.sh`, `scripts/release/merge-published.sh`, `scripts/release/metadata-expiry.sh`, `.github/workflows/metadata-expiry.yml`, `scripts/release/sign-schedule.sh`, `scripts/release/metadata-renew.sh`, `scripts/release/renew-sign.sh`, `.github/workflows/metadata-renew.yml`.
+Implemented in: `scripts/release/sign.sh`, `scripts/release/upload.sh`, `scripts/release/merge-published.sh`, `scripts/release/metadata-expiry.sh`, `.github/workflows/metadata-expiry.yml`, `scripts/release/sign-schedule.sh`, `scripts/release/metadata-renew.sh`, `scripts/release/renew-sign.sh`, `scripts/release/pins.sh`, `.github/workflows/metadata-renew.yml`, `scripts/release/metadata-watch.sh`.
 
 Verified by:
 
 - Test: `scripts/release/tests/metadata-expiry-test.sh`, `dnf accepted an expired repository signature`
 - Test: `scripts/release/tests/metadata-renew-test.sh`, `unpinned repomd.xml fails`
 - Test: `scripts/release/tests/metadata-renew-test.sh`, `foreign signatures fail`
+- Test: `scripts/release/tests/metadata-renew-test.sh`, `renew-sign.sh: an older repomd.xml is refused`
+- Test: `scripts/release/tests/metadata-renew-test.sh`, `watch: a disabled workflow fails`
 - Test: `scripts/release/tests/renewal-client-test.sh`, `day 15: renewed metadata accepted`
 - Test: `scripts/release/tests/upload-test.sh`, `a tree without a metadata expiration is refused`
 - Test: `scripts/release/sign.sh`, `metadata signature without the expected expiration`
