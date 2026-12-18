@@ -3,13 +3,19 @@
 # docs/publishing.md, Metadata renewal, says how to install it. It reads only
 # public data and holds no secret. Adjust the checkout path; put
 # OB_WATCH_HOOK=<command> (run with the report on stdin when something is
-# wrong) in ~/.config/basalt-metadata-watch.env.
+# wrong) and, for a heartbeat, OB_WATCH_OK_FILE=<file> or
+# OB_WATCH_OK_HOOK=<command> in ~/.config/basalt-metadata-watch.env.
+# A run that hangs is stopped after 15 minutes; any failure that the run
+# did not report itself (a timeout, a crash, a hook that failed) starts
+# basalt-metadata-watch-failure.service, which runs the hook.
 [Unit]
 Description=Basalt OS repository metadata watch (obpkg.org and its renewal workflows)
 Wants=network-online.target
 After=network-online.target
+OnFailure=basalt-metadata-watch-failure.service
 
 [Service]
 Type=oneshot
+TimeoutStartSec=15min
 EnvironmentFile=-%h/.config/basalt-metadata-watch.env
 ExecStart=%h/src/basalt-os/scripts/release/metadata-watch.sh

@@ -19,14 +19,24 @@
 # (OB_SIGNING_SUBKEY, with the key in OB_RELEASE_PUBKEY), has expired, has a
 # creation time more than an hour in the future (clients refuse it until
 # then), or expires in fewer than N days (default 10; S days, default N,
-# for a repository that publishes a signature schedule, which
-# metadata-renew.yml renews every 7 days), and when the check cannot run
+# for a repository whose published signature schedule belongs to the
+# published repomd.xml, which metadata-renew.yml renews every 7 days), and
+# when the check cannot run
 # (download, key import). A signature without an expiration (made before
 # metadata expiry existed) is a warning, not a failure: the repository
 # should be signed again, but nothing is about to break. Under GitHub
 # Actions both show as annotations and as lines of the job summary.
 # The scheduled workflow .github/workflows/metadata-expiry.yml runs it, so
 # a repository about to expire shows up as a failed run.
+# The schedule is encrypted, so whether it belongs to the published
+# repomd.xml is judged from the times the server gives (Last-Modified):
+# upload.sh writes a schedule right before its repomd.xml and a renewal
+# writes it after, so a schedule more than an hour older than repomd.xml is
+# one left from an earlier publish, and the repository gets N days. Without
+# those times it gets N days too.
+# Every fetch gives up after OB_FETCH_MAX_TIME seconds (default 60), with
+# OB_FETCH_RETRIES more tries (default 5) OB_FETCH_RETRY_DELAY seconds apart
+# (default 5).
 source "$(dirname "$0")/../lib.sh"
 
 : "${OB_PUBLIC_URL:=https://obpkg.org}"
@@ -35,6 +45,12 @@ url_proto='=https'
 [[ "$OB_PUBLIC_URL" == http://* ]] && url_proto='=http,https'
 : "${OB_SIGNING_SUBKEY:=302461D26520E077D07FFCA9AA27C62C36CCFC4B}"
 : "${OB_RELEASE_PUBKEY:=$REPO_ROOT/packages/basalt-release/RPM-GPG-KEY-basalt}"
+: "${OB_FETCH_MAX_TIME:=60}"
+: "${OB_FETCH_RETRIES:=5}"
+: "${OB_FETCH_RETRY_DELAY:=5}"
+for v in OB_FETCH_MAX_TIME OB_FETCH_RETRIES OB_FETCH_RETRY_DELAY; do
+  [[ "${!v}" =~ ^[0-9]{1,4}$ ]] || die "$v must be a number"
+done
 min_days=10 sched_min_days=""
 file_mode=0 repomd="" asc=""
 repos=()
@@ -106,12 +122,19 @@ check() {
 
 # fetch URL FILE: 0 when fetched, 1 when the server answers 404, 2 otherwise
 # (a failure of that repository, counted; the others are still checked).
+# $fetch_modified: the object's Last-Modified (epoch), empty when unknown.
+fetch_modified=""
 fetch() {
-  local code
-  if ! code="$(curl -sSL --proto "$url_proto" "${CURL_RETRY[@]}" -H 'Cache-Control: no-cache' -o "$2" -w '%{http_code}' "$1" 2>&1)"; then
+  local code lm
+  fetch_modified=""
+  if ! code="$(curl -sSL --proto "$url_proto" --max-time "$OB_FETCH_MAX_TIME" --retry "$OB_FETCH_RETRIES" \
+    --retry-delay "$OB_FETCH_RETRY_DELAY" --retry-all-errors -H 'Cache-Control: no-cache' -D "$work/headers" \
+    -o "$2" -w '%{http_code}' "$1" 2>&1)"; then
     failed "cannot fetch ${1%%\?*}: ${code//$'\n'/ }"
     return 2
   fi
+  lm="$(tr -d '\r' <"$work/headers" | sed -n 's/^[Ll]ast-[Mm]odified: *//p' | tail -1)"
+  [[ -n "$lm" ]] && fetch_modified="$(date -d "$lm" +%s 2>/dev/null || true)"
   case "$code" in 200) return 0 ;; 404) return 1 ;; *) failed "${1%%\?*}: HTTP $code"; return 2 ;; esac
 }
 
@@ -122,6 +145,7 @@ else
     for sub in "$ARCH" source; do
       url="$OB_PUBLIC_URL/$repo/$FEDORA_RELEASE/$sub/repodata"
       rc=0; fetch "$url/repomd.xml?v=$now" "$work/repomd.xml" || rc=$?
+      repomd_modified="$fetch_modified"
       [[ $rc == 2 ]] && continue
       if [[ $rc == 1 ]]; then
         echo "--   $repo/$FEDORA_RELEASE/$sub: not published"
@@ -130,11 +154,17 @@ else
       rc=0; fetch "$url/repomd.xml.asc?v=$now" "$work/repomd.xml.asc" || rc=$?
       [[ $rc == 1 ]] && failed "$repo/$FEDORA_RELEASE/$sub: repomd.xml.asc missing"
       [[ $rc == 0 ]] || continue
-      # A repository with a signature schedule is renewed every 7 days.
+      # A repository whose schedule belongs to its repomd.xml is renewed
+      # every 7 days (see the top: judged from Last-Modified).
       limit="$min_days"
       rc=0; fetch "$url/repomd.xml.schedule?v=$now" "$work/schedule" || rc=$?
-      [[ $rc == 0 ]] && limit="$sched_min_days"
       [[ $rc == 2 ]] && continue
+      if [[ $rc == 0 && "$repomd_modified" =~ ^[0-9]+$ && "$fetch_modified" =~ ^[0-9]+$ ]] &&
+        (( fetch_modified >= repomd_modified - 3600 )); then
+        limit="$sched_min_days"
+      elif [[ $rc == 0 ]]; then
+        echo "--   $repo/$FEDORA_RELEASE/$sub: its schedule is not known to belong to repomd.xml (older, or no Last-Modified): $min_days days apply"
+      fi
       check "$repo/$FEDORA_RELEASE/$sub" "$work/repomd.xml" "$work/repomd.xml.asc" "$limit"
     done
   done
