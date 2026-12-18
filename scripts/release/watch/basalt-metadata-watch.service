@@ -1,0 +1,15 @@
+# Repository metadata watch (scripts/release/metadata-watch.sh), outside
+# GitHub. A systemd user unit for a machine that is not the release signer;
+# docs/publishing.md, Metadata renewal, says how to install it. It reads only
+# public data and holds no secret. Adjust the checkout path; put
+# OB_WATCH_HOOK=<command> (run with the report on stdin when something is
+# wrong) in ~/.config/basalt-metadata-watch.env.
+[Unit]
+Description=Basalt OS repository metadata watch (obpkg.org and its renewal workflows)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=-%h/.config/basalt-metadata-watch.env
+ExecStart=%h/src/basalt-os/scripts/release/metadata-watch.sh

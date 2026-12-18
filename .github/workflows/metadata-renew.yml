@@ -13,6 +13,12 @@
 # Without them it only reports how long each published signature stays
 # valid. A failed run is the reminder to sign again (renew-sign.sh).
 # No pull_request trigger: nothing from a pull request runs here.
+# GitHub creates the environment, unprotected, if this runs before the
+# setup (docs/metadata-renewal-setup.md); the job then refuses to use any
+# secret until the environment allows deployments from main only.
+# GitHub disables scheduled workflows of a public repository after 60 days
+# without activity: scripts/release/metadata-watch.sh, outside GitHub,
+# reports that.
 name: Metadata renewal
 
 on:
@@ -48,9 +54,22 @@ jobs:
           # The secrets go to 0600 files on a tmpfs, shredded at the end,
           # never to a command line.
           umask 077
+          # The environment must allow only main (a branch policy); read
+          # through the public API of this public repository.
+          policy="$(curl -fsSL -H 'Accept: application/vnd.github+json' \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/environments/obpkg-renew" |
+            python3 -c 'import json,sys; p=json.load(sys.stdin).get("deployment_branch_policy"); print("none" if not p else ("protected" if p.get("protected_branches") else "custom" if p.get("custom_branch_policies") else "none"))' || echo unknown)"
+          if [ "$policy" = none ]; then
+            echo "::error title=Repository metadata renewal::the obpkg-renew environment has no deployment branch policy: protect it (docs/metadata-renewal-setup.md, step 1) before its secrets are used"
+            unset RENEW_KEY R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_ENDPOINT
+            exit 1
+          elif [ "$policy" = unknown ]; then
+            echo "::warning title=Repository metadata renewal::cannot read the protection of the obpkg-renew environment: report only, nothing renewed"
+            unset RENEW_KEY R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_ENDPOINT
+          fi
           d="$(mktemp -d /dev/shm/metadata-renew.XXXXXX)"
           trap 'find "$d" -type f -exec shred -u {} + 2>/dev/null; rm -rf "$d"' EXIT
-          if [ -n "$RENEW_KEY" ] && [ -n "$R2_ACCESS_KEY_ID" ] && [ -n "$R2_SECRET_ACCESS_KEY" ] && [ -n "$R2_ENDPOINT" ]; then
+          if [ -n "${RENEW_KEY:-}" ] && [ -n "${R2_ACCESS_KEY_ID:-}" ] && [ -n "${R2_SECRET_ACCESS_KEY:-}" ] && [ -n "${R2_ENDPOINT:-}" ]; then
             printf '%s\n' "$RENEW_KEY" >"$d/renew-key.asc"
             printf '%s\n' "$R2_ACCESS_KEY_ID" >"$d/access-key-id"
             printf '%s\n' "$R2_SECRET_ACCESS_KEY" >"$d/secret-access-key"
