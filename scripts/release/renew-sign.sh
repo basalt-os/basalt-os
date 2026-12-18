@@ -107,9 +107,9 @@ while IFS= read -r line || [[ -n "$line" ]]; do
   d="$out/${path%/repomd.xml}"
   mkdir -p "$d"
   url="$OB_PUBLIC_URL/$path"
-  curl -fsSL --proto "$url_proto" "${CURL_RETRY[@]}" -H 'Cache-Control: no-cache' -o "$d/repomd.xml" "$url?v=$(date +%s)" ||
+  curl -fsSL --proto "$url_proto" --max-time 60 "${CURL_RETRY[@]}" -H 'Cache-Control: no-cache' -o "$d/repomd.xml" "$url?v=$(date +%s)" ||
     die "cannot fetch $url"
-  curl -fsSL --proto "$url_proto" "${CURL_RETRY[@]}" -H 'Cache-Control: no-cache' -o "$check_home/current.asc" "$url.asc?v=$(date +%s)" ||
+  curl -fsSL --proto "$url_proto" --max-time 60 "${CURL_RETRY[@]}" -H 'Cache-Control: no-cache' -o "$check_home/current.asc" "$url.asc?v=$(date +%s)" ||
     die "cannot fetch $url.asc"
   if [[ "$(sha256sum "$d/repomd.xml" | cut -d' ' -f1)" != "$pin" ]]; then
     got_rev="$(repomd_revision "$d/repomd.xml")"

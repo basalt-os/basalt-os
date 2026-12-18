@@ -60,7 +60,7 @@ fi
 for repo in "${repos[@]}"; do
   for sub in "$ARCH" source; do
     path="$repo/$FEDORA_RELEASE/$sub/repodata/repomd.xml"
-    code="$(curl -sSL --proto "$url_proto" "${CURL_RETRY[@]}" -H 'Cache-Control: no-cache' -o "$work/repomd.xml" -w '%{http_code}' "$OB_PUBLIC_URL/$path?v=$(date +%s)")" ||
+    code="$(curl -sSL --proto "$url_proto" --max-time 60 "${CURL_RETRY[@]}" -H 'Cache-Control: no-cache' -o "$work/repomd.xml" -w '%{http_code}' "$OB_PUBLIC_URL/$path?v=$(date +%s)")" ||
       die "cannot fetch $OB_PUBLIC_URL/$path"
     case "$code" in
       200) ;;
@@ -71,7 +71,7 @@ for repo in "${repos[@]}"; do
         ;;
       *) die "$OB_PUBLIC_URL/$path: HTTP $code" ;;
     esac
-    curl -fsSL --proto "$url_proto" "${CURL_RETRY[@]}" -H 'Cache-Control: no-cache' -o "$work/repomd.xml.asc" "$OB_PUBLIC_URL/$path.asc?v=$(date +%s)" ||
+    curl -fsSL --proto "$url_proto" --max-time 60 "${CURL_RETRY[@]}" -H 'Cache-Control: no-cache' -o "$work/repomd.xml.asc" "$OB_PUBLIC_URL/$path.asc?v=$(date +%s)" ||
       die "cannot fetch $OB_PUBLIC_URL/$path.asc"
     st="$(gpg --batch --status-fd 1 --verify "$work/repomd.xml.asc" "$work/repomd.xml" 2>/dev/null || true)"
     if ! grep -q "^\[GNUPG:\] VALIDSIG $fpr " <<<"$st" || grep -q '^\[GNUPG:\] REVKEYSIG ' <<<"$st"; then

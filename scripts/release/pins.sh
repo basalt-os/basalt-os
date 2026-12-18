@@ -11,11 +11,14 @@
 
 PIN_PATH_RE='^(basalt|basalt-tools|basalt-testing|basalt-nonfree|basalt-nonfree-testing)/[0-9]+/(x86_64|aarch64|source)/repodata/repomd\.xml$'
 
-# repomd_revision FILE: the <revision> of a repomd.xml, 0 without one.
+# repomd_revision FILE: the <revision> of a repomd.xml, 0 without one or
+# with one that is not a plain number without a leading zero (so it never
+# counts as newer than a pin: fail closed).
 repomd_revision() {
   local r
-  r="$(sed -n 's:.*<revision>\([0-9]\{1,12\}\)</revision>.*:\1:p' "$1" | head -1)"
-  echo "${r:-0}"
+  r="$(sed -n 's:.*<revision>\([0-9]*\)</revision>.*:\1:p' "$1" | head -1)"
+  [[ "$r" =~ ^[1-9][0-9]{0,11}$ ]] || r=0
+  echo "$r"
 }
 
 # revision_date REVISION: the revision as a date (UTC).
@@ -32,7 +35,7 @@ pin_parse() {
   read -r pin_sum pin_path pin_rev extra <<<"$1"
   [[ -z "$pin_sum" || "$pin_sum" == \#* ]] && return 1
   [[ "$pin_sum" =~ ^[0-9a-f]{64}$ && "$pin_path" =~ $PIN_PATH_RE && -z "$extra" ]] &&
-    [[ -z "$pin_rev" || "$pin_rev" =~ ^[0-9]{1,12}$ ]] || die "bad pin: $1"
+    [[ -z "$pin_rev" || "$pin_rev" =~ ^(0|[1-9][0-9]{0,11})$ ]] || die "bad pin: $1"
   return 0
 }
 

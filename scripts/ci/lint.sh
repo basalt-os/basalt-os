@@ -40,6 +40,7 @@ if [[ "${1:-}" == --container ]]; then
   fi
   in_fedora "${sandbox[@]}" -v "$REPO_ROOT:/src:ro" -w /src \
     -e FEDORA_RELEASE="$FEDORA_RELEASE" -e ACTIONLINT_VERSION="$ACTIONLINT_VERSION" -e ACTIONLINT_SHA256="$ACTIONLINT_SHA256" \
+    -e CI="${CI:-}" \
     "$FEDORA_IMAGE" bash -euc '
       dnf -q -y install make ShellCheck rpmlint pykickstart python3 python3-pyyaml tar gzip git zsh fish openssl libxml2 awscli2 bc createrepo_c gnupg2 util-linux-core \
         appstream-compose cpio rpm-build >/dev/null 2>&1 ||

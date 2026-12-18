@@ -362,7 +362,14 @@ if [[ "$repo" != apt && "$repo" != renewal ]] && [[ "$OB_R2_BUCKET" == obpkg || 
   if [[ -f "$pins" ]]; then
     while IFS= read -r line || [[ -n "$line" ]]; do
       pin_parse "$line" || continue
-      [[ "$pin_path" == "$repo/"* ]] || printf '%s %s %s\n' "$pin_sum" "$pin_path" "$pin_rev" >>"$new_pins"
+      # Only the repomd.xml files of this tree change; a subdirectory the
+      # tree does not have (a publish without source RPMs) keeps its pin.
+      if printf '%s\n' "${repos[@]}" | sed 's|$|/repodata/repomd.xml|' | grep -qxF "$pin_path"; then
+        continue
+      fi
+      [[ "$pin_path" == "$repo/"* ]] &&
+        log "WARNING: $pin_path stays pinned: this tree does not publish it, so the older one stays in the bucket and is renewed from its own schedule if it has one"
+      printf '%s %s %s\n' "$pin_sum" "$pin_path" "$pin_rev" >>"$new_pins"
     done <"$pins"
   fi
   for r in "${repos[@]}"; do

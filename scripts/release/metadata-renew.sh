@@ -32,7 +32,10 @@
 #      creation time in the future, which clients refuse). Right before the
 #      upload, and again after it, repomd.xml is read again: if it is no
 #      longer the pinned one, a publish ran at the same time and the run
-#      fails, saying what is in the bucket. Only keys of the form
+#      fails. When the publish's own signature was overwritten, it puts that
+#      signature back from the new repomd.xml's schedule (entry 000, checked
+#      against the new repomd.xml with the release key), or says what to do
+#      when it cannot. Only keys of the form
 #      <repo>/<releasever>/<arch or source>/repodata/repomd.xml.asc are
 #      ever written.
 # Credentials for the bucket: OB_R2_ACCESS_KEY_ID_FILE,
@@ -181,7 +184,7 @@ get() {
     get_err="${out//$'\n'/ }"
     return 2
   fi
-  if ! code="$(curl -sSL --proto "$url_proto" "${CURL_RETRY[@]}" -H 'Cache-Control: no-cache' -o "$f" -w '%{http_code}' \
+  if ! code="$(curl -sSL --proto "$url_proto" --max-time 60 "${CURL_RETRY[@]}" -H 'Cache-Control: no-cache' -o "$f" -w '%{http_code}' \
     "$OB_PUBLIC_URL/$k?v=$now.$RANDOM" 2>&1)"; then
     get_err="cannot fetch $OB_PUBLIC_URL/$k: ${code//$'\n'/ }"
     return 2
@@ -214,6 +217,35 @@ still_pinned() {
   get "$1" "$3/check.xml" && [[ "$(sha256sum "$3/check.xml" | cut -d' ' -f1)" == "$2" ]]
 }
 
+# repair_new PATH DIR: after a publish landed during an upload, put back the
+# publish's own signature: entry 000 of the new repomd.xml's schedule, when
+# the schedule names that repomd.xml and entry 000 is a good signature of it
+# by the packages subkey that clients accept now. $DIR/check.xml holds the
+# new repomd.xml. 0 when done; otherwise $repair_why says why not.
+repair_why=""
+repair_new() {
+  local path="$1" d="$2" new c e rc
+  new="$(sha256sum "$d/check.xml" | cut -d' ' -f1)"
+  rc=0; get "$path.schedule" "$d/new.schedule" || rc=$?
+  [[ $rc == 0 ]] || { repair_why="no schedule for the new repomd.xml"; return 1; }
+  mkdir -p "$d/new"
+  if ! gpg --batch --quiet --decrypt -o "$d/new.tar" "$d/new.schedule" 2>/dev/null ||
+    ! tar -C "$d/new" --no-same-owner --no-same-permissions -xf "$d/new.tar" 2>/dev/null; then
+    repair_why="cannot decrypt the new schedule"; return 1
+  fi
+  grep -qxF "repomd-sha256 $new" "$d/new/MANIFEST" 2>/dev/null ||
+    { repair_why="the schedule in the bucket is not the new repomd.xml's"; return 1; }
+  [[ -f "$d/new/000.asc" && ! -L "$d/new/000.asc" ]] || { repair_why="the new schedule has no entry 000"; return 1; }
+  c="" e=""
+  read -r c e < <(sig_times "$d/new/000.asc" "$d/check.xml"; echo) || true
+  [[ "$c" =~ ^[0-9]+$ && "$e" =~ ^[1-9][0-9]*$ ]] && (( c <= now + 3600 && e > now + 3600 )) ||
+    { repair_why="entry 000 of the new schedule is not a valid signature of the new repomd.xml"; return 1; }
+  put_signature "$path.asc" "$d/new/000.asc" || { repair_why="upload of entry 000 failed"; return 1; }
+  get "$path" "$d/check2.xml" && [[ "$(sha256sum "$d/check2.xml" | cut -d' ' -f1)" == "$new" ]] ||
+    { repair_why="repomd.xml changed again"; return 1; }
+  return 0
+}
+
 # --- One repository -------------------------------------------------------------
 # renew_one PIN PATH REVISION: everything for one repository; a problem is
 # reported and ends this function, never the run.
@@ -231,12 +263,18 @@ renew_one() {
     1) failed "$name: pinned in $(basename "$OB_METADATA_PINS") but not published"; return ;;
     2) failed "$name: cannot read repomd.xml: $get_err"; return ;;
   esac
-  if [[ "$(sha256sum "$d/repomd.xml" | cut -d' ' -f1)" != "$pin" ]]; then
-    failed "$name: the published repomd.xml (revision $(revision_date "$(repomd_revision "$d/repomd.xml")")) is not the pinned one (revision $(revision_date "${prev:-0}")): a publish whose $(basename "$OB_METADATA_PINS") was not committed, or someone changed the bucket; nothing renewed"
+  if [[ $publish == 1 && "$get_modified" =~ ^[0-9]+$ ]] && (( now - get_modified < OB_RENEW_SETTLE_MINUTES * 60 )); then
+    warned "$name: repomd.xml was written $(( (now - get_modified) / 60 )) minutes ago (settling: a publish may be under way): left for the next run"
     return
   fi
-  if [[ $publish == 1 && "$get_modified" =~ ^[0-9]+$ ]] && (( now - get_modified < OB_RENEW_SETTLE_MINUTES * 60 )); then
-    warned "$name: repomd.xml was written $(( (now - get_modified) / 60 )) minutes ago (a publish may be under way): left for the next run"
+  if [[ "$(sha256sum "$d/repomd.xml" | cut -d' ' -f1)" != "$pin" ]]; then
+    local got_rev
+    got_rev="$(repomd_revision "$d/repomd.xml")"
+    if [[ -n "$prev" ]] && (( got_rev > prev )); then
+      failed "$name: the published repomd.xml (revision $(revision_date "$got_rev")) is newer than the pinned one (revision $(revision_date "$prev")): commit obpkg/metadata-pins as upload.sh updated it after that publish; nothing renewed until then"
+    else
+      failed "$name: the published repomd.xml (revision $(revision_date "$got_rev")) is not the pinned one (revision $(revision_date "${prev:-0}")) and not newer: someone changed the bucket; nothing renewed"
+    fi
     return
   fi
 
@@ -326,9 +364,11 @@ renew_one() {
         if ! still_pinned "$path" "$pin" "$d"; then
           rc=0; get "$asc_key" "$d/after.asc" || rc=$?
           if [[ $rc == 0 && -n "$(sig_times "$d/after.asc" "$d/check.xml")" ]]; then
-            failed "$name: a publish ran during the renewal; its repomd.xml and its own signature are in place now (commit $(basename "$OB_METADATA_PINS"))"
+            failed "$name: a publish ran during the renewal; its repomd.xml and its own signature are in place now (commit obpkg/metadata-pins)"
+          elif repair_new "$path" "$d"; then
+            failed "$name: a publish ran during the renewal and its signature was overwritten; it was put back from the new repomd.xml's schedule (entry 000). Commit obpkg/metadata-pins"
           else
-            failed "$name: a publish ran during the renewal and repomd.xml.asc in the bucket does not match its repomd.xml now: run upload.sh of that publish again (it rewrites the signature); clients refuse the repository until then"
+            failed "$name: a publish ran during the renewal and repomd.xml.asc in the bucket does not match its repomd.xml now ($repair_why): run upload.sh of that publish again (it rewrites the signature); if that tree is gone, sign again with sign.sh from the inputs. Clients refuse the repository until then"
           fi
           return
         fi
