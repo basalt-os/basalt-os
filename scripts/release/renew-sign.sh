@@ -21,7 +21,9 @@
 # signature by the packages subkey (OB_SIGNING_SUBKEY, checked with
 # OB_PUBLISHED_PUBKEY, default the release key), expired or not. So a
 # bucket that someone changed, or an older repomd.xml put back, is refused
-# instead of being signed again.
+# instead of being signed again: the message gives the revision (the time
+# the metadata was made) of the published and of the pinned repomd.xml, and
+# a published repomd.xml older than the pinned one is named as such.
 #
 # Validity and schedule as in sign.sh: OB_METADATA_VALID_DAYS (default 14
 # with the renewal key, 30 without, at most 90), OB_SCHEDULE_DAYS (default
@@ -37,12 +39,17 @@
 source "$(dirname "$0")/../lib.sh"
 # shellcheck source=scripts/release/signing-key.sh
 source "$(dirname "$0")/signing-key.sh"
+# shellcheck source=scripts/release/pins.sh
+source "$(dirname "$0")/pins.sh"
 
 : "${OB_SIGNING_SUBKEY:=302461D26520E077D07FFCA9AA27C62C36CCFC4B}"
 : "${OB_RELEASE_PUBKEY:=$REPO_ROOT/packages/basalt-release/RPM-GPG-KEY-basalt}"
 : "${OB_PUBLISHED_PUBKEY:=$OB_RELEASE_PUBKEY}"
 : "${OB_PUBKEY_URL:=https://obpkg.org/keys/openbasalt-release-key.asc}"
 : "${OB_PUBLIC_URL:=https://obpkg.org}"
+# Plain http only for a test server named as such in OB_PUBLIC_URL.
+url_proto='=https'
+[[ "$OB_PUBLIC_URL" == http://* ]] && url_proto='=http,https'
 : "${OB_METADATA_PINS:=$REPO_ROOT/obpkg/metadata-pins}"
 
 mode="${1:-}"
@@ -81,7 +88,7 @@ for c in curl gpg sha256sum; do command -v "$c" >/dev/null || die "$c not instal
 
 # 1. The published repomd.xml files, checked against the pins and the
 # release key, before any key material exists.
-[[ -f "$OB_METADATA_PINS" ]] || die "$OB_METADATA_PINS missing (scripts/release/pin-published.sh writes it)"
+[[ -f "$OB_METADATA_PINS" ]] || die "$OB_METADATA_PINS missing"
 [[ "$mode" == --test-key ]] || [[ "${OB_PUBLISHED_PUBKEY}" == "$OB_RELEASE_PUBKEY" ]] ||
   die "OB_PUBLISHED_PUBKEY is for --test-key dry runs only"
 check_home="$(mktemp -d)"
@@ -89,11 +96,10 @@ trap 'rm -rf "$check_home"' EXIT
 GNUPGHOME="$check_home" gpg --batch --quiet --import "$OB_PUBLISHED_PUBKEY" 2>/dev/null || die "cannot import $OB_PUBLISHED_PUBKEY"
 published_fpr="${OB_SIGNING_SUBKEY^^}"
 [[ "$published_fpr" =~ ^[0-9A-F]{40}$ ]] || die "OB_SIGNING_SUBKEY must be a fingerprint"
-path_re='^(basalt|basalt-tools|basalt-testing|basalt-nonfree|basalt-nonfree-testing)/[0-9]+/(x86_64|aarch64|source)/repodata/repomd\.xml$'
 paths=()
-while read -r pin path rest; do
-  [[ -z "${pin:-}" || "$pin" == \#* ]] && continue
-  [[ "$pin" =~ ^[0-9a-f]{64}$ && "$path" =~ $path_re && -z "${rest:-}" ]] || die "$OB_METADATA_PINS: bad line: $pin $path $rest"
+while IFS= read -r line || [[ -n "$line" ]]; do
+  pin_parse "$line" || continue
+  pin="$pin_sum" path="$pin_path"
   repo="${path%%/*}"
   if [[ ${#only[@]} -gt 0 ]]; then
     printf '%s\n' "${only[@]}" | grep -qxF "$repo" || continue
@@ -101,12 +107,17 @@ while read -r pin path rest; do
   d="$out/${path%/repomd.xml}"
   mkdir -p "$d"
   url="$OB_PUBLIC_URL/$path"
-  curl -fsSL --proto '=https,http' "${CURL_RETRY[@]}" -H 'Cache-Control: no-cache' -o "$d/repomd.xml" "$url?v=$(date +%s)" ||
+  curl -fsSL --proto "$url_proto" "${CURL_RETRY[@]}" -H 'Cache-Control: no-cache' -o "$d/repomd.xml" "$url?v=$(date +%s)" ||
     die "cannot fetch $url"
-  curl -fsSL --proto '=https,http' "${CURL_RETRY[@]}" -H 'Cache-Control: no-cache' -o "$check_home/current.asc" "$url.asc?v=$(date +%s)" ||
+  curl -fsSL --proto "$url_proto" "${CURL_RETRY[@]}" -H 'Cache-Control: no-cache' -o "$check_home/current.asc" "$url.asc?v=$(date +%s)" ||
     die "cannot fetch $url.asc"
-  [[ "$(sha256sum "$d/repomd.xml" | cut -d' ' -f1)" == "$pin" ]] ||
-    die "${path%/repodata/repomd.xml}: the published repomd.xml is not the pinned one in $OB_METADATA_PINS; nothing signed (if a publish was not committed yet, run scripts/release/pin-published.sh and review the change)"
+  if [[ "$(sha256sum "$d/repomd.xml" | cut -d' ' -f1)" != "$pin" ]]; then
+    got_rev="$(repomd_revision "$d/repomd.xml")"
+    if [[ -n "$pin_rev" ]] && (( got_rev <= pin_rev )); then
+      die "${path%/repodata/repomd.xml}: the published repomd.xml (revision $(revision_date "$got_rev")) is not newer than the pinned one (revision $(revision_date "$pin_rev")): someone put back an older or another index; nothing signed. Find out who changed the bucket before signing anything."
+    fi
+    die "${path%/repodata/repomd.xml}: the published repomd.xml (revision $(revision_date "$got_rev")) is not the pinned one (revision $(revision_date "${pin_rev:-0}")); nothing signed. If you published it, commit the $(basename "$OB_METADATA_PINS") that upload.sh updated in the checkout you published from; if nobody did, someone changed the bucket."
+  fi
   st="$(GNUPGHOME="$check_home" gpg --batch --status-fd 1 --verify "$check_home/current.asc" "$d/repomd.xml" 2>/dev/null || true)"
   if ! grep -q "^\[GNUPG:\] VALIDSIG $published_fpr " <<<"$st" || grep -q '^\[GNUPG:\] REVKEYSIG ' <<<"$st"; then
     die "${path%/repodata/repomd.xml}: the published repomd.xml is not signed by $published_fpr; nothing signed"
@@ -145,7 +156,7 @@ printf '%s\n' "${paths[@]}" >"$list"
 chmod 644 "$list"
 sched_info="$check_home/schedule.info"
 : >"$sched_info"
-chmod 666 "$sched_info"
+chmod 600 "$sched_info"  # rootless podman: the container root is the caller
 sched_days=0
 [[ -n "$renewal_pubkey" ]] && sched_days="$OB_SCHEDULE_DAYS"
 
@@ -170,7 +181,7 @@ signer -v "$secret:/secret:ro" -v "$out:/out" -v "$list:/paths:ro" -e FPR="$fpr"
     if [ "$SCHEDULE_DAYS" != 0 ]; then
       t0=$(gpg --batch --status-fd 1 --verify "$d/repomd.xml.asc" "$d/repomd.xml" 2>/dev/null |
         awk "/^\[GNUPG:\] VALIDSIG / {print \$5; exit}")
-      FPR="$FPR" PASSFILE=/secret/passphrase T0="$t0" VALID_DAYS="$VALID_DAYS" SCHEDULE_DAYS="$SCHEDULE_DAYS" \
+      FPR="$FPR" PASSFILE=/secret/passphrase T0="$t0" FIRST="$d/repomd.xml.asc" VALID_DAYS="$VALID_DAYS" SCHEDULE_DAYS="$SCHEDULE_DAYS" \
         RECIPIENT=/renewal.asc LABEL="${p%/repodata}" TMPDIR=/gnupg \
         bash /sign-schedule.sh "$d/repomd.xml" "$d/repomd.xml.schedule" >>/schedule.info ||
         { echo "signature schedule failed: $p" >&2; exit 1; }

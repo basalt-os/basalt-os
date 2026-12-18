@@ -185,7 +185,7 @@ printf '%s\n' "${presigned[@]}" | grep -v '^$' >"$presigned_list" || true
 chmod 644 "$presigned_list"
 # What sign-schedule.sh reports (one "schedule: N LAST" line per repodata/).
 sched_info="$(mktemp)"
-chmod 666 "$sched_info"
+chmod 600 "$sched_info"  # rootless podman: the container root is the caller
 trap 'cleanup; rm -f "$presigned_list" "$sched_info"' EXIT
 sched_days=0
 [[ -n "$renewal_pubkey" ]] && sched_days="$OB_SCHEDULE_DAYS"
@@ -242,7 +242,7 @@ signer -v "$secret:/secret:ro" -v "$out/$OB_REPO:/repo/basalt" -v "$presigned_li
     if [ "$SCHEDULE_DAYS" != 0 ]; then
       t0=$(gpg --batch --status-fd 1 --verify "$d/repodata/repomd.xml.asc" "$d/repodata/repomd.xml" 2>/dev/null |
         awk "/^\[GNUPG:\] VALIDSIG / {print \$5; exit}")
-      FPR="$FPR" PASSFILE=/secret/passphrase T0="$t0" VALID_DAYS="$VALID_DAYS" SCHEDULE_DAYS="$SCHEDULE_DAYS" \
+      FPR="$FPR" PASSFILE=/secret/passphrase T0="$t0" FIRST="$d/repodata/repomd.xml.asc" VALID_DAYS="$VALID_DAYS" SCHEDULE_DAYS="$SCHEDULE_DAYS" \
         RECIPIENT=/renewal.asc LABEL="$ORIGIN/$REL/$(basename "$d")" TMPDIR=/gnupg \
         bash /sign-schedule.sh "$d/repodata/repomd.xml" "$d/repodata/repomd.xml.schedule" >>/schedule.info ||
         { echo "signature schedule failed" >&2; exit 1; }
