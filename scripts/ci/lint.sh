@@ -9,7 +9,7 @@
 # Checks: `make lint` (shell and Python syntax, ShellCheck, ksvalidator),
 # the basalt-nvidia tests, the basalt-dev tests (scripts/dev/tests),
 # ShellCheck on the CI scripts, the basalt-llm model selection tests, the upload.sh tests
-# (a local fake S3 endpoint), the repository metadata expiry tests, the AppStream metadata
+# (a local fake S3 endpoint), the repository metadata expiry and renewal tests, the AppStream metadata
 # and catalog tests, rpmlint on every package spec (filters in
 # scripts/ci/rpmlint.toml), ksvalidator on the kickstart for this Fedora
 # release, actionlint on the workflows, the security controls catalog
@@ -40,6 +40,7 @@ if [[ "${1:-}" == --container ]]; then
   fi
   in_fedora "${sandbox[@]}" -v "$REPO_ROOT:/src:ro" -w /src \
     -e FEDORA_RELEASE="$FEDORA_RELEASE" -e ACTIONLINT_VERSION="$ACTIONLINT_VERSION" -e ACTIONLINT_SHA256="$ACTIONLINT_SHA256" \
+    -e CI="${CI:-}" \
     "$FEDORA_IMAGE" bash -euc '
       dnf -q -y install make ShellCheck rpmlint pykickstart python3 python3-pyyaml tar gzip git zsh fish openssl libxml2 awscli2 bc createrepo_c gnupg2 util-linux-core \
         appstream-compose cpio rpm-build >/dev/null 2>&1 ||
@@ -111,6 +112,10 @@ shellcheck -x -S warning scripts/release/tests/metadata-expiry-test.sh || fail=1
 scripts/release/tests/metadata-expiry-test.sh || fail=1
 python3 -m py_compile scripts/release/tests/fake-s3.py && rm -rf scripts/release/tests/__pycache__ || fail=1
 scripts/release/tests/upload-test.sh || fail=1
+
+step "Repository metadata renewal: signature schedules, metadata-renew.sh and renewal uploads against a local fake S3 endpoint"
+shellcheck -x -S warning scripts/release/tests/metadata-renew-test.sh || fail=1
+scripts/release/tests/metadata-renew-test.sh || fail=1
 
 step "AppStream: the metadata of the packages validates, the catalog step builds a catalog dnf reads"
 shellcheck -x -S warning scripts/release/tests/appstream-test.sh || fail=1

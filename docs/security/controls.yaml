@@ -355,10 +355,13 @@ controls:
     title: Repository metadata expires
     requirement: >-
       Every published repomd.xml signature MUST carry an expiration time no
-      more than 90 days (default 30) after signing, set by the release
-      signer and checked before upload; clients MUST refuse metadata whose
-      signature has expired; the published repositories MUST be checked
-      on a schedule so that they are signed again before they expire.
+      more than 90 days (default 14 with metadata renewal, 30 without) after
+      signing, set by the release signer and checked before upload; clients
+      MUST refuse metadata whose signature has expired; the published
+      repositories MUST be checked on a schedule so that they are signed
+      again before they expire. Renewal without the release key MUST only
+      publish signatures the release key made ahead of time for the pinned
+      repomd.xml, each valid from its own creation time.
     rationale: >-
       A valid signature does not prove that metadata is current. Someone
       who controls the bucket, the CDN or the network path could keep
@@ -372,8 +375,19 @@ controls:
       - scripts/release/merge-published.sh
       - scripts/release/metadata-expiry.sh
       - .github/workflows/metadata-expiry.yml
+      - scripts/release/sign-schedule.sh
+      - scripts/release/metadata-renew.sh
+      - scripts/release/renew-sign.sh
+      - scripts/release/pins.sh
+      - .github/workflows/metadata-renew.yml
+      - scripts/release/metadata-watch.sh
     verification:
       - {type: test, file: scripts/release/tests/metadata-expiry-test.sh, match: "dnf accepted an expired repository signature"}
+      - {type: test, file: scripts/release/tests/metadata-renew-test.sh, match: "unpinned repomd.xml fails"}
+      - {type: test, file: scripts/release/tests/metadata-renew-test.sh, match: "foreign signatures fail"}
+      - {type: test, file: scripts/release/tests/metadata-renew-test.sh, match: "renew-sign.sh: an older repomd.xml is refused"}
+      - {type: test, file: scripts/release/tests/metadata-renew-test.sh, match: "watch: a disabled workflow: problems reported, exit 3"}
+      - {type: test, file: scripts/release/tests/renewal-client-test.sh, match: "day 15: renewed metadata accepted"}
       - {type: test, file: scripts/release/tests/upload-test.sh, match: "a tree without a metadata expiration is refused"}
       - {type: test, file: scripts/release/sign.sh, match: "metadata signature without the expected expiration"}
       - {type: manual, guide: BSC-PKG-011}
