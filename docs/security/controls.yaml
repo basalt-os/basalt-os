@@ -386,7 +386,7 @@ controls:
       - {type: test, file: scripts/release/tests/metadata-renew-test.sh, match: "unpinned repomd.xml fails"}
       - {type: test, file: scripts/release/tests/metadata-renew-test.sh, match: "foreign signatures fail"}
       - {type: test, file: scripts/release/tests/metadata-renew-test.sh, match: "renew-sign.sh: an older repomd.xml is refused"}
-      - {type: test, file: scripts/release/tests/metadata-renew-test.sh, match: "watch: a disabled workflow fails"}
+      - {type: test, file: scripts/release/tests/metadata-renew-test.sh, match: "watch: a disabled workflow: problems reported, exit 3"}
       - {type: test, file: scripts/release/tests/renewal-client-test.sh, match: "day 15: renewed metadata accepted"}
       - {type: test, file: scripts/release/tests/upload-test.sh, match: "a tree without a metadata expiration is refused"}
       - {type: test, file: scripts/release/sign.sh, match: "metadata signature without the expected expiration"}

@@ -61,8 +61,12 @@ In the Cloudflare dashboard, R2, Manage API tokens: create a token with
 Object Read and Write, applied to the `obpkg` bucket only, used by nothing
 else. Know what it allows: it can overwrite or delete any object in the
 bucket, which breaks downloads until the next publish, and it can put back
-an older `repomd.xml` with the signature published with it, which clients
-accept for up to 14 days. It cannot make clients accept anything the
+an older `repomd.xml` with a signature published with it, which clients
+accept until that signature expires: 14 days for a signature from a
+schedule, up to 90 days for one made without a schedule, and with no end
+for one made before metadata expiry existed. dnf itself does not refuse
+an older revision; the pins only stop the renewal scripts from renewing
+it. It cannot make clients accept anything the
 release key did not sign. It is the first bucket write credential kept
 outside the release signer; docs/publishing.md describes a narrower write
 path that would replace it.

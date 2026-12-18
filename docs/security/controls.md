@@ -305,7 +305,7 @@ Verified by:
 - Test: `scripts/release/tests/metadata-renew-test.sh`, `unpinned repomd.xml fails`
 - Test: `scripts/release/tests/metadata-renew-test.sh`, `foreign signatures fail`
 - Test: `scripts/release/tests/metadata-renew-test.sh`, `renew-sign.sh: an older repomd.xml is refused`
-- Test: `scripts/release/tests/metadata-renew-test.sh`, `watch: a disabled workflow fails`
+- Test: `scripts/release/tests/metadata-renew-test.sh`, `watch: a disabled workflow: problems reported, exit 3`
 - Test: `scripts/release/tests/renewal-client-test.sh`, `day 15: renewed metadata accepted`
 - Test: `scripts/release/tests/upload-test.sh`, `a tree without a metadata expiration is refused`
 - Test: `scripts/release/sign.sh`, `metadata signature without the expected expiration`

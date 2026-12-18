@@ -406,8 +406,11 @@ What the workflow's secrets allow, and what they do not:
   and Write on the whole bucket: with it someone can overwrite or delete
   any object (packages, repository metadata, the APT tree), which breaks
   downloads until the next publish, and can put back an older
-  `repomd.xml` together with the signature that was published with it,
-  which clients accept until that signature expires, up to 14 days.
+  `repomd.xml` together with a signature that was published with it,
+  which clients accept until that signature expires: 14 days for a
+  signature from a schedule, up to 90 days for one made without a
+  schedule, and with no end for a signature made before metadata expiry
+  existed (see Metadata validity).
 - With both, someone can keep clients on the current metadata, or on an
   earlier one whose schedule they kept a copy of, until that schedule
   ends: up to 196 days (182 + 14) after it was signed. The same freeze
@@ -422,7 +425,9 @@ What the workflow's secrets allow, and what they do not:
   that someone put back in the bucket: it renews only the pinned file,
   and the pins change only through a commit. `renew-sign.sh` and
   `pin-published.sh` refuse a `repomd.xml` whose revision (the time its
-  metadata was made) is not newer than the pinned one.
+  metadata was made) is not newer than the pinned one. The pins only
+  bind these scripts: dnf itself does not refuse an older revision, only
+  an expired or invalid signature.
 
 Why not a second, online key that signs only `repomd.xml`: dnf reads the
 keys of a repository from one `gpgkey=` list and trusts every key of that
@@ -442,16 +447,24 @@ would expire about two weeks later. `scripts/release/metadata-watch.sh`
 watches from outside GitHub, with public data only and no secret: it runs
 the expiry check against obpkg.org and asks GitHub's public API whether
 both workflows are active and whether the renewal ran in the last 50
-hours without failing. On a problem it exits 1 and runs `OB_WATCH_HOOK`
+hours without failing. Every fetch gives up after a minute, so a server
+that never answers cannot hold it. On a problem it runs `OB_WATCH_HOOK`
 (any command, with the report on its standard input, for example one
-that sends a mail or a phone alert). `scripts/release/watch/` has a
-systemd user service and timer for it (twice a day). To install them on a
-machine you keep running, with a checkout at `~/src/basalt-os`:
+that sends a mail or a phone alert); without it a problem only reaches
+the journal, and the watch says so when it starts. When all is well it
+touches `OB_WATCH_OK_FILE` and runs `OB_WATCH_OK_HOOK`, when set: a
+heartbeat for something else to check, so that a watch machine that
+stopped is noticed too. `scripts/release/watch/` has a systemd user
+service and timer for it (twice a day): the service is stopped after 15
+minutes, and any failure it did not report itself (a timeout, a crash, a
+failed hook) starts `basalt-metadata-watch-failure.service`, which runs
+the hook. To install them on a machine you keep running, with a checkout
+at `~/src/basalt-os`:
 
 ```sh
 mkdir -p ~/.config/systemd/user
-cp scripts/release/watch/basalt-metadata-watch.service scripts/release/watch/basalt-metadata-watch.timer ~/.config/systemd/user/
-printf 'OB_WATCH_HOOK=%s\n' 'your-alert-command' >~/.config/basalt-metadata-watch.env
+cp scripts/release/watch/basalt-metadata-watch.service scripts/release/watch/basalt-metadata-watch-failure.service scripts/release/watch/basalt-metadata-watch.timer ~/.config/systemd/user/
+printf 'OB_WATCH_HOOK=%s\nOB_WATCH_OK_FILE=%s\n' 'your-alert-command' "$HOME/.cache/basalt-metadata-watch.ok" >~/.config/basalt-metadata-watch.env
 systemctl --user daemon-reload
 systemctl --user enable --now basalt-metadata-watch.timer
 loginctl enable-linger "$USER"
