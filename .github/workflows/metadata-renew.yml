@@ -1,0 +1,64 @@
+# Metadata renewal: every day, publish the next signature of each
+# repository's signature schedule (scripts/release/metadata-renew.sh,
+# docs/publishing.md, Metadata renewal), so the published repository
+# metadata stays valid without anyone signing.
+#
+# The schedules hold signatures made ahead of time with the release key,
+# each valid from its own creation time; this workflow never holds that
+# key. It can only publish a signature that already exists, for a
+# repomd.xml pinned in obpkg/metadata-pins, once its time has come. It
+# holds the secret part of the renewal key (to decrypt the schedules) and a
+# token that writes to the obpkg bucket: secrets of the obpkg-renew
+# environment of this repository, which only the main branch may use.
+# Without them it only reports how long each published signature stays
+# valid. A failed run is the reminder to sign again (renew-sign.sh).
+# No pull_request trigger: nothing from a pull request runs here.
+name: Metadata renewal
+
+on:
+  schedule:
+    - cron: "41 5 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: metadata-renew
+  cancel-in-progress: false
+
+jobs:
+  renew:
+    name: Publish due metadata signatures
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: obpkg-renew
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Publish the signatures that are due
+        env:
+          RENEW_KEY: ${{ secrets.OB_RENEW_KEY }}
+          R2_ACCESS_KEY_ID: ${{ secrets.OB_R2_RENEW_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.OB_R2_RENEW_SECRET_ACCESS_KEY }}
+          R2_ENDPOINT: ${{ secrets.OB_R2_ENDPOINT }}
+        run: |
+          # The secrets go to 0600 files on a tmpfs, shredded at the end,
+          # never to a command line.
+          umask 077
+          d="$(mktemp -d /dev/shm/metadata-renew.XXXXXX)"
+          trap 'find "$d" -type f -exec shred -u {} + 2>/dev/null; rm -rf "$d"' EXIT
+          if [ -n "$RENEW_KEY" ] && [ -n "$R2_ACCESS_KEY_ID" ] && [ -n "$R2_SECRET_ACCESS_KEY" ] && [ -n "$R2_ENDPOINT" ]; then
+            printf '%s\n' "$RENEW_KEY" >"$d/renew-key.asc"
+            printf '%s\n' "$R2_ACCESS_KEY_ID" >"$d/access-key-id"
+            printf '%s\n' "$R2_SECRET_ACCESS_KEY" >"$d/secret-access-key"
+            printf '%s\n' "$R2_ENDPOINT" >"$d/endpoint"
+            export OB_RENEW_KEY_FILE="$d/renew-key.asc" OB_R2_ACCESS_KEY_ID_FILE="$d/access-key-id" \
+              OB_R2_SECRET_ACCESS_KEY_FILE="$d/secret-access-key" OB_R2_ENDPOINT_FILE="$d/endpoint"
+          else
+            echo "::warning title=Repository metadata renewal::the obpkg-renew environment secrets are not set: report only, nothing renewed"
+          fi
+          unset RENEW_KEY R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_ENDPOINT
+          scripts/release/metadata-renew.sh
