@@ -1,26 +1,44 @@
 #!/usr/bin/env bash
 # Tests for metadata renewal (docs/publishing.md, Metadata renewal):
 # - sign-schedule.sh: signatures of one repomd.xml made ahead of time, each
-#   with its planned creation and expiration time, encrypted to the renewal
-#   key;
-# - metadata-renew.sh against a local fake S3 endpoint (fake-s3.py) and a
-#   local HTTP server for the public reads: it publishes the newest
-#   signature that is due, only for the pinned repomd.xml, never one that
-#   is not a good signature by the packages subkey, and reports when the
-#   schedule runs out;
+#   with its planned creation and expiration time, the one published now as
+#   entry 000, encrypted to the renewal key, and cut short (with a warning)
+#   at the expiration of the signing subkey;
+# - metadata-renew.sh against a local fake S3 endpoint (fake-s3.py): it
+#   publishes the newest signature that clients accept now, only for the
+#   pinned repomd.xml, never one that is not a good signature by the
+#   packages subkey; it leaves a repomd.xml written in the last hour alone,
+#   fails loudly when a publish runs at the same moment, replaces a
+#   published signature that clients refuse (from another key, or created
+#   in the future), goes on with the other repositories when one cannot be
+#   read, and reports when the schedule runs out;
+# - renew-sign.sh and pin-published.sh refuse a repomd.xml older than the
+#   pinned one;
+# - metadata-expiry.sh: a signature created in the future fails; a
+#   repository with a schedule has its own threshold;
+# - metadata-watch.sh against a local stand-in for GitHub's API: disabled
+#   or stale workflows are reported, and the hook gets the report;
 # - upload.sh with a renewal tree (only schedules and signatures, and only
 #   while the published repomd.xml is unchanged) and with a schedule in a
-#   normal tree (uploaded as metadata, pins updated).
+#   normal tree (uploaded as metadata, pins with revisions updated).
 #
 #   scripts/release/tests/metadata-renew-test.sh
 #
 # No network, no real key: throwaway keys in a temporary GNUPGHOME. Needs
-# gpg, python3, curl, tar, openssl and the AWS CLI v2 (skipped without aws).
+# gpg, python3, curl, tar, openssl and the AWS CLI v2. Without the AWS CLI it
+# is skipped with a message, except in CI ($CI set), where that fails.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 rel="$here/.."
-command -v aws >/dev/null || { echo "metadata-renew-test: aws (AWS CLI v2) not installed, skipped" >&2; exit 0; }
+if ! command -v aws >/dev/null; then
+  if [[ -n "${CI:-}" ]]; then
+    echo "metadata-renew-test: FAIL: aws (AWS CLI v2) is not installed, and CI must run this test" >&2
+    exit 1
+  fi
+  echo "metadata-renew-test: SKIPPED: aws (AWS CLI v2) not installed" >&2
+  exit 0
+fi
 for c in gpg python3 curl tar openssl; do command -v "$c" >/dev/null || { echo "metadata-renew-test: $c not installed" >&2; exit 1; }; done
 [[ "$(stat -f -c %T /dev/shm 2>/dev/null)" == tmpfs ]] || { echo "metadata-renew-test: needs a tmpfs at /dev/shm" >&2; exit 1; }
 
@@ -42,86 +60,128 @@ has() {
     fails=$((fails + 1))
   fi
 }
+hasnt() {
+  if [[ "$3" != *"$2"* ]]; then pass=$((pass + 1)); else
+    printf 'FAIL %s: [%s] in output\n' "$1" "$2" >&2
+    fails=$((fails + 1))
+  fi
+}
+sha() { sha256sum <"$1"; }
 
-# --- Keys: a release-like signing key made 60 days ago, another signing key,
-# and the renewal (encryption) key.
+# --- Keys: release-like signing keys made 60 days ago (one valid 2 years,
+# one that expires in 20 days), another signing key, the renewal key.
 export GNUPGHOME="$tmp/gnupg"
 mkdir -m 700 "$GNUPGHOME"
+now="$(date +%s)"
+day=86400
 past="$(date -u -d '-60 days' +%Y%m%dT%H%M%S)"
 printf 'test-passphrase' >"$shm/pass"
-gpg -q --batch --pinentry-mode loopback --passphrase-file "$shm/pass" --faked-system-time "$past!" \
-  --quick-gen-key 'renew test <renew@example.invalid>' rsa3072 sign 2y 2>/dev/null
-gpg -q --batch --pinentry-mode loopback --passphrase-file "$shm/pass" --faked-system-time "$past!" \
-  --quick-gen-key 'other key <other@example.invalid>' rsa3072 sign 2y 2>/dev/null
+G=(gpg -q --batch --pinentry-mode loopback --passphrase-file "$shm/pass")
+"${G[@]}" --faked-system-time "$past!" --quick-gen-key 'renew test <renew@example.invalid>' rsa3072 sign 2y 2>/dev/null
+"${G[@]}" --faked-system-time "$past!" --quick-gen-key 'other key <other@example.invalid>' rsa3072 sign 2y 2>/dev/null
+"${G[@]}" --faked-system-time "$past!" --quick-gen-key 'short key <short@example.invalid>' rsa3072 sign 80d 2>/dev/null
 gpg -q --batch --pinentry-mode loopback --passphrase '' --quick-gen-key 'renewal test <renewal@example.invalid>' ed25519 cert 1y 2>/dev/null
 gpg -q --batch --pinentry-mode loopback --passphrase '' --quick-add-key \
   "$(gpg --batch --with-colons --list-keys 'renewal test' | awk -F: '/^fpr:/ {print $10; exit}')" cv25519 encr 1y 2>/dev/null
-fpr="$(gpg --batch --with-colons --list-keys 'renew test' | awk -F: '/^fpr:/ {print $10; exit}')"
-other="$(gpg --batch --with-colons --list-keys 'other key' | awk -F: '/^fpr:/ {print $10; exit}')"
-renewal="$(gpg --batch --with-colons --list-keys 'renewal test' | awk -F: '/^fpr:/ {print $10; exit}')"
+keyfpr() { gpg --batch --with-colons --list-keys "$1" | awk -F: '/^fpr:/ {print $10; exit}'; }
+fpr="$(keyfpr 'renew test')" other="$(keyfpr 'other key')" short="$(keyfpr 'short key')" renewal="$(keyfpr 'renewal test')"
 gpg --batch --armor --export "$fpr" >"$tmp/release.asc"
 gpg --batch --armor --export "$renewal" >"$tmp/renewal.asc"
 (umask 077 && gpg --batch --armor --export-secret-keys "$renewal" >"$shm/renewal-secret.asc")
 chmod 600 "$shm/renewal-secret.asc"
 
-# --- Servers: fake S3 (writes) and plain HTTP over the same objects (reads).
-mkdir -p "$tmp/s3/objects" "$tmp/s3/meta"
+# --- Servers: fake S3, plain HTTP over the same objects (public reads), and
+# a stand-in for GitHub's API (files under $tmp/gh, <path>.json).
+mkdir -p "$tmp/s3/objects" "$tmp/s3/meta" "$tmp/s3/fail" "$tmp/gh"
 : >"$tmp/s3/requests"
 python3 "$here/fake-s3.py" "$tmp/s3" "$tmp/s3/port" &
 pids+=($!)
 python3 -c '
-import http.server, functools, sys
+import http.server, functools, os, sys, urllib.parse
 class Quiet(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *args):
         pass
-h = functools.partial(Quiet, directory=sys.argv[1])
-s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), h)
-open(sys.argv[2], "w").write(str(s.server_address[1]))
-s.serve_forever()' "$tmp/s3/objects" "$tmp/http-port" &
+class Api(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+    def do_GET(self):
+        p = os.path.join(sys.argv[3], urllib.parse.urlsplit(self.path).path.lstrip("/") + ".json")
+        if not os.path.isfile(p):
+            self.send_response(404); self.end_headers(); return
+        body = open(p, "rb").read()
+        self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+import threading
+for handler, port_file in ((functools.partial(Quiet, directory=sys.argv[1]), sys.argv[2]), (Api, sys.argv[4])):
+    s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    open(port_file, "w").write(str(s.server_address[1]))
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+threading.Event().wait()' "$tmp/s3/objects" "$tmp/http-port" "$tmp/gh" "$tmp/gh-port" &
 pids+=($!)
-for _ in $(seq 100); do [[ -s "$tmp/s3/port" && -s "$tmp/http-port" ]] && break; sleep 0.05; done
+for _ in $(seq 100); do [[ -s "$tmp/s3/port" && -s "$tmp/http-port" && -s "$tmp/gh-port" ]] && break; sleep 0.05; done
 endpoint="http://127.0.0.1:$(cat "$tmp/s3/port")"
 public="http://127.0.0.1:$(cat "$tmp/http-port")"
+ghapi="http://127.0.0.1:$(cat "$tmp/gh-port")"
 umask 077
 printf 'AKIDTEST\n' >"$tmp/key_id"
 printf 'secret-test\n' >"$tmp/secret"
 chmod 600 "$tmp/key_id" "$tmp/secret"
 umask 022
 
-now="$(date +%s)"
-day=86400
 R=basalt-tools/44/x86_64/repodata
 obj="$tmp/s3/objects"
 mkdir -p "$obj/$R"
-printf '<repomd>renew test %s</repomd>\n' "$now" >"$obj/$R/repomd.xml"
+# repomd REVISION TEXT: a repomd.xml in the bucket, written two hours ago.
+repomd() {
+  printf '<repomd><revision>%s</revision><data>%s</data></repomd>\n' "$1" "$2" >"$obj/$R/repomd.xml"
+  touch -d '2 hours ago' "$obj/$R/repomd.xml"
+}
+# sign_at OUT EPOCH DAYS [KEY]: a signature of the bucket's repomd.xml created at EPOCH.
+sign_at() {
+  "${G[@]}" --yes --faked-system-time "$(date -u -d "@$2" +%Y%m%dT%H%M%S)!" --local-user "${4:-$fpr}!" \
+    --default-sig-expire "$3d" --detach-sign --armor -o "$1" "$obj/$R/repomd.xml" 2>/dev/null
+}
+rev0=$((now - 20 * day))
+repomd "$rev0" first
 # The signature published at T0 (10 days ago, valid 14 days) and its schedule.
 t0=$((now - 10 * day))
-gpg -q --batch --pinentry-mode loopback --passphrase-file "$shm/pass" --faked-system-time "$(date -u -d "@$t0" +%Y%m%dT%H%M%S)!" \
-  --local-user "$fpr!" --default-sig-expire 14d --detach-sign --armor -o "$obj/$R/repomd.xml.asc" "$obj/$R/repomd.xml" 2>/dev/null
-schedule() { # schedule SIGNER OUT: a 28 day schedule from T0 (4 signatures)
-  FPR="$1" PASSFILE="$shm/pass" T0="$t0" VALID_DAYS=14 SCHEDULE_DAYS=28 RECIPIENT="$tmp/renewal.asc" \
-    LABEL=basalt-tools/44/x86_64 "$rel/sign-schedule.sh" "$obj/$R/repomd.xml" "$2"
+sign_at "$obj/$R/repomd.xml.asc" "$t0" 14
+cp "$obj/$R/repomd.xml.asc" "$tmp/sig0.asc"
+schedule() { # schedule SIGNER OUT [T0] [FIRST] [SCHEDULE_DAYS]: from T0 (default: the T0 above)
+  FPR="$1" PASSFILE="$shm/pass" T0="${3:-$t0}" FIRST="${4:-$tmp/sig0.asc}" VALID_DAYS=14 SCHEDULE_DAYS="${5:-28}" \
+    RECIPIENT="$tmp/renewal.asc" LABEL=basalt-tools/44/x86_64 "$rel/sign-schedule.sh" "$obj/$R/repomd.xml" "$2"
 }
 
 # --- 1. sign-schedule.sh --------------------------------------------------------
 rep="$(schedule "$fpr" "$obj/$R/repomd.xml.schedule")"
-eq "schedule report" "schedule: 4 $((t0 + 28 * day + 14 * day))" "$rep"
+eq "schedule report: entry 000 and 4 more" "schedule: 5 $((t0 + 28 * day + 14 * day))" "$rep"
 gpg -q --batch --decrypt -o "$tmp/s.tar" "$obj/$R/repomd.xml.schedule" 2>/dev/null
 mkdir "$tmp/s" && tar -C "$tmp/s" -xf "$tmp/s.tar"
-has "manifest names the repomd.xml" "repomd-sha256 $(sha256sum "$obj/$R/repomd.xml" | cut -d' ' -f1)" "$(cat "$tmp/s/MANIFEST")"
-eq "four signatures" 4 "$(find "$tmp/s" -name '*.asc' | wc -l)"
+has "manifest names the repomd.xml" "repomd-sha256 $(sha "$obj/$R/repomd.xml" | cut -d' ' -f1)" "$(cat "$tmp/s/MANIFEST")"
+eq "five signatures" 5 "$(find "$tmp/s" -name '*.asc' | wc -l)"
+eq "entry 000 is the signature published at T0" "$(sha "$tmp/sig0.asc")" "$(sha "$tmp/s/000.asc")"
 st="$(gpg --batch --status-fd 1 --verify "$tmp/s/002.asc" "$obj/$R/repomd.xml" 2>/dev/null || true)"
 eq "signature 2: created T0 + 14 days, expires 14 days later" "$((t0 + 14 * day)) $((t0 + 28 * day))" \
   "$(awk '/^\[GNUPG:\] VALIDSIG / {print $5, $6; exit}' <<<"$st")"
 has "the schedule is encrypted to the renewal key" "keyid" "$(gpg --batch --list-packets "$obj/$R/repomd.xml.schedule" 2>&1 | grep 'pubkey enc packet')"
 rc=0
-FPR="$fpr" PASSFILE="$shm/pass" T0="$t0" VALID_DAYS=8 SCHEDULE_DAYS=28 RECIPIENT="$tmp/renewal.asc" LABEL=x \
+FPR="$fpr" PASSFILE="$shm/pass" T0="$t0" FIRST="$tmp/sig0.asc" VALID_DAYS=8 SCHEDULE_DAYS=28 RECIPIENT="$tmp/renewal.asc" LABEL=x \
   "$rel/sign-schedule.sh" "$obj/$R/repomd.xml" "$tmp/x" >/dev/null 2>&1 || rc=$?
 eq "signatures that would not overlap are refused" 1 "$rc"
+sign_at "$tmp/sig0-10d.asc" "$t0" 10
+rc=0; schedule "$fpr" "$tmp/x" "$t0" "$tmp/sig0-10d.asc" >/dev/null 2>&1 || rc=$?
+eq "a first signature without the schedule's validity is refused" 1 "$rc"
+# A subkey that expires in 20 days: the schedule stops before, with a warning.
+sign_at "$tmp/short0.asc" "$t0" 14 "$short"
+rc=0
+out="$(schedule "$short" "$tmp/short.schedule" "$t0" "$tmp/short0.asc" 2>&1)" || rc=$?
+eq "a subkey that expires first: no failure" 0 "$rc"
+has "a subkey that expires first: a warning" "the schedule stops at" "$out"
+has "a subkey that expires first: entry 000 and 2 more (each ends before the subkey)" "schedule: 3 $((t0 + 14 * day + 14 * day))" "$out"
 rm -rf "$tmp/s" "$tmp/s.tar"
 
-printf '%s  %s\n' "$(sha256sum "$obj/$R/repomd.xml" | cut -d' ' -f1)" "$R/repomd.xml" >"$tmp/pins"
-renew() { # renew [VAR=VALUE...]: metadata-renew.sh, output in $out, status in $rc
+pin_line() { printf '%s  %s  %s\n' "$(sha "$obj/$R/repomd.xml" | cut -d' ' -f1)" "$R/repomd.xml" "$1"; }
+pin_line "$rev0" >"$tmp/pins"
+renew() { # renew [VAR=VALUE...]: metadata-renew.sh through the S3 API, output in $out, status in $rc
   rc=0
   out="$(env OB_PUBLIC_URL="$public" OB_R2_BUCKET=testbucket OB_R2_ENDPOINT="$endpoint" \
     OB_R2_ACCESS_KEY_ID_FILE="$tmp/key_id" OB_R2_SECRET_ACCESS_KEY_FILE="$tmp/secret" \
@@ -131,12 +191,20 @@ renew() { # renew [VAR=VALUE...]: metadata-renew.sh, output in $out, status in $
 created() { gpg --batch --status-fd 1 --verify "$obj/$R/repomd.xml.asc" "$obj/$R/repomd.xml" 2>/dev/null | awk '/^\[GNUPG:\] VALIDSIG / {print $5; exit}'; }
 puts() { grep -c '^PUT ' "$tmp/s3/requests" || true; }
 
-# --- 2. Due now: signature 1 (created 3 days ago) replaces the one of T0 ----------
+# --- 2. A repomd.xml written minutes ago is left alone; then signature 1 is due --
+touch "$obj/$R/repomd.xml"
+renew
+eq "fresh repomd.xml: exit 0" 0 "$rc"
+has "fresh repomd.xml: left for the next run" "left for the next run" "$out"
+eq "fresh repomd.xml: nothing uploaded" 0 "$(puts)"
+touch -d '2 hours ago' "$obj/$R/repomd.xml"
+: >"$tmp/s3/requests"
 renew
 eq "renewal exits 0" 0 "$rc"; [[ $rc == 0 ]] || printf '%s\n' "$out" >&2
 has "renewal publishes signature 1" "published the signature of $(date -u -d "@$((t0 + 7 * day))" +%Y-%m-%dT%H:%M:%SZ)" "$out"
 eq "published signature is signature 1" "$((t0 + 7 * day))" "$(created)"
 eq "one PUT, the signature" "PUT $R/repomd.xml.asc" "$(grep '^PUT ' "$tmp/s3/requests")"
+eq "repomd.xml read through the S3 API, three times" 3 "$(grep -c "^GET $R/repomd.xml\$" "$tmp/s3/requests")"
 has "signature cache-control" "max-age=60" "$(cat "$tmp/s3/meta/$R/repomd.xml.asc.json")"
 has "schedule end reported" "renewable until" "$out"
 cp "$obj/$R/repomd.xml.asc" "$tmp/sig1.asc"
@@ -149,12 +217,11 @@ eq "second run uploads nothing" 0 "$(puts)"
 
 # --- 4. Due only after OB_RENEW_DELAY_HOURS: signature 2 (T0 + 14 days) -----------
 renew OB_RENEW_NOW=$((t0 + 14 * day + 12 * 3600))
-eq "half a day after its creation time: nothing published" "0 $((t0 + 7 * day))" "$(puts) $(created)"
+eq "half a day after its creation time: nothing published" "$((t0 + 7 * day))" "$(created)"
 renew OB_RENEW_NOW=$((t0 + 15 * day + 60))
 eq "a day after: signature 2 published" "$((t0 + 14 * day))" "$(created)"
 
 # --- 5. The end of the schedule: a warning 30 days before, a failure 14 days before -
-: >"$tmp/s3/requests"
 renew OB_RENEW_NOW=$((t0 + 15 * day))
 has "schedule end within 30 days warns" "WARN basalt-tools/44/x86_64: the signature schedule ends" "$out"
 eq "warning only: exit 0" 0 "$rc"
@@ -165,61 +232,193 @@ eq "it still publishes the last signature" "$((t0 + 28 * day))" "$(created)"
 renew OB_RENEW_NOW=$((t0 + 43 * day))
 eq "after the last signature expired: failure" 1 "$rc"
 has "expired reported" "expired on" "$out"
-# Back to signature 1 for the next cases.
+
+# --- 6. A published signature created in the future: a failure, and replaced ----
+cp "$tmp/sig1.asc" "$obj/$R/repomd.xml.asc"
+sign_at "$obj/$R/repomd.xml.asc" $((now + 5 * day)) 14
+renew
+eq "future signature: the run fails" 1 "$rc"
+has "future signature: named" "in the future" "$out"
+eq "future signature: replaced by the newest one valid now (signature 1)" "$((t0 + 7 * day))" "$(created)"
+sign_at "$tmp/future.asc" $((now + 5 * day)) 14
+rc=0
+out="$(OB_RELEASE_PUBKEY="$tmp/release.asc" OB_SIGNING_SUBKEY="$fpr" "$rel/metadata-expiry.sh" --file "$obj/$R/repomd.xml" "$tmp/future.asc" 2>&1)" || rc=$?
+eq "metadata-expiry.sh: a future signature fails" 1 "$rc"
+has "metadata-expiry.sh: future named" "in the future" "$out"
+
+# --- 7. Entry 000 repairs a wrong signature right after a publish ------------------
+# A schedule made two days ago: only its entry 000 is valid now.
+t1=$((now - 2 * day))
+sign_at "$tmp/t1-0.asc" "$t1" 14
+schedule "$fpr" "$obj/$R/repomd.xml.schedule" "$t1" "$tmp/t1-0.asc" >/dev/null
+sign_at "$obj/$R/repomd.xml.asc" "$t0" 14 "$other"
+renew
+eq "a signature by another key: the run fails" 1 "$rc"
+has "a signature by another key: named" "not a good signature" "$out"
+eq "entry 000 published in its place" "$t1" "$(created)"
+schedule "$fpr" "$obj/$R/repomd.xml.schedule" >/dev/null
 cp "$tmp/sig1.asc" "$obj/$R/repomd.xml.asc"
 
-# --- 6. A repomd.xml that is not the pinned one: nothing published ----------------
+# --- 8. A publish at the same moment as the renewal ------------------------------------
+# The renewal is due (signature 0 published); the hook stands for upload.sh
+# writing a new repomd.xml (and, in the first case, its signature) right
+# after the renewal's upload.
+cp "$tmp/sig0.asc" "$obj/$R/repomd.xml.asc"
 cp "$obj/$R/repomd.xml" "$tmp/repomd.orig"
+hook_both="printf '<repomd><revision>$now</revision></repomd>\n' >'$obj/$R/repomd.xml' && GNUPGHOME='$GNUPGHOME' gpg -q --batch --yes --pinentry-mode loopback --passphrase-file '$shm/pass' --local-user '$fpr!' --default-sig-expire 14d --detach-sign --armor -o '$obj/$R/repomd.xml.asc' '$obj/$R/repomd.xml'"
+renew OB_RENEW_TEST_HOOK="$hook_both"
+eq "publish during the renewal, finished: the run fails" 1 "$rc"
+has "publish during the renewal, finished: its own signature is in place" "its repomd.xml and its own signature are in place" "$out"
+cp "$tmp/repomd.orig" "$obj/$R/repomd.xml" && touch -d '2 hours ago' "$obj/$R/repomd.xml"
+cp "$tmp/sig0.asc" "$obj/$R/repomd.xml.asc"
+renew OB_RENEW_TEST_HOOK="printf '<repomd><revision>$now</revision></repomd>\n' >'$obj/$R/repomd.xml'"
+eq "publish during the renewal, half done: the run fails" 1 "$rc"
+has "publish during the renewal, half done: says to run upload.sh again" "run upload.sh of that publish again" "$out"
+cp "$tmp/repomd.orig" "$obj/$R/repomd.xml" && touch -d '2 hours ago' "$obj/$R/repomd.xml"
+cp "$tmp/sig1.asc" "$obj/$R/repomd.xml.asc"
+
+# --- 9. A repomd.xml that is not the pinned one: nothing published ----------------
 cp "$obj/$R/repomd.xml.asc" "$tmp/asc.before"
-printf '<repomd>older</repomd>\n' >"$obj/$R/repomd.xml"
+repomd $((rev0 - day)) older
 : >"$tmp/s3/requests"
 renew
 eq "unpinned repomd.xml fails" 1 "$rc"
-has "unpinned message" "is not the pinned one" "$out"
+has "unpinned message, with the revisions" "is not the pinned one (revision $(date -u -d "@$rev0" +%Y-%m-%dT%H:%M:%SZ))" "$out"
 eq "unpinned: nothing uploaded" 0 "$(puts)"
-cp "$tmp/repomd.orig" "$obj/$R/repomd.xml"
+cp "$tmp/repomd.orig" "$obj/$R/repomd.xml" && touch -d '2 hours ago' "$obj/$R/repomd.xml"
 
-# --- 7. A schedule with signatures by another key: nothing published --------------
+# --- 10. A schedule with signatures by another key: nothing published --------------
 cp "$obj/$R/repomd.xml.schedule" "$tmp/schedule.good"
-schedule "$other" "$obj/$R/repomd.xml.schedule" >/dev/null
+sign_at "$tmp/other0.asc" "$t0" 14 "$other"
+schedule "$other" "$obj/$R/repomd.xml.schedule" "$t0" "$tmp/other0.asc" >/dev/null
 : >"$tmp/s3/requests"
 renew
 eq "foreign signatures fail" 1 "$rc"
 has "foreign signatures message" "are not good signatures by" "$out"
 eq "foreign signatures: nothing uploaded" 0 "$(puts)"
-eq "signature untouched" "$(sha256sum <"$tmp/asc.before")" "$(sha256sum <"$obj/$R/repomd.xml.asc")"
+eq "signature untouched" "$(sha "$tmp/asc.before")" "$(sha "$obj/$R/repomd.xml.asc")"
 cp "$tmp/schedule.good" "$obj/$R/repomd.xml.schedule"
 
-# --- 8. Without the renewal key: a report, no upload ------------------------------
-: >"$tmp/s3/requests"
-renew OB_RENEW_KEY_FILE=
-eq "report mode exits 0 while the signature is valid" 0 "$rc"
-has "report mode says why nothing is renewed" "no renewal key here" "$out"
-eq "report mode uploads nothing" 0 "$(puts)"
+# --- 11. One repository that cannot be read does not stop the others ---------------
+R2=basalt-testing/44/x86_64/repodata
+mkdir -p "$obj/$R2" "$tmp/s3/fail/$R2"
+cp "$obj/$R/repomd.xml" "$obj/$R/repomd.xml.asc" "$obj/$R/repomd.xml.schedule" "$obj/$R2/"
+touch -d '2 hours ago' "$obj/$R2/repomd.xml"
+: >"$tmp/s3/fail/$R2/repomd.xml"
+cp "$tmp/pins" "$tmp/pins.one"
+printf '%s  %s  %s\n' "$(sha "$obj/$R2/repomd.xml" | cut -d' ' -f1)" "$R2/repomd.xml" "$rev0" >>"$tmp/pins"
+renew
+eq "an unreadable repository: the run fails" 1 "$rc"
+has "an unreadable repository: named" "FAIL basalt-testing/44/x86_64: cannot read repomd.xml" "$out"
+has "the other repository is still checked" "ok   basalt-tools/44/x86_64: valid until" "$out"
+rm -rf "${tmp:?}/s3/fail/${R2:?}" "${obj:?}/${R2:?}"
+cp "$tmp/pins.one" "$tmp/pins"
 
-# --- 9. --dry-run with the key: a plan, no upload -----------------------------------
-renew_dry() {
+# --- 12. Without the renewal key, without the bucket: a report from the public URL --
+report() {
   rc=0
-  out="$(OB_PUBLIC_URL="$public" OB_R2_BUCKET=testbucket OB_METADATA_PINS="$tmp/pins" OB_RELEASE_PUBKEY="$tmp/release.asc" \
-    OB_SIGNING_SUBKEY="$fpr" OB_RENEW_KEY_FILE="$shm/renewal-secret.asc" OB_RENEW_NOW=$((t0 + 22 * day)) \
-    "$rel/metadata-renew.sh" --dry-run 2>&1)" || rc=$?
+  out="$(env OB_PUBLIC_URL="$public" OB_R2_BUCKET=testbucket OB_METADATA_PINS="$tmp/pins" OB_RELEASE_PUBKEY="$tmp/release.asc" \
+    OB_SIGNING_SUBKEY="$fpr" "$rel/metadata-renew.sh" 2>&1)" || rc=$?
 }
 : >"$tmp/s3/requests"
-renew_dry
-has "dry run plans a signature" "plan basalt-tools/44/x86_64: would publish" "$out"
-eq "dry run uploads nothing" 0 "$(puts)"
+report
+eq "report mode exits 0 while the signature is valid" 0 "$rc"
+has "report mode says why nothing is renewed" "no renewal key here" "$out"
+eq "report mode does not touch the S3 API" 0 "$(wc -l <"$tmp/s3/requests")"
+rc=0
+env OB_PUBLIC_URL="$public" OB_R2_BUCKET=testbucket OB_METADATA_PINS="$tmp/pins" OB_RELEASE_PUBKEY="$tmp/release.asc" \
+  OB_SIGNING_SUBKEY="$fpr" OB_RENEW_KEY_FILE="$shm/renewal-secret.asc" "$rel/metadata-renew.sh" >/dev/null 2>&1 || rc=$?
+eq "the renewal key without bucket credentials is refused" 1 "$rc"
+rc=0
+out="$(env OB_PUBLIC_URL="$public" OB_R2_BUCKET=testbucket OB_METADATA_PINS="$tmp/pins" OB_RELEASE_PUBKEY="$tmp/release.asc" \
+  OB_SIGNING_SUBKEY="$fpr" OB_RENEW_KEY_FILE="$shm/renewal-secret.asc" OB_RENEW_NOW=$((t0 + 22 * day)) "$rel/metadata-renew.sh" --dry-run 2>&1)" || rc=$?
+has "dry run (key, no bucket) plans a signature" "plan basalt-tools/44/x86_64: would publish" "$out"
 rc=0
 OB_R2_BUCKET=obpkg OB_RENEW_NOW=1 OB_METADATA_PINS="$tmp/pins" "$rel/metadata-renew.sh" >/dev/null 2>&1 || rc=$?
 eq "OB_RENEW_NOW is refused for the obpkg bucket" 1 "$rc"
 
-# --- 10. upload.sh: a renewal tree ---------------------------------------------------
+# --- 13. renew-sign.sh and pin-published.sh refuse an older repomd.xml ----------------
+older_setup() {
+  repomd $((rev0 - 5 * day)) "put back"
+  sign_at "$obj/$R/repomd.xml.asc" $((rev0 - 5 * day)) 14
+}
+older_setup
+rc=0
+out="$(OB_PUBLIC_URL="$public" OB_METADATA_PINS="$tmp/pins" OB_PUBLISHED_PUBKEY="$tmp/release.asc" OB_SIGNING_SUBKEY="$fpr" \
+  "$rel/renew-sign.sh" --test-key "$tmp/renew-out" 2>&1)" || rc=$?
+eq "renew-sign.sh: an older repomd.xml is refused" 1 "$rc"
+has "renew-sign.sh: says it is not newer, with dates" "is not newer than the pinned one (revision $(date -u -d "@$rev0" +%Y-%m-%dT%H:%M:%SZ))" "$out"
+hasnt "renew-sign.sh: no pin-published.sh advice" "pin-published" "$out"
+cp "$tmp/pins" "$tmp/pins.keep"
+rc=0
+out="$(OB_PUBLIC_URL="$public" OB_METADATA_PINS="$tmp/pins" OB_RELEASE_PUBKEY="$tmp/release.asc" OB_SIGNING_SUBKEY="$fpr" \
+  "$rel/pin-published.sh" basalt-tools 2>&1)" || rc=$?
+eq "pin-published.sh: an older repomd.xml is refused" 1 "$rc"
+has "pin-published.sh: says it is not newer" "is not newer than the pinned one" "$out"
+eq "pin-published.sh: pins untouched" "$(sha "$tmp/pins.keep")" "$(sha "$tmp/pins")"
+repomd $((now - 3 * 3600)) newer
+sign_at "$obj/$R/repomd.xml.asc" $((now - 3 * 3600)) 14
+rc=0
+out="$(OB_PUBLIC_URL="$public" OB_METADATA_PINS="$tmp/pins" OB_PUBLISHED_PUBKEY="$tmp/release.asc" OB_SIGNING_SUBKEY="$fpr" \
+  "$rel/renew-sign.sh" --test-key "$tmp/renew-out2" 2>&1)" || rc=$?
+eq "renew-sign.sh: a newer unpinned repomd.xml is refused too" 1 "$rc"
+has "renew-sign.sh: newer: says to commit the pins upload.sh wrote" "that upload.sh updated in the checkout you published from" "$out"
+rc=0
+out="$(OB_PUBLIC_URL="$public" OB_METADATA_PINS="$tmp/pins" OB_RELEASE_PUBKEY="$tmp/release.asc" OB_SIGNING_SUBKEY="$fpr" \
+  "$rel/pin-published.sh" basalt-tools 2>&1)" || rc=$?
+eq "pin-published.sh: a newer repomd.xml is pinned" 0 "$rc"
+eq "pin-published.sh: the pin carries the revision" "$(sha "$obj/$R/repomd.xml" | cut -d' ' -f1)  $R/repomd.xml  $((now - 3 * 3600))" "$(grep -v '^#' "$tmp/pins")"
+cp "$tmp/repomd.orig" "$obj/$R/repomd.xml" && touch -d '2 hours ago' "$obj/$R/repomd.xml"
+cp "$tmp/sig1.asc" "$obj/$R/repomd.xml.asc"
+cp "$tmp/pins.keep" "$tmp/pins"
+
+# --- 14. metadata-expiry.sh: a repository with a schedule has its own threshold -----
+expiry() { rc=0; out="$(OB_PUBLIC_URL="$public" OB_RELEASE_PUBKEY="$tmp/release.asc" OB_SIGNING_SUBKEY="$fpr" "$rel/metadata-expiry.sh" "$@" basalt-tools 2>&1)" || rc=$?; }
+sign_at "$obj/$R/repomd.xml.asc" $((now - 8 * day)) 14
+expiry --min-days 10 --scheduled-min-days 4
+eq "6 days left with a schedule: ok under 4" 0 "$rc"
+mv "$obj/$R/repomd.xml.schedule" "$tmp/schedule.aside"
+expiry --min-days 10 --scheduled-min-days 4
+eq "6 days left without a schedule: fails under 10" 1 "$rc"
+has "without a schedule: the 10 day limit" "(under 10)" "$out"
+mv "$tmp/schedule.aside" "$obj/$R/repomd.xml.schedule"
+cp "$tmp/sig1.asc" "$obj/$R/repomd.xml.asc"
+
+# --- 15. metadata-watch.sh: outside GitHub ----------------------------------------------
+W="$tmp/gh/repos/basalt-os/basalt-os/actions/workflows"
+mkdir -p "$W/metadata-renew.yml"
+gh_state() { printf '{"state": "%s"}' "$2" >"$W/$1.json"; }
+gh_run() { printf '{"workflow_runs": [{"created_at": "%s", "conclusion": "%s"}]}' "$(date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ)" "$2" >"$W/metadata-renew.yml/runs.json"; }
+watch() {
+  rc=0
+  out="$(OB_PUBLIC_URL="$public" OB_GITHUB_API="$ghapi" OB_RELEASE_PUBKEY="$tmp/release.asc" OB_SIGNING_SUBKEY="$fpr" \
+    OB_WATCH_HOOK="cat >'$tmp/hook.out'" "$rel/metadata-watch.sh" 2>&1)" || rc=$?
+}
+gh_state metadata-renew.yml active; gh_state metadata-expiry.yml active; gh_run $((now - 5 * 3600)) success
+rm -f "$tmp/hook.out"
+watch
+eq "watch: all fine, exit 0" 0 "$rc"; [[ $rc == 0 ]] || printf '%s\n' "$out" >&2
+eq "watch: all fine, the hook is not run" no "$([[ -e "$tmp/hook.out" ]] && echo yes || echo no)"
+gh_state metadata-renew.yml disabled_inactivity
+watch
+eq "watch: a disabled workflow fails" 1 "$rc"
+has "watch: names the state and the fix" "metadata-renew.yml is disabled_inactivity: enable it again" "$out"
+has "watch: the hook gets the report" "disabled_inactivity" "$(cat "$tmp/hook.out" 2>/dev/null)"
+gh_state metadata-renew.yml active; gh_run $((now - 80 * 3600)) success
+watch
+eq "watch: a renewal that has not run for 80 hours fails" 1 "$rc"
+has "watch: stale run named" "80 hours ago" "$out"
+gh_run $((now - 3600)) failure
+watch
+eq "watch: a failed renewal run fails" 1 "$rc"
+
+# --- 16. upload.sh: a renewal tree ---------------------------------------------------
 mk_renewal_tree() { # mk_renewal_tree DIR: what renew-sign.sh writes
   local d="$1" exp
   rm -rf "$d"
   mkdir -p "$d/$R"
   cp "$obj/$R/repomd.xml" "$d/$R/repomd.xml"
-  gpg -q --batch --pinentry-mode loopback --passphrase-file "$shm/pass" --local-user "$fpr!" --default-sig-expire 14d \
-    --detach-sign --armor -o "$d/$R/repomd.xml.asc" "$d/$R/repomd.xml" 2>/dev/null
+  "${G[@]}" --local-user "$fpr!" --default-sig-expire 14d --detach-sign --armor -o "$d/$R/repomd.xml.asc" "$d/$R/repomd.xml" 2>/dev/null
   head -c 300 /dev/urandom >"$d/$R/repomd.xml.schedule"
   exp=$((now + 14 * day))
   {
@@ -241,9 +440,9 @@ run_upload "$rel/upload.sh" "$tmp/renewal"
 eq "renewal upload exits 0" 0 "$rc"; [[ $rc == 0 ]] || printf '%s\n' "$out" >&2
 eq "renewal upload: the schedule, then the signature" "PUT $R/repomd.xml.schedule PUT $R/repomd.xml.asc" \
   "$(grep '^PUT ' "$tmp/s3/requests" | tr '\n' ' ' | sed 's/ $//')"
-eq "renewed signature published" "$(sha256sum <"$tmp/renewal/$R/repomd.xml.asc")" "$(sha256sum <"$obj/$R/repomd.xml.asc")"
+eq "renewed signature published" "$(sha "$tmp/renewal/$R/repomd.xml.asc")" "$(sha "$obj/$R/repomd.xml.asc")"
 mk_renewal_tree "$tmp/renewal"
-printf '<repomd>published meanwhile</repomd>\n' >"$obj/$R/repomd.xml"
+repomd "$now" "published meanwhile"
 : >"$tmp/s3/requests"
 run_upload "$rel/upload.sh" "$tmp/renewal"
 eq "renewal of a repomd.xml that changed meanwhile fails" 1 "$rc"
@@ -256,12 +455,12 @@ echo extra >"$tmp/renewal/$R/primary.xml.zst"
 run_upload "$rel/upload.sh" "$tmp/renewal"
 eq "a renewal tree with other files is refused" 1 "$rc"
 
-# --- 11. upload.sh: a normal tree with a schedule, and the pins ---------------------
+# --- 17. upload.sh: a normal tree with a schedule, and the pins ---------------------
 d="$tmp/tree"
 mkdir -p "$d/basalt-testing/44/x86_64/repodata"
 head -c 2000 /dev/urandom >"$d/basalt-testing/44/x86_64/pkg-1.0-1.fc44.x86_64.rpm"
 head -c 500 /dev/urandom >"$d/basalt-testing/44/x86_64/repodata/aaaa-primary.xml.zst"
-echo "<repomd new/>" >"$d/basalt-testing/44/x86_64/repodata/repomd.xml"
+echo "<repomd><revision>1797000000</revision></repomd>" >"$d/basalt-testing/44/x86_64/repodata/repomd.xml"
 echo sig >"$d/basalt-testing/44/x86_64/repodata/repomd.xml.asc"
 echo schedule >"$d/basalt-testing/44/x86_64/repodata/repomd.xml.schedule"
 exp=$((now + 14 * day))
@@ -272,15 +471,16 @@ exp=$((now + 14 * day))
   echo "metadata expires: $(date -u -d "@$exp" +%Y-%m-%dT%H:%M:%SZ) ($exp)"
   (cd "$d" && find basalt-testing -type f | sort | xargs -d '\n' sha256sum)
 } >"$d/SIGNED-OK"
-printf '# old\n%s  basalt-testing/44/x86_64/repodata/repomd.xml\n%s  %s\n' "$(printf '%064d' 0)" "$(sha256sum "$obj/$R/repomd.xml" | cut -d' ' -f1)" "$R/repomd.xml" >"$tmp/pins2"
+printf '# old\n%s  basalt-testing/44/x86_64/repodata/repomd.xml  1\n%s  %s  %s\n' "$(printf '%064d' 0)" \
+  "$(sha "$obj/$R/repomd.xml" | cut -d' ' -f1)" "$R/repomd.xml" "$rev0" >"$tmp/pins2"
 : >"$tmp/s3/requests"
 run_upload env OB_METADATA_PINS="$tmp/pins2" "$rel/upload.sh" "$d"
 eq "normal upload exits 0" 0 "$rc"; [[ $rc == 0 ]] || printf '%s\n' "$out" >&2
 eq "schedule uploaded before repomd.xml and its signature" "repomd.xml.schedule repomd.xml repomd.xml.asc" \
   "$(grep '^PUT ' "$tmp/s3/requests" | tail -3 | awk '{print $2}' | sed 's|.*/||' | tr '\n' ' ' | sed 's/ $//')"
 has "schedule cache-control" "max-age=60" "$(cat "$tmp/s3/meta/basalt-testing/44/x86_64/repodata/repomd.xml.schedule.json")"
-eq "pins: the new repomd.xml, the other repository kept" \
-  "$(sha256sum "$d/basalt-testing/44/x86_64/repodata/repomd.xml" | cut -d' ' -f1)  basalt-testing/44/x86_64/repodata/repomd.xml|$(sha256sum "$obj/$R/repomd.xml" | cut -d' ' -f1)  $R/repomd.xml" \
+eq "pins: the new repomd.xml with its revision, the other repository kept" \
+  "$(sha "$d/basalt-testing/44/x86_64/repodata/repomd.xml" | cut -d' ' -f1)  basalt-testing/44/x86_64/repodata/repomd.xml  1797000000|$(sha "$obj/$R/repomd.xml" | cut -d' ' -f1)  $R/repomd.xml  $rev0" \
   "$(grep -v '^#' "$tmp/pins2" | tr '\n' '|' | sed 's/|$//')"
 
 printf 'metadata-renew-test: %d passed, %d failed\n' "$pass" "$fails" >&2

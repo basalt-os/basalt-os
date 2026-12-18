@@ -90,7 +90,7 @@ done
 (cd "$tmp/in" && sha256sum ./*.rpm | sed 's|  \./|  |' >SHA256SUMS)
 OB_REPO=basalt-tools OB_RENEWAL_PUBKEY="$tmp/renewal.asc" OB_SCHEDULE_DAYS=28 \
   "$rel/sign.sh" --test-key "$tmp/in" "$tmp/tree" >"$tmp/sign.log" 2>&1 || { cat "$tmp/sign.log" >&2; exit 1; }
-grep -q '^metadata schedule: 4 signatures' "$tmp/tree/SIGNED-OK" && ok "sign.sh: 4 signatures in the schedule" ||
+grep -q '^metadata schedule: 5 signatures' "$tmp/tree/SIGNED-OK" && ok "sign.sh: 5 signatures in the schedule (000 and 4 more)" ||
   bad "sign.sh: schedule" "$(cat "$tmp/tree/SIGNED-OK")"
 key_a="$tmp/tree.test-pubkey.asc"
 
@@ -114,7 +114,7 @@ public="http://127.0.0.1:$(cat "$tmp/http-port")"
 s3env=(OB_R2_BUCKET=testbucket OB_R2_ENDPOINT="$endpoint" OB_R2_ACCESS_KEY_ID_FILE="$tmp/key_id" OB_R2_SECRET_ACCESS_KEY_FILE="$tmp/secret"
   OB_METADATA_PINS="$tmp/pins" OB_PUBLIC_URL="$public")
 env "${s3env[@]}" "$rel/upload.sh" "$tmp/tree" >"$tmp/upload.log" 2>&1 && ok "upload.sh published the tree" || bad "upload.sh" "$(cat "$tmp/upload.log")"
-grep -q ' basalt-tools/44/x86_64/repodata/repomd.xml$' "$tmp/pins" && ok "upload.sh pinned the new repomd.xml" || bad "pins" "$(cat "$tmp/pins" 2>&1)"
+grep -qE ' basalt-tools/44/x86_64/repodata/repomd.xml  [0-9]+$' "$tmp/pins" && ok "upload.sh pinned the new repomd.xml with its revision" || bad "pins" "$(cat "$tmp/pins" 2>&1)"
 R="$tmp/s3/objects/basalt-tools/44/x86_64/repodata"
 now="$(date +%s)"
 day=86400
@@ -192,10 +192,11 @@ out="$(install_a 0 "$key_a" 2>&1)" && bad "the old key still verifies the renewe
 # Without the renewal key: 90 day signatures, no schedule (renewing by hand).
 # The published signature is now the one renew-sign.sh just made.
 : >"$tmp/s3/requests"
-out="$(env OB_PUBLIC_URL="$public" OB_METADATA_PINS="$tmp/pins" OB_PUBLISHED_PUBKEY="$tmp/renewal.test-pubkey.asc" OB_METADATA_VALID_DAYS=90 \
+out="$(env OB_PUBLIC_URL="$public" OB_METADATA_PINS="$tmp/pins" OB_PUBLISHED_PUBKEY="$tmp/renewal.test-pubkey.asc" \
+  OB_RENEWAL_PUBKEY="$tmp/renewal.asc" OB_SCHEDULE_DAYS=0 OB_METADATA_VALID_DAYS=90 \
   OB_SIGNING_SUBKEY="$(awk '/^subkey: / {print $2}' "$tmp/renewal/SIGNED-OK")" "$rel/renew-sign.sh" --test-key "$tmp/renewal90" 2>&1)" &&
   ! grep -q '^metadata schedule' "$tmp/renewal90/SIGNED-OK" && [[ -z "$(find "$tmp/renewal90" -name '*.schedule')" ]] &&
-  ok "renew-sign.sh without the renewal key: one 90 day signature per repository, no schedule" || bad "renew-sign.sh without the renewal key" "$out"
+  ok "renew-sign.sh with OB_SCHEDULE_DAYS=0 OB_METADATA_VALID_DAYS=90 (the runbook's path): one 90 day signature per repository, no schedule" || bad "renew-sign.sh without the renewal key" "$out"
 out="$(env "${s3env[@]}" "$rel/upload.sh" "$tmp/renewal90" 2>&1)" &&
   [[ "$(grep '^PUT ' "$tmp/s3/requests" | awk '{print $2}' | sed 's|.*/||' | tr '\n' ' ')" == "repomd.xml.asc " ]] &&
   ok "upload.sh of it writes only the signature" || bad "upload.sh of the 90 day renewal" "$out"
@@ -205,7 +206,7 @@ printf '<repomd>changed</repomd>\n' >"$tmp/x" && cp "$R/repomd.xml" "$tmp/repomd
 out="$(env OB_PUBLIC_URL="$public" OB_METADATA_PINS="$tmp/pins" OB_PUBLISHED_PUBKEY="$key_a" \
   OB_SIGNING_SUBKEY="$(awk '/^subkey: / {print $2}' "$tmp/tree/SIGNED-OK")" "$rel/renew-sign.sh" --test-key "$tmp/renewal2" 2>&1)" &&
   bad "renew-sign.sh signed a repomd.xml that is not the pinned one" "$out" ||
-  { grep -q 'not the pinned one' <<<"$out" && ok "renew-sign.sh refuses a repomd.xml that is not the pinned one, before any key" || bad "renew-sign.sh refusal" "$out"; }
+  { grep -q 'is not newer than the pinned one' <<<"$out" && ok "renew-sign.sh refuses an older repomd.xml than the pinned one, before any key" || bad "renew-sign.sh refusal" "$out"; }
 cp "$tmp/repomd.keep" "$R/repomd.xml"
 
 # --- 8. Assumption: a key in gpgkey= is trusted for packages too ------------------------
