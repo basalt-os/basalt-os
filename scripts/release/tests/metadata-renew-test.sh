@@ -16,8 +16,10 @@
 #   pinned one;
 # - metadata-expiry.sh: a signature created in the future fails; a
 #   repository with a schedule has its own threshold;
-# - metadata-watch.sh against a local stand-in for GitHub's API: disabled
-#   or stale workflows are reported, and the hook gets the report;
+# - metadata-watch.sh against a local stand-in for GitHub's API and a
+#   server that never answers: disabled, stale or unreadable workflows are
+#   reported within the time limit, the hook gets the report, a heartbeat
+#   when all is well, and --on-failure for the OnFailure= unit;
 # - upload.sh with a renewal tree (only schedules and signatures, and only
 #   while the published repomd.xml is unchanged) and with a schedule in a
 #   normal tree (uploaded as metadata, pins with revisions updated).
@@ -117,10 +119,20 @@ for handler, port_file in ((functools.partial(Quiet, directory=sys.argv[1]), sys
     threading.Thread(target=s.serve_forever, daemon=True).start()
 threading.Event().wait()' "$tmp/s3/objects" "$tmp/http-port" "$tmp/gh" "$tmp/gh-port" &
 pids+=($!)
-for _ in $(seq 100); do [[ -s "$tmp/s3/port" && -s "$tmp/http-port" && -s "$tmp/gh-port" ]] && break; sleep 0.05; done
+# A server that accepts connections and never answers.
+python3 -c '
+import socket, sys, time
+s = socket.socket(); s.bind(("127.0.0.1", 0)); s.listen(64)
+open(sys.argv[1], "w").write(str(s.getsockname()[1]))
+held = []
+while True:
+    c, _ = s.accept(); held.append(c)' "$tmp/hang-port" &
+pids+=($!)
+for _ in $(seq 100); do [[ -s "$tmp/s3/port" && -s "$tmp/http-port" && -s "$tmp/gh-port" && -s "$tmp/hang-port" ]] && break; sleep 0.05; done
 endpoint="http://127.0.0.1:$(cat "$tmp/s3/port")"
 public="http://127.0.0.1:$(cat "$tmp/http-port")"
 ghapi="http://127.0.0.1:$(cat "$tmp/gh-port")"
+hang="http://127.0.0.1:$(cat "$tmp/hang-port")"
 umask 077
 printf 'AKIDTEST\n' >"$tmp/key_id"
 printf 'secret-test\n' >"$tmp/secret"
@@ -272,8 +284,23 @@ has "publish during the renewal, finished: its own signature is in place" "its r
 cp "$tmp/repomd.orig" "$obj/$R/repomd.xml" && touch -d '2 hours ago' "$obj/$R/repomd.xml"
 cp "$tmp/sig0.asc" "$obj/$R/repomd.xml.asc"
 renew OB_RENEW_TEST_HOOK="printf '<repomd><revision>$now</revision></repomd>\n' >'$obj/$R/repomd.xml'"
-eq "publish during the renewal, half done: the run fails" 1 "$rc"
+eq "publish during the renewal, half done, no new schedule: the run fails" 1 "$rc"
 has "publish during the renewal, half done: says to run upload.sh again" "run upload.sh of that publish again" "$out"
+has "publish during the renewal, half done: and what if the tree is gone" "if that tree is gone, sign again with sign.sh from the inputs" "$out"
+cp "$tmp/repomd.orig" "$obj/$R/repomd.xml" && touch -d '2 hours ago' "$obj/$R/repomd.xml"
+cp "$tmp/sig0.asc" "$obj/$R/repomd.xml.asc"
+# The publish wrote its repomd.xml and schedule; its signature was overwritten.
+printf '<repomd><revision>%s</revision><data>new publish</data></repomd>\n' "$now" >"$tmp/new-repomd.xml"
+"${G[@]}" --local-user "$fpr!" --default-sig-expire 14d --detach-sign --armor -o "$tmp/new0.asc" "$tmp/new-repomd.xml" 2>/dev/null
+new_t0="$(gpg --batch --status-fd 1 --verify "$tmp/new0.asc" "$tmp/new-repomd.xml" 2>/dev/null | awk '/^\[GNUPG:\] VALIDSIG / {print $5; exit}')"
+FPR="$fpr" PASSFILE="$shm/pass" T0="$new_t0" FIRST="$tmp/new0.asc" VALID_DAYS=14 SCHEDULE_DAYS=28 RECIPIENT="$tmp/renewal.asc" \
+  LABEL=basalt-tools/44/x86_64 "$rel/sign-schedule.sh" "$tmp/new-repomd.xml" "$tmp/new.schedule" >/dev/null
+cp "$obj/$R/repomd.xml.schedule" "$tmp/schedule.keep"
+renew OB_RENEW_TEST_HOOK="cp '$tmp/new-repomd.xml' '$obj/$R/repomd.xml' && cp '$tmp/new.schedule' '$obj/$R/repomd.xml.schedule'"
+eq "publish during the renewal, signature overwritten: the run fails" 1 "$rc"
+has "publish during the renewal, signature overwritten: put back from entry 000" "put back from the new repomd.xml's schedule (entry 000)" "$out"
+eq "publish during the renewal, signature overwritten: the publish's own signature is back" "$(sha "$tmp/new0.asc")" "$(sha "$obj/$R/repomd.xml.asc")"
+cp "$tmp/schedule.keep" "$obj/$R/repomd.xml.schedule"
 cp "$tmp/repomd.orig" "$obj/$R/repomd.xml" && touch -d '2 hours ago' "$obj/$R/repomd.xml"
 cp "$tmp/sig1.asc" "$obj/$R/repomd.xml.asc"
 
@@ -283,8 +310,17 @@ repomd $((rev0 - day)) older
 : >"$tmp/s3/requests"
 renew
 eq "unpinned repomd.xml fails" 1 "$rc"
-has "unpinned message, with the revisions" "is not the pinned one (revision $(date -u -d "@$rev0" +%Y-%m-%dT%H:%M:%SZ))" "$out"
+has "unpinned message, with the revisions" "is not the pinned one (revision $(date -u -d "@$rev0" +%Y-%m-%dT%H:%M:%SZ)) and not newer: someone changed the bucket" "$out"
 eq "unpinned: nothing uploaded" 0 "$(puts)"
+repomd "$now" "just published"
+touch "$obj/$R/repomd.xml"
+renew
+eq "a new publish in its first hour: settling, not a failure" 0 "$rc"
+has "a new publish in its first hour: settling" "(settling: a publish may be under way)" "$out"
+touch -d '2 hours ago' "$obj/$R/repomd.xml"
+renew
+eq "a new publish whose pins were not committed: a failure" 1 "$rc"
+has "a new publish whose pins were not committed: says so plainly" "commit obpkg/metadata-pins" "$out"
 cp "$tmp/repomd.orig" "$obj/$R/repomd.xml" && touch -d '2 hours ago' "$obj/$R/repomd.xml"
 
 # --- 10. A schedule with signatures by another key: nothing published --------------
@@ -368,6 +404,14 @@ out="$(OB_PUBLIC_URL="$public" OB_METADATA_PINS="$tmp/pins" OB_RELEASE_PUBKEY="$
   "$rel/pin-published.sh" basalt-tools 2>&1)" || rc=$?
 eq "pin-published.sh: a newer repomd.xml is pinned" 0 "$rc"
 eq "pin-published.sh: the pin carries the revision" "$(sha "$obj/$R/repomd.xml" | cut -d' ' -f1)  $R/repomd.xml  $((now - 3 * 3600))" "$(grep -v '^#' "$tmp/pins")"
+printf '<repomd><revision>0999999999</revision><data>zero</data></repomd>\n' >"$obj/$R/repomd.xml"
+sign_at "$obj/$R/repomd.xml.asc" $((now - 3600)) 14
+cp "$tmp/pins.keep" "$tmp/pins"
+rc=0
+out="$(OB_PUBLIC_URL="$public" OB_METADATA_PINS="$tmp/pins" OB_RELEASE_PUBKEY="$tmp/release.asc" OB_SIGNING_SUBKEY="$fpr" \
+  "$rel/pin-published.sh" basalt-tools 2>&1)" || rc=$?
+eq "pin-published.sh: a revision with a leading zero counts as none, refused" 1 "$rc"
+has "pin-published.sh: leading zero: no revision" "(revision no revision" "$out"
 cp "$tmp/repomd.orig" "$obj/$R/repomd.xml" && touch -d '2 hours ago' "$obj/$R/repomd.xml"
 cp "$tmp/sig1.asc" "$obj/$R/repomd.xml.asc"
 cp "$tmp/pins.keep" "$tmp/pins"
@@ -382,6 +426,17 @@ expiry --min-days 10 --scheduled-min-days 4
 eq "6 days left without a schedule: fails under 10" 1 "$rc"
 has "without a schedule: the 10 day limit" "(under 10)" "$out"
 mv "$tmp/schedule.aside" "$obj/$R/repomd.xml.schedule"
+touch -d '5 hours ago' "$obj/$R/repomd.xml.schedule"
+expiry --min-days 10 --scheduled-min-days 4
+eq "6 days left, a schedule older than repomd.xml (an earlier publish's): fails under 10" 1 "$rc"
+has "an older schedule is named" "is not known to belong to repomd.xml" "$out"
+touch "$obj/$R/repomd.xml.schedule"
+# Fetches give up: a server that accepts and never answers.
+rc=0
+out="$(timeout 60 env OB_PUBLIC_URL="$hang" OB_FETCH_MAX_TIME=1 OB_FETCH_RETRIES=0 OB_FETCH_RETRY_DELAY=0 OB_RELEASE_PUBKEY="$tmp/release.asc" \
+  OB_SIGNING_SUBKEY="$fpr" "$rel/metadata-expiry.sh" basalt-tools 2>&1)" || rc=$?
+eq "metadata-expiry.sh against a server that never answers: fails, does not hang" 1 "$rc"
+has "a server that never answers: named" "cannot fetch" "$out"
 cp "$tmp/sig1.asc" "$obj/$R/repomd.xml.asc"
 
 # --- 15. metadata-watch.sh: outside GitHub ----------------------------------------------
@@ -389,28 +444,54 @@ W="$tmp/gh/repos/basalt-os/basalt-os/actions/workflows"
 mkdir -p "$W/metadata-renew.yml"
 gh_state() { printf '{"state": "%s"}' "$2" >"$W/$1.json"; }
 gh_run() { printf '{"workflow_runs": [{"created_at": "%s", "conclusion": "%s"}]}' "$(date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ)" "$2" >"$W/metadata-renew.yml/runs.json"; }
-watch() {
+watch() { # watch [VAR=VALUE...]: exit 3 when it found problems and ran the hook
   rc=0
-  out="$(OB_PUBLIC_URL="$public" OB_GITHUB_API="$ghapi" OB_RELEASE_PUBKEY="$tmp/release.asc" OB_SIGNING_SUBKEY="$fpr" \
-    OB_WATCH_HOOK="cat >'$tmp/hook.out'" "$rel/metadata-watch.sh" 2>&1)" || rc=$?
+  out="$(timeout 120 env OB_PUBLIC_URL="$public" OB_GITHUB_API="$ghapi" OB_RELEASE_PUBKEY="$tmp/release.asc" OB_SIGNING_SUBKEY="$fpr" \
+    OB_WATCH_HOOK="cat >'$tmp/hook.out'" OB_WATCH_OK_FILE="$tmp/watch.ok" OB_FETCH_MAX_TIME=2 OB_FETCH_RETRIES=0 OB_FETCH_RETRY_DELAY=0 \
+    "$@" "$rel/metadata-watch.sh" 2>&1)" || rc=$?
 }
 gh_state metadata-renew.yml active; gh_state metadata-expiry.yml active; gh_run $((now - 5 * 3600)) success
-rm -f "$tmp/hook.out"
+rm -f "$tmp/hook.out" "$tmp/watch.ok"
 watch
 eq "watch: all fine, exit 0" 0 "$rc"; [[ $rc == 0 ]] || printf '%s\n' "$out" >&2
 eq "watch: all fine, the hook is not run" no "$([[ -e "$tmp/hook.out" ]] && echo yes || echo no)"
+eq "watch: all fine, the heartbeat file is touched" yes "$([[ -e "$tmp/watch.ok" ]] && echo yes || echo no)"
+watch OB_WATCH_HOOK=
+has "watch: no hook is a warning at the start" "OB_WATCH_HOOK is not set" "$out"
 gh_state metadata-renew.yml disabled_inactivity
+rm -f "$tmp/watch.ok"
 watch
-eq "watch: a disabled workflow fails" 1 "$rc"
+eq "watch: a disabled workflow: problems reported, exit 3" 3 "$rc"
 has "watch: names the state and the fix" "metadata-renew.yml is disabled_inactivity: enable it again" "$out"
 has "watch: the hook gets the report" "disabled_inactivity" "$(cat "$tmp/hook.out" 2>/dev/null)"
+eq "watch: no heartbeat on a problem" no "$([[ -e "$tmp/watch.ok" ]] && echo yes || echo no)"
+watch OB_WATCH_HOOK=
+eq "watch: a problem without a hook: exit 1 (for OnFailure=)" 1 "$rc"
 gh_state metadata-renew.yml active; gh_run $((now - 80 * 3600)) success
 watch
-eq "watch: a renewal that has not run for 80 hours fails" 1 "$rc"
+eq "watch: a renewal that has not run for 80 hours: reported" 3 "$rc"
 has "watch: stale run named" "80 hours ago" "$out"
 gh_run $((now - 3600)) failure
 watch
-eq "watch: a failed renewal run fails" 1 "$rc"
+eq "watch: a failed renewal run: reported" 3 "$rc"
+printf '{"workflow_runs": [{"created_at": "yesterday-ish", "conclusion": "success"}]}' >"$W/metadata-renew.yml/runs.json"
+watch
+eq "watch: a run time it cannot read: reported, not a crash" 3 "$rc"
+has "watch: a run time it cannot read: named" "cannot read the time of its last run" "$(cat "$tmp/hook.out")"
+gh_run $((now - 3600)) success
+rm -f "$tmp/hook.out"
+watch OB_GITHUB_API="$hang"
+eq "watch: an API that never answers: reported within the time limit" 3 "$rc"
+has "watch: an API that never answers: cannot read" "cannot read its state from the GitHub API" "$(cat "$tmp/hook.out" 2>/dev/null)"
+# The OnFailure= unit: quiet after a reported run, the hook otherwise.
+rm -f "$tmp/hook.out"
+rc=0
+MONITOR_SERVICE_RESULT=exit-code MONITOR_EXIT_STATUS=3 OB_WATCH_HOOK="cat >'$tmp/hook.out'" "$rel/metadata-watch.sh" --on-failure >/dev/null 2>&1 || rc=$?
+eq "--on-failure after a reported run: quiet" "0 no" "$rc $([[ -e "$tmp/hook.out" ]] && echo yes || echo no)"
+rc=0
+MONITOR_SERVICE_RESULT=timeout MONITOR_EXIT_STATUS=15 OB_WATCH_HOOK="cat >'$tmp/hook.out'" "$rel/metadata-watch.sh" --on-failure >/dev/null 2>&1 || rc=$?
+eq "--on-failure after a timeout: exit 0" 0 "$rc"
+has "--on-failure after a timeout: the hook is told" "result timeout" "$(cat "$tmp/hook.out" 2>/dev/null)"
 
 # --- 16. upload.sh: a renewal tree ---------------------------------------------------
 mk_renewal_tree() { # mk_renewal_tree DIR: what renew-sign.sh writes
@@ -471,17 +552,18 @@ exp=$((now + 14 * day))
   echo "metadata expires: $(date -u -d "@$exp" +%Y-%m-%dT%H:%M:%SZ) ($exp)"
   (cd "$d" && find basalt-testing -type f | sort | xargs -d '\n' sha256sum)
 } >"$d/SIGNED-OK"
-printf '# old\n%s  basalt-testing/44/x86_64/repodata/repomd.xml  1\n%s  %s  %s\n' "$(printf '%064d' 0)" \
-  "$(sha "$obj/$R/repomd.xml" | cut -d' ' -f1)" "$R/repomd.xml" "$rev0" >"$tmp/pins2"
+printf '# old\n%s  basalt-testing/44/x86_64/repodata/repomd.xml  1\n%s  basalt-testing/44/source/repodata/repomd.xml  2\n%s  %s  %s\n' \
+  "$(printf '%064d' 0)" "$(printf '%064d' 1)" "$(sha "$obj/$R/repomd.xml" | cut -d' ' -f1)" "$R/repomd.xml" "$rev0" >"$tmp/pins2"
 : >"$tmp/s3/requests"
 run_upload env OB_METADATA_PINS="$tmp/pins2" "$rel/upload.sh" "$d"
 eq "normal upload exits 0" 0 "$rc"; [[ $rc == 0 ]] || printf '%s\n' "$out" >&2
 eq "schedule uploaded before repomd.xml and its signature" "repomd.xml.schedule repomd.xml repomd.xml.asc" \
   "$(grep '^PUT ' "$tmp/s3/requests" | tail -3 | awk '{print $2}' | sed 's|.*/||' | tr '\n' ' ' | sed 's/ $//')"
 has "schedule cache-control" "max-age=60" "$(cat "$tmp/s3/meta/basalt-testing/44/x86_64/repodata/repomd.xml.schedule.json")"
-eq "pins: the new repomd.xml with its revision, the other repository kept" \
-  "$(sha "$d/basalt-testing/44/x86_64/repodata/repomd.xml" | cut -d' ' -f1)  basalt-testing/44/x86_64/repodata/repomd.xml  1797000000|$(sha "$obj/$R/repomd.xml" | cut -d' ' -f1)  $R/repomd.xml  $rev0" \
+eq "pins: the new repomd.xml with its revision, the source pin and the other repository kept" \
+  "$(printf '%064d' 1)  basalt-testing/44/source/repodata/repomd.xml  2|$(sha "$d/basalt-testing/44/x86_64/repodata/repomd.xml" | cut -d' ' -f1)  basalt-testing/44/x86_64/repodata/repomd.xml  1797000000|$(sha "$obj/$R/repomd.xml" | cut -d' ' -f1)  $R/repomd.xml  $rev0" \
   "$(grep -v '^#' "$tmp/pins2" | tr '\n' '|' | sed 's/|$//')"
+has "pins: a kept source pin is named" "basalt-testing/44/source/repodata/repomd.xml stays pinned" "$out"
 
 printf 'metadata-renew-test: %d passed, %d failed\n' "$pass" "$fails" >&2
 [[ $fails == 0 ]]
