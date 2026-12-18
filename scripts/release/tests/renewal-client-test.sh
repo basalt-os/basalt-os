@@ -190,9 +190,10 @@ out="$(client 0 "$tmp/both.asc" dnf -y --disablerepo='*' --enablerepo=basalt-too
   ok "the renewed metadata is accepted" || bad "client after renew-sign.sh" "$out"
 out="$(install_a 0 "$key_a" 2>&1)" && bad "the old key still verifies the renewed metadata" "$out" || ok "a client without the new key refuses it"
 # Without the renewal key: 90 day signatures, no schedule (renewing by hand).
+# The published signature is now the one renew-sign.sh just made.
 : >"$tmp/s3/requests"
-out="$(env OB_PUBLIC_URL="$public" OB_METADATA_PINS="$tmp/pins" OB_PUBLISHED_PUBKEY="$key_a" OB_METADATA_VALID_DAYS=90 \
-  OB_SIGNING_SUBKEY="$(awk '/^subkey: / {print $2}' "$tmp/tree/SIGNED-OK")" "$rel/renew-sign.sh" --test-key "$tmp/renewal90" 2>&1)" &&
+out="$(env OB_PUBLIC_URL="$public" OB_METADATA_PINS="$tmp/pins" OB_PUBLISHED_PUBKEY="$tmp/renewal.test-pubkey.asc" OB_METADATA_VALID_DAYS=90 \
+  OB_SIGNING_SUBKEY="$(awk '/^subkey: / {print $2}' "$tmp/renewal/SIGNED-OK")" "$rel/renew-sign.sh" --test-key "$tmp/renewal90" 2>&1)" &&
   ! grep -q '^metadata schedule' "$tmp/renewal90/SIGNED-OK" && [[ -z "$(find "$tmp/renewal90" -name '*.schedule')" ]] &&
   ok "renew-sign.sh without the renewal key: one 90 day signature per repository, no schedule" || bad "renew-sign.sh without the renewal key" "$out"
 out="$(env "${s3env[@]}" "$rel/upload.sh" "$tmp/renewal90" 2>&1)" &&
