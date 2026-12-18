@@ -293,15 +293,18 @@ Repository metadata expires.
 
 Status: partial. Decided in: ADR 0005.
 
-Requirement: Every published repomd.xml signature MUST carry an expiration time no more than 90 days (default 30) after signing, set by the release signer and checked before upload; clients MUST refuse metadata whose signature has expired; the published repositories MUST be checked on a schedule so that they are signed again before they expire.
+Requirement: Every published repomd.xml signature MUST carry an expiration time no more than 90 days (default 14 with metadata renewal, 30 without) after signing, set by the release signer and checked before upload; clients MUST refuse metadata whose signature has expired; the published repositories MUST be checked on a schedule so that they are signed again before they expire. Renewal without the release key MUST only publish signatures the release key made ahead of time for the pinned repomd.xml, each valid from its own creation time.
 
 Rationale: A valid signature does not prove that metadata is current. Someone who controls the bucket, the CDN or the network path could keep serving an older, validly signed repository and hold machines on vulnerable packages; the expiration bounds how long that can last.
 
-Implemented in: `scripts/release/sign.sh`, `scripts/release/upload.sh`, `scripts/release/merge-published.sh`, `scripts/release/metadata-expiry.sh`, `.github/workflows/metadata-expiry.yml`.
+Implemented in: `scripts/release/sign.sh`, `scripts/release/upload.sh`, `scripts/release/merge-published.sh`, `scripts/release/metadata-expiry.sh`, `.github/workflows/metadata-expiry.yml`, `scripts/release/sign-schedule.sh`, `scripts/release/metadata-renew.sh`, `scripts/release/renew-sign.sh`, `.github/workflows/metadata-renew.yml`.
 
 Verified by:
 
 - Test: `scripts/release/tests/metadata-expiry-test.sh`, `dnf accepted an expired repository signature`
+- Test: `scripts/release/tests/metadata-renew-test.sh`, `unpinned repomd.xml fails`
+- Test: `scripts/release/tests/metadata-renew-test.sh`, `foreign signatures fail`
+- Test: `scripts/release/tests/renewal-client-test.sh`, `day 15: renewed metadata accepted`
 - Test: `scripts/release/tests/upload-test.sh`, `a tree without a metadata expiration is refused`
 - Test: `scripts/release/sign.sh`, `metadata signature without the expected expiration`
 - Manual: audit guide, [BSC-PKG-011](audit-guide.md#bsc-pkg-011)

@@ -11,6 +11,14 @@ steps, each on the machine that fits it. The scripts are in
 | Sign | `sign.sh --op IN_DIR OUT_DIR` | the release signer | the packages signing subkey, in memory, for the length of the run |
 | Upload | `upload.sh OUT_DIR` | the release signer | the bucket's publish credentials |
 
+Two more keep the published metadata valid between publishes (see
+Metadata renewal):
+
+| Step | Script | Runs on | Holds |
+|---|---|---|---|
+| Renew, every day | `metadata-renew.sh` | the workflow `.github/workflows/metadata-renew.yml` | the renewal key (decrypts signature schedules) and a token that writes to the bucket; no signing key |
+| Sign again, all repositories | `renew-sign.sh --op OUT_DIR`, then `upload.sh OUT_DIR` | the release signer | the packages signing subkey, as for Sign |
+
 ## Layout
 
 `sign.sh` writes the tree exactly as it appears under https://obpkg.org/:
@@ -233,8 +241,10 @@ exists):
    the components its packages describe (`appstream-catalog.sh`,
    docs/appstream.md),
    and a detached armored signature of each `repomd.xml` that expires
-   after `OB_METADATA_VALID_DAYS` days (default 30, see Metadata
-   validity);
+   after `OB_METADATA_VALID_DAYS` days (default 14 with the renewal key,
+   30 without, see Metadata validity); with the renewal key, the
+   signature schedule of each `repomd.xml` (`repomd.xml.schedule`, see
+   Metadata renewal);
 5. shreds the key material;
 6. verifies in a second container that never saw a secret, with the public
    key only: `rpmkeys --checksig` in a clean rpm database (each signature
@@ -242,8 +252,8 @@ exists):
    `repomd.xml.asc` (VALIDSIG of the subkey, and an expiration within
    `OB_METADATA_VALID_DAYS`), and dnf with `gpgcheck=1` and
    `repo_gpgcheck=1` reading the tree;
-7. writes `SIGNED-OK` with the SHA-256 of every file and the time the
-   metadata expires.
+7. writes `SIGNED-OK` with the SHA-256 of every file, the time the
+   metadata expires and, with a schedule, until when it can be renewed.
 
 Secret material is never on a command line, never printed and never
 written outside the tmpfs.
@@ -258,12 +268,16 @@ export). Its public key lands next to the tree as
 
 `upload.sh` checks the tree against `SIGNED-OK`, then uploads the RPMs
 and repodata blobs first (`OB_UPLOAD_JOBS` at a time, default 4) and,
-once all of them are in the bucket, each `repomd.xml` and its signature,
-so a client never sees metadata that points at missing files.
+once all of them are in the bucket, each `repomd.xml.schedule` (when the
+tree has one), `repomd.xml` and its signature, so a client never sees
+metadata that points at missing files. After an RPM repository is
+published to the obpkg bucket it sets that repository's lines in
+`obpkg/metadata-pins` to the new `repomd.xml` files: commit that change
+(Metadata renewal).
 
 | Objects | Cache-Control |
 |---|---|
-| `repomd.xml`, `repomd.xml.asc` | `public, max-age=60` |
+| `repomd.xml`, `repomd.xml.asc`, `repomd.xml.schedule` | `public, max-age=60` |
 | RPMs, repodata blobs (content-addressed names) | `public, max-age=2592000, immutable` |
 
 This matches the obpkg.org cache rules (repository metadata 60 seconds,
@@ -294,17 +308,20 @@ who controls the bucket, the CDN or the path to a client could keep
 serving an older, validly signed `repomd.xml` and hold machines on old
 packages (a freeze or rollback). So every `repomd.xml.asc` carries a
 signature expiration time, `OB_METADATA_VALID_DAYS` after signing
-(default 30, 7 to 90). dnf on Fedora 44 refuses metadata whose signature
-has expired ("signature is not alive"), with the settings basalt.repo
-already has (`repo_gpgcheck=1`); `scripts/release/tests/metadata-expiry-test.sh`
-checks that in CI. An older repository can then be replayed for at most
-that long.
+(7 to 90; default 14 with the renewal key, 30 without). dnf on Fedora 44
+refuses metadata whose signature has expired ("signature is not alive"),
+with the settings basalt.repo already has (`repo_gpgcheck=1`);
+`scripts/release/tests/metadata-expiry-test.sh` checks that in CI. An
+older repository can then be replayed for at most that long.
 
-The other side of it: every published repository must be signed again
-before its metadata expires, with new packages or without. `upload.sh`
-refuses a tree whose `SIGNED-OK` does not say when its metadata expires,
-or that expires in fewer than `OB_METADATA_MIN_DAYS` days (default 7). A
-refresh without new packages starts from an empty input:
+The other side of it: every published repository needs a current
+signature, with new packages or without. Metadata renewal (below) gives
+it one every 7 days without anyone signing. `upload.sh` refuses a tree
+whose `SIGNED-OK` does not say when its metadata expires, or that
+expires in fewer than `OB_METADATA_MIN_DAYS` days (default 7). Without
+renewal, a refresh without new packages can also start from an empty
+input (`renew-sign.sh` does the same for every repository at once,
+without downloading packages):
 
 ```sh
 mkdir /tmp/refresh-in && : >/tmp/refresh-in/SHA256SUMS
@@ -317,9 +334,10 @@ scripts/release/upload.sh /tmp/refresh-out
 expired (the content is still authentic), so a repository that expired
 is refreshed the same way. `scripts/release/metadata-expiry.sh` reads the
 published repositories with the public key and fails when a signature has
-expired or expires in fewer than 10 days, or when the check cannot run;
+expired or expires in fewer than 5 days, or when the check cannot run;
 the scheduled workflow `.github/workflows/metadata-expiry.yml` runs it
-every day, so a failed run is the reminder to sign again. A signature made
+every day, with no secrets, so a renewal that stopped shows up as a
+failed run. A signature made
 before metadata expiry existed never expires: the check reports it as a
 warning (an annotation and a line of the job summary asking to sign that
 repository again) and does not fail, while `upload.sh` still refuses to
@@ -330,6 +348,92 @@ them until the packages subkey changes; a client does not yet require the
 expiration to be present. The bucket itself does not enforce that a
 published object is never replaced (only `upload.sh` does); object lock or
 versioning on the bucket is an operator setting.
+
+## Metadata renewal
+
+Signing again by hand every few weeks does not scale, and the signing key
+stays offline. So the release key signs ahead of time: whenever it signs
+a `repomd.xml` (`sign.sh`, `renew-sign.sh`) and the public renewal key
+`obpkg/metadata-renewal-key.asc` is in the checkout, it also makes the
+signatures of that same `repomd.xml` for the next `OB_SCHEDULE_DAYS`
+days (default 182): signature k is created at the time of the first one
+plus 7 × k days and expires 14 days after its creation
+(`sign-schedule.sh`). These signatures are encrypted to the renewal key
+and published next to the metadata as `repodata/repomd.xml.schedule`.
+
+A client refuses a signature before its creation time ("not alive") as
+well as after it expires, so each signature of a schedule is good only
+for its own two weeks, whoever holds it. Every day the workflow
+`.github/workflows/metadata-renew.yml` runs `metadata-renew.sh`, which
+decrypts each schedule and publishes, as `repomd.xml.asc`, the newest
+signature created at least a day earlier (clients with a clock a day late
+still accept it). It only replaces `repomd.xml.asc`, and only for a
+`repomd.xml` pinned in `obpkg/metadata-pins`, after checking every
+signature of the schedule with the public release key. A new signature
+is published every 7 days and each is valid for 14, so a week of missed
+runs still leaves clients with valid metadata. Nothing changes on
+installed systems: they keep the one key and the repository files they
+have.
+
+What the workflow's secrets allow, and what they do not:
+
+- It holds no signing key. With its secrets someone can publish a
+  signature from a schedule, which the release key already made for that
+  exact `repomd.xml`, and only within that signature's two weeks. No new
+  metadata, no package, nothing that the release key did not sign.
+- So the worst they can do is keep clients on the current metadata (or on
+  an earlier one whose schedule they kept) until those schedules end,
+  instead of two weeks: the same freeze that a long signature validity
+  allows, never an installed package.
+- The pins stop the workflow itself from reviving an older `repomd.xml`
+  that someone put back in the bucket: it renews only the pinned file,
+  and the pins change only through a commit.
+
+Why not a second, online key that signs only `repomd.xml`: dnf reads the
+keys of a repository from one `gpgkey=` list and trusts every key of that
+list for the repository metadata and for packages alike. On the first
+transaction it imports all of them into rpm's keyring, which is shared by
+every repository, and with `-y` (as automatic updates run) it accepts a
+package signed by any of them. A key that can sign the metadata could
+then get a package installed. `scripts/release/tests/renewal-client-test.sh`
+checks that behaviour.
+
+### What to do, and how often
+
+- Publishing packages: as before (`sign.sh`, `upload.sh`). The new
+  metadata comes with its schedule. Commit `obpkg/metadata-pins`, which
+  `upload.sh` updated; until it is committed the workflow reports that
+  repository and renews nothing for it.
+- When a schedule ends: the workflow warns 30 days before and fails 14
+  days before. Sign every repository again with one key approval:
+
+  ```sh
+  scripts/release/renew-sign.sh --op /tmp/renew-out
+  scripts/release/upload.sh /tmp/renew-out
+  ```
+
+  `renew-sign.sh` reads each pinned `repomd.xml` from obpkg.org, checks
+  it against its pin and its release signature before any key material is
+  read, signs it again with a new schedule, and verifies the result with
+  the public key. `upload.sh` uploads only the schedules and then the
+  signatures, and only while the published `repomd.xml` is still the one
+  that was signed.
+- Without the renewal key (no `obpkg/metadata-renewal-key.asc`, or
+  `OB_SCHEDULE_DAYS=0`) the same two commands with
+  `OB_METADATA_VALID_DAYS=90` renew every repository for 90 days; the
+  workflow, without its secrets, then only reports, and fails 10 days
+  before a signature expires.
+- `scripts/release/pin-published.sh` writes the pins from what is
+  published, checking each signature; it is for the first pins and for a
+  publish whose pins were not committed. It trusts the bucket as it is:
+  review the change before committing it.
+
+Setting it up (once) is in [metadata-renewal-setup.md](metadata-renewal-setup.md).
+`scripts/release/tests/metadata-renew-test.sh` (in CI) tests the
+schedules, the workflow script and the renewal uploads;
+`scripts/release/tests/renewal-client-test.sh` (on a build host with
+podman) runs real dnf clients configured by basalt-release's repository
+files against them, with their clocks moved forward.
 
 ## Client test
 
