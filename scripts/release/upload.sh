@@ -355,18 +355,21 @@ elif [[ "$OB_R2_BUCKET" == obpkg ]]; then
 fi
 # 7. Pins: the repomd.xml files metadata-renew.sh may renew from now on.
 if [[ "$repo" != apt && "$repo" != renewal ]] && [[ "$OB_R2_BUCKET" == obpkg || -n "${OB_METADATA_PINS:-}" ]]; then
+  # shellcheck source=scripts/release/pins.sh
+  source "$(dirname "$0")/pins.sh"
   pins="${OB_METADATA_PINS:-$REPO_ROOT/obpkg/metadata-pins}"
   new_pins="$(mktemp)"
-  if [[ -f "$pins" ]]; then grep -vE "^[0-9a-f]{64}  $repo/" "$pins" | grep -v '^#' >"$new_pins" || true; fi
+  if [[ -f "$pins" ]]; then
+    while IFS= read -r line || [[ -n "$line" ]]; do
+      pin_parse "$line" || continue
+      [[ "$pin_path" == "$repo/"* ]] || printf '%s %s %s\n' "$pin_sum" "$pin_path" "$pin_rev" >>"$new_pins"
+    done <"$pins"
+  fi
   for r in "${repos[@]}"; do
-    printf '%s  %s\n' "$(sha256sum "$tree/$r/repodata/repomd.xml" | cut -d' ' -f1)" "$r/repodata/repomd.xml" >>"$new_pins"
+    printf '%s %s %s\n' "$(sha256sum "$tree/$r/repodata/repomd.xml" | cut -d' ' -f1)" "$r/repodata/repomd.xml" \
+      "$(repomd_revision "$tree/$r/repodata/repomd.xml")" >>"$new_pins"
   done
-  {
-    echo "# Published repomd.xml files that metadata-renew.sh and renew-sign.sh may"
-    echo "# renew (docs/publishing.md, Metadata renewal). Written by upload.sh after"
-    echo "# each publish and by pin-published.sh; commit every change."
-    sort -k2 "$new_pins"
-  } >"$pins"
+  pins_write "$pins" <"$new_pins"
   rm -f "$new_pins"
   log "updated $pins for $repo: commit it, the renewal workflow renews only pinned metadata"
 fi

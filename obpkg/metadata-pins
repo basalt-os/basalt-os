@@ -1,10 +1,10 @@
 # Published repomd.xml files that metadata-renew.sh and renew-sign.sh may
-# renew (docs/publishing.md, Metadata renewal). Written by upload.sh after
-# each publish and by pin-published.sh; commit every change.
-50a29df006e9036c0d2d9122c236b71a4d9fc254bdb7246b6538507068385b6f  basalt/44/source/repodata/repomd.xml
-017a5cee66fa7537fc1854e37e0cda0696c6014e7418d47ff3164e525a28a7f9  basalt/44/x86_64/repodata/repomd.xml
-123b5eba2921f6de9ae8938ef4ede26e3d0b70d0995fada40b9b77417bf1ffcf  basalt-nonfree-testing/44/source/repodata/repomd.xml
-34c7c0d90e59cce4620549702f915f90699bf38d6419479aa1de7e02b11de820  basalt-nonfree-testing/44/x86_64/repodata/repomd.xml
-53c15c76172cc87925cb1894b3e163706d4a1a0b3f6791f5e715cc3026f0a693  basalt-testing/44/source/repodata/repomd.xml
-7b80e14fbb825bc1d7e56d87fc03cf6ff0259f03a0dec4e8864086b9200f61ea  basalt-testing/44/x86_64/repodata/repomd.xml
-aee004f329174cd8d1fb54ed417f2958df614ad9e9ea026820ff7131b57b0c86  basalt-tools/44/x86_64/repodata/repomd.xml
+# renew (docs/publishing.md, Metadata renewal): SHA-256, path, revision.
+# Written by upload.sh after each publish and by pin-published.sh; commit every change.
+50a29df006e9036c0d2d9122c236b71a4d9fc254bdb7246b6538507068385b6f  basalt/44/source/repodata/repomd.xml  1792524624
+017a5cee66fa7537fc1854e37e0cda0696c6014e7418d47ff3164e525a28a7f9  basalt/44/x86_64/repodata/repomd.xml  1792524624
+123b5eba2921f6de9ae8938ef4ede26e3d0b70d0995fada40b9b77417bf1ffcf  basalt-nonfree-testing/44/source/repodata/repomd.xml  1796605705
+34c7c0d90e59cce4620549702f915f90699bf38d6419479aa1de7e02b11de820  basalt-nonfree-testing/44/x86_64/repodata/repomd.xml  1796605702
+53c15c76172cc87925cb1894b3e163706d4a1a0b3f6791f5e715cc3026f0a693  basalt-testing/44/source/repodata/repomd.xml  1796605679
+7b80e14fbb825bc1d7e56d87fc03cf6ff0259f03a0dec4e8864086b9200f61ea  basalt-testing/44/x86_64/repodata/repomd.xml  1796605676
+aee004f329174cd8d1fb54ed417f2958df614ad9e9ea026820ff7131b57b0c86  basalt-tools/44/x86_64/repodata/repomd.xml  1795569738
