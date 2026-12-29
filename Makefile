@@ -8,7 +8,7 @@ SHELL := /bin/bash
 S := scripts
 L := scripts/lab
 
-.PHONY: help rpms rpms-lab repo repo-verify iso-fetch iso all lint prompt-test upload-test appstream-test clean \
+.PHONY: help rpms rpms-lab repo repo-verify iso-fetch iso all lint prompt-test upload-test iso-release-test appstream-test clean \
         lab-tools lab-keys lab-net lab-repo lab-repo-down lab-install lab-start lab-stop \
         lab-ssh lab-console lab-measure lab-sb-test lab-snapshot-test lab-rollback-test \
         lab-destroy lab-sb-keys lab-tang lab-mok-test lab-sb-custom-test lab-tang-test lab-kernels-test \
@@ -55,6 +55,9 @@ prompt-test: ## Tests of basalt-prompt (colors, NO_COLOR, root, SSH, non-interac
 
 upload-test: ## Tests of scripts/release/upload.sh against a local fake S3 endpoint (needs the AWS CLI)
 	scripts/release/tests/upload-test.sh
+
+iso-release-test: ## Tests of the image release: signed SHA256SUMS with throwaway keys, verify-iso.sh, the image upload (fake S3)
+	scripts/release/tests/iso-release-test.sh
 
 appstream-test: ## Tests of the AppStream metadata and scripts/release/appstream-catalog.sh (needs appstream-compose, createrepo_c, rpm-build)
 	scripts/release/tests/appstream-test.sh
@@ -261,7 +264,7 @@ live-iso: ## Live installer ISO (mkosi): runs from memory, Fedora's signed boot 
 live-desktop-iso: ## Live desktop ISO: the desktop edition with a live user, the installer as an app (needs basalt-desktop in REPO_DIR)
 	LIVE_PROFILE=desktop packages/basalt-installer/live/build-live.sh
 
-release-live-desktop-iso: ## Live desktop ISO from the published, signed repositories (obpkg.org basalt + basalt-testing, mirrored and verified)
+release-live-desktop-iso: ## Live desktop ISO from the published, signed repositories (obpkg.org, mirrored and verified); BASALT_STAGE=alpha.N for a release image (official channel only)
 	LIVE_SOURCE=obpkg LIVE_PROFILE=desktop packages/basalt-installer/live/build-live.sh
 
 lab-installer-iso: ## Lab live ISO: a plan for the lab VM on the media, a root shell on the second serial port

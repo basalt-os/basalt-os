@@ -1,4 +1,6 @@
-# Live desktop: the desktop shell comes from basalt-testing (pre-release
-# packages), so the live system reads it too.
+# Live desktop with basalt-testing on (development builds; build-live.sh
+# leaves this file out with LIVE_TESTING=0 and in every release image):
+# the desktop set comes from basalt-testing (pre-release packages), so the
+# live system reads it too.
 [basalt-testing]
 enabled=1

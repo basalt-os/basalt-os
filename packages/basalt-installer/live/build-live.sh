@@ -29,13 +29,35 @@
 #   for the desktop profile it also holds the basalt-testing packages);
 # - obpkg: the published repositories on https://obpkg.org, mirrored
 #   byte-identical and verified by scripts/release/mirror-published.sh into
-#   $BUILD_DIR/obpkg/ (basalt, and basalt-testing for the desktop profile):
-#   the image and its media repositories then hold only packages signed with
-#   the OpenBasalt release key. The media carries basalt/repo (basalt) and
-#   basalt/testing (basalt-testing), which the installer reads for plans
-#   with repos.testing.
+#   $BUILD_DIR/obpkg/ (basalt, and basalt-testing for a development
+#   desktop): the image and its media repositories then hold only packages
+#   signed with the OpenBasalt release key. The media carries basalt/repo
+#   (basalt) and basalt/testing (basalt-testing), which the installer reads
+#   for plans with repos.testing;
+# - staging: a signed basalt tree that is not published yet
+#   (LIVE_STAGING_DIR, the OUT_DIR of scripts/release/sign.sh, whose
+#   SIGNED-OK lists every file), checked against SIGNED-OK and installed
+#   with the keys in LIVE_STAGING_KEY (default the release key), so a
+#   release candidate is built and tested before the channel is promoted
+#   (docs/versioning.md, Releasing an image).
+#
+# Release builds: BASALT_STAGE other than dev (alpha.N, beta.N, rc.N,
+# final; dev is the default, so a plain build is never a release). A
+# release image installs from the official channel only: the live system
+# and the installed system have basalt (and basalt-tools) on and
+# basalt-testing off, the media carries no basalt/testing, and the
+# desktop plan has repos.testing false. It must come from obpkg or staging
+# (signed trees, never a local REPO_DIR), and the build stops unless the
+# image's basalt-release says the same stage (/etc/os-release). A staging
+# tree signed with a throwaway test key gets the name suffix "testkey"
+# unless LIVE_NAME is set, and scripts/release/sign-iso.sh refuses any
+# image with a suffix. A development desktop build keeps basalt-testing on
+# (LIVE_TESTING=0 turns it off), because the desktop set was published
+# there first.
 #
 # Variables: REPO_DIR (signed repository, required with LIVE_SOURCE=local),
+# LIVE_STAGING_DIR and LIVE_STAGING_KEY (LIVE_SOURCE=staging), LIVE_TESTING
+# (0 or 1, development builds only),
 # LIVE_CMDLINE (extra kernel arguments, e.g. basalt.inst.repo=URL),
 # LIVE_PLANS (directory of plan files copied to /basalt/plans on the media;
 # the desktop profile defaults to live/desktop/plans), LIVE_NAME (ISO name
@@ -59,25 +81,79 @@ case "$LIVE_PROFILE" in
   desktop) edition=desktop ;;
   *) die "LIVE_PROFILE must be empty or desktop" ;;
 esac
+# A release build (docs/versioning.md): any stage but dev.
+release=0
+[[ "$BASALT_STAGE" != dev ]] && release=1
+# basalt-testing on the live and the installed system: a development
+# desktop only (the desktop set was published there first).
+if [[ "$LIVE_PROFILE" == desktop && $release == 0 ]]; then
+  : "${LIVE_TESTING:=1}"
+else
+  : "${LIVE_TESTING:=0}"
+fi
+[[ "$LIVE_TESTING" == 0 || "$LIVE_TESTING" == 1 ]] || die "LIVE_TESTING must be 0 or 1"
+[[ $release == 0 || "$LIVE_TESTING" == 0 ]] ||
+  die "a release image ($BASALT_STAGE) installs from the official channel only: LIVE_TESTING=1 is for development builds"
+[[ $release == 0 || "$LIVE_SOURCE" != local ]] ||
+  die "a release image ($BASALT_STAGE) is built from signed trees: LIVE_SOURCE=obpkg, or LIVE_SOURCE=staging before a promotion"
 # basalt-testing, as its own repository (obpkg); empty when REPO_DIR holds it.
 testing_dir=""
+source_mode="$LIVE_SOURCE"
 case "$LIVE_SOURCE" in
   local) ;;
   obpkg)
     REPO_DIR="$BUILD_DIR/obpkg/basalt"
     OB_REPO=basalt "$REPO_ROOT/scripts/release/mirror-published.sh" "$REPO_DIR"
-    if [[ "$LIVE_PROFILE" == desktop ]]; then
+    if [[ "$LIVE_PROFILE" == desktop && "$LIVE_TESTING" == 1 ]]; then
       testing_dir="$BUILD_DIR/obpkg/basalt-testing"
       OB_REPO=basalt-testing "$REPO_ROOT/scripts/release/mirror-published.sh" "$testing_dir"
     fi ;;
-  *) die "LIVE_SOURCE must be local or obpkg" ;;
+  staging)
+    # A signed basalt tree (scripts/release/sign.sh OUT_DIR), exactly as
+    # SIGNED-OK lists it; dnf checks every signature again in mkosi.
+    : "${LIVE_STAGING_DIR:?LIVE_SOURCE=staging needs LIVE_STAGING_DIR (the OUT_DIR of scripts/release/sign.sh)}"
+    : "${LIVE_STAGING_KEY:=$REPO_ROOT/packages/basalt-release/RPM-GPG-KEY-basalt}"
+    staged="$(cd "$LIVE_STAGING_DIR" && pwd)" || die "no $LIVE_STAGING_DIR"
+    [[ -f "$staged/SIGNED-OK" ]] || die "$staged/SIGNED-OK missing: sign the staging tree with scripts/release/sign.sh"
+    [[ "$(awk '/^repo: / {print $2}' "$staged/SIGNED-OK")" == basalt ]] ||
+      die "$staged is not a basalt tree (SIGNED-OK repo: line): a release image installs from the official channel"
+    listed="$(grep -E '^[0-9a-f]{64}  basalt/' "$staged/SIGNED-OK")"
+    (cd "$staged" && sha256sum -c --quiet <<<"$listed") || die "the staging tree changed after it was signed"
+    [[ "$(awk '{print $2}' <<<"$listed" | sort)" == "$(cd "$staged" && find basalt -type f | sort)" ]] ||
+      die "files in $staged/basalt and SIGNED-OK differ"
+    grep -q 'BEGIN PGP PUBLIC KEY BLOCK' "$LIVE_STAGING_KEY" || die "$LIVE_STAGING_KEY is not an armored public key"
+    if [[ "$(awk '/^mode: / {print $2}' "$staged/SIGNED-OK")" == test-key ]]; then
+      source_mode="staging (throwaway test key)"
+      [[ -n "$LIVE_NAME" ]] || LIVE_NAME=testkey
+    fi
+    REPO_DIR="$BUILD_DIR/staging/basalt"
+    rm -rf "$REPO_DIR" && mkdir -p "$REPO_DIR"
+    cp -al "$staged/basalt/$FEDORA_RELEASE" "$REPO_DIR/" 2>/dev/null || cp -a "$staged/basalt/$FEDORA_RELEASE" "$REPO_DIR/"
+    cp "$LIVE_STAGING_KEY" "$REPO_DIR/RPM-GPG-KEY-basalt"
+    log "staging tree $staged (signed: $(awk '/^mode: / {print $2}' "$staged/SIGNED-OK"), key $LIVE_STAGING_KEY)" ;;
+  *) die "LIVE_SOURCE must be local, obpkg or staging" ;;
 esac
 if [[ "$LIVE_PROFILE" == desktop ]]; then
   compgen -G "$REPO_DIR/$FEDORA_RELEASE/$ARCH/basalt-desktop-*.rpm" >/dev/null ||
     { [[ -n "$testing_dir" ]] && compgen -G "$testing_dir/$FEDORA_RELEASE/$ARCH/basalt-desktop-*.rpm" >/dev/null; } ||
     die "basalt-desktop is not in $REPO_DIR${testing_dir:+ or $testing_dir} (the desktop profile needs it)"
-  [[ -n "$LIVE_PLANS" ]] || LIVE_PLANS="$live/desktop/plans"
+  if [[ -z "$LIVE_PLANS" ]]; then
+    # The desktop plan: repos.testing follows LIVE_TESTING. The file in the
+    # tree is the release one (testing: false); a development build gets a
+    # copy with testing: true.
+    LIVE_PLANS="$live/desktop/plans"
+    if [[ "$LIVE_TESTING" == 1 ]]; then
+      plans_tmp="$(mktemp -d)"
+      trap 'rm -rf "$plans_tmp"' EXIT
+      cp "$LIVE_PLANS"/* "$plans_tmp/"
+      sed -i 's/^  testing: false$/  testing: true/' "$plans_tmp/default.yaml"
+      grep -qx '  testing: true' "$plans_tmp/default.yaml" || die "cannot turn repos.testing on in $LIVE_PLANS/default.yaml"
+      chmod 755 "$plans_tmp" && chmod 644 "$plans_tmp"/*
+      LIVE_PLANS="$plans_tmp"
+    fi
+  fi
 fi
+log "$([[ $release == 1 ]] && echo "release build, stage $BASALT_STAGE" || echo "development build"): packages from $source_mode, basalt-testing $([[ $LIVE_TESTING == 1 ]] && echo on || echo off)"
 [[ -d "$REPO_DIR/$FEDORA_RELEASE/$ARCH/repodata" ]] || die "no repository at $REPO_DIR (make repo)"
 [[ -f "$REPO_DIR/RPM-GPG-KEY-basalt" ]] || die "no RPM-GPG-KEY-basalt in $REPO_DIR"
 ls "$REPO_DIR/$FEDORA_RELEASE/$ARCH"/basalt-installer-gui-*.rpm >/dev/null 2>&1 ||
@@ -102,6 +178,7 @@ $PODMAN run --rm --privileged --network=host --security-opt label=disable \
   -v "$plans:/plans:ro" -v "${testing_dir:-/dev/null}:/testing:ro" \
   -e NAME="$name" -e LABEL="$label" -e VERSION="$BASALT_FULL_VERSION" -e RELEASE="$FEDORA_RELEASE" \
   -e CMDLINE_EXTRA="$LIVE_CMDLINE" -e TIMEOUT="$LIVE_TIMEOUT" -e PROFILE="$LIVE_PROFILE" \
+  -e TESTING="$LIVE_TESTING" -e RELEASE_BUILD="$release" -e STAGE="$BASALT_STAGE" \
   "$tools" bash -euo pipefail -c '
     # A free port: other builds on the same host share the network namespace.
     port=$(python3 -c "import socket; s=socket.socket(); s.bind((\"127.0.0.1\", 0)); print(s.getsockname()[1])")
@@ -137,12 +214,25 @@ $PODMAN run --rm --privileged --network=host --security-opt label=disable \
       # of the installer image (finalize-desktop runs from mkosi.finalize.chroot).
       mkdir -p mkosi.conf.d && cp -a /live/desktop/mkosi.conf.d/. mkosi.conf.d/
       cp -a /live/desktop/mkosi.extra/. mkosi.extra/
+      # basalt-testing on the live system: development builds only.
+      [ "$TESTING" = 1 ] || rm -f mkosi.extra/etc/dnf/repos.override.d/50-basalt-live-desktop.repo
     fi
     mkosi --sandbox-tree="$sb" --output-directory=/tmp/out --cache-directory=/cache --workspace-directory=/tmp \
       --force build >/tmp/mkosi.log 2>&1 || { tail -60 /tmp/mkosi.log; cp /tmp/mkosi.log "/out/$NAME.mkosi.log"; exit 1; }
     cp /tmp/mkosi.log "/out/$NAME.mkosi.log"
     tree=/tmp/out/basalt-live
     cp /tmp/out/basalt-live.manifest /out/$NAME.manifest.json 2>/dev/null || true
+    # A release image says its stage (basalt-release built with the same
+    # BASALT_STAGE) and has only the official channel on.
+    if [ "$RELEASE_BUILD" = 1 ]; then
+      for f in "$tree"/usr/lib/os-release.d/os-release-*; do
+        grep -qx "BASALT_STAGE=$STAGE" "$f" ||
+          { echo "$(basename "$f"): $(grep "^BASALT_STAGE=" "$f"), not $STAGE: build basalt-release with BASALT_STAGE=$STAGE and publish it first" >&2; exit 1; }
+      done
+      ls "$tree"/etc/dnf/repos.override.d/*.repo >/dev/null 2>&1 && grep -l "^enabled=1" "$tree"/etc/dnf/repos.override.d/*.repo >&2 &&
+        { echo "a release image turns on no extra repository" >&2; exit 1; }
+      grep -h "^PRETTY_NAME=" "$tree/usr/lib/os-release"
+    fi
 
     kver="$(ls "$tree/usr/lib/modules" | sort -V | tail -1)"
     iso=/tmp/iso
