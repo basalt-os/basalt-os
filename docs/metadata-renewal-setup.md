@@ -6,6 +6,13 @@ release key; it is marked. Run the commands from a checkout of this
 repository on the machine you sign releases on, with `gh` logged in as an
 administrator of basalt-os/basalt-os.
 
+Every block below runs from the top directory of that checkout (the one
+with `obpkg/` and `scripts/`), in bash or zsh. Blocks that write files or
+change directory run in a subshell, `( ... )`: they check the directory
+first, stop at the first failing command, and leave your shell where it
+was. A block that stops wrote nothing it should not have; fix the cause
+and run the whole block again.
+
 Nothing changes on installed systems: they keep the release key and the
 repository files they have, so no basalt-release update has to come
 first.
@@ -39,17 +46,31 @@ gh api repos/basalt-os/basalt-os/environments/obpkg-renew/deployment-branch-poli
 ```
 
 The last two lines must print `{"custom_branch_policies":true,"protected_branches":false}`
-and `main`. Only then:
+and `main`. Only then, from the top of the checkout:
 
 ```sh
+(
+set -euo pipefail
+test -f obpkg/metadata-pins -a -d scripts/release || { echo "run this from the top directory of the basalt-os checkout" >&2; exit 1; }
 export GNUPGHOME="$(mktemp -d /dev/shm/renewal-key.XXXXXX)"
+trap 'rm -rf "$GNUPGHOME"' EXIT
 gpg --batch --pinentry-mode loopback --passphrase '' --quick-gen-key 'Basalt OS metadata renewal <metadata-renewal@basalt-os.org>' ed25519 cert 3y
 fpr="$(gpg --batch --with-colons --list-keys | awk -F: '/^fpr:/ {print $10; exit}')"
 gpg --batch --pinentry-mode loopback --passphrase '' --quick-add-key "$fpr" cv25519 encr 3y
 gpg --armor --export "$fpr" >obpkg/metadata-renewal-key.asc
-gpg --batch --armor --export-secret-keys "$fpr" | gh secret set OB_RENEW_KEY --env obpkg-renew --repo basalt-os/basalt-os
-rm -rf "$GNUPGHOME"; unset GNUPGHOME fpr
+grep -q 'BEGIN PGP PUBLIC KEY BLOCK' obpkg/metadata-renewal-key.asc
+gpg --batch --armor --export-secret-keys "$fpr" >"$GNUPGHOME/secret.asc"
+grep -q 'BEGIN PGP PRIVATE KEY BLOCK' "$GNUPGHOME/secret.asc"
+gh secret set OB_RENEW_KEY --env obpkg-renew --repo basalt-os/basalt-os <"$GNUPGHOME/secret.asc"
+echo "renewal key $fpr: public part in obpkg/metadata-renewal-key.asc, secret part in the obpkg-renew environment"
+)
 ```
+
+The public part is written and checked before the secret part is sent,
+and the temporary keyring (on a tmpfs) is removed when the block ends,
+also when it stops early. The block prints the line `renewal key ...`
+only when both parts are in place; if it stops before that line, nothing
+was sent to GitHub and running the block again makes a new key.
 
 The environment `obpkg-renew` holds the secrets at the level of this
 repository, and only the main branch may use it. Do not add required
@@ -75,9 +96,11 @@ repository. The route is `renew.obpkg.org` (in
 `obpkg/renew-worker/wrangler.toml`); if you change it, use the same URL
 below.
 
-Install, test, log in and deploy:
+Install, test, log in and deploy, from the top of the checkout:
 
 ```sh
+(
+set -eu
 cd obpkg/renew-worker
 npm ci
 npm test
@@ -85,6 +108,7 @@ npm run test:workerd
 npx wrangler login
 npm run check
 npm run deploy
+)
 ```
 
 `npm run check` must list the bindings `env.BUCKET (obpkg)` and
@@ -98,14 +122,18 @@ on: a write that creates an object only if it does not exist yet (used
 when no signature is stored), and one that replaces it only if it did not
 change. The probe (`probe/entry.js`) runs against a scratch bucket made
 for it, never the `obpkg` bucket, with `wrangler dev --remote` (on
-Cloudflare, not deployed):
+Cloudflare, not deployed). From the top of the checkout:
 
 ```sh
+(
+set -eu
+cd obpkg/renew-worker
 npx wrangler r2 bucket create obpkg-renew-probe
 npx wrangler dev --remote --config wrangler.probe.toml
+)
 ```
 
-In a second terminal:
+In a second terminal (any directory), one request:
 
 ```sh
 curl -sS http://localhost:8787/
@@ -113,11 +141,39 @@ curl -sS http://localhost:8787/
 
 It must print `"ok":true` (with `createdWhenMissing`,
 `refusedWhenPresent`, `refusedOnOtherEtag`, `writtenOnSameEtag` and
-`removed` all true). Stop `wrangler dev` with Ctrl+C, then remove the
-scratch bucket:
+`removed` all true) and `"empty":true`. The probe writes a single object,
+`renew-probe/probe`, and removes every object under `renew-probe/` before
+and after its checks, also when the request is interrupted; it answers
+any other path (such as a browser's `/favicon.ico`) without touching the
+bucket. Send one request at a time: two at once use the same object and
+can make each other report false, and a rerun gives the right answer.
+Stop `wrangler dev` with Ctrl+C, then remove the scratch bucket, from the
+top of the checkout:
 
 ```sh
+(
+set -eu
+cd obpkg/renew-worker
 npx wrangler r2 bucket delete obpkg-renew-probe
+)
+```
+
+If the delete says the bucket is not empty, start `wrangler dev` again
+as above and send the request once more: the probe removes what is under
+`renew-probe/`, and `"empty":true` means the bucket holds no object. A
+bucket that still cannot be deleted then holds an incomplete multipart
+upload (the probe never starts one, and listings do not show them): the
+R2 dashboard (the bucket, Settings, Object lifecycle rules) can abort
+incomplete multipart uploads, or the bucket can be left empty, as it
+costs nothing. To remove the probe's own object by name without
+`wrangler dev`:
+
+```sh
+(
+set -eu
+cd obpkg/renew-worker
+npx wrangler r2 object delete obpkg-renew-probe/renew-probe/probe --remote
+)
 ```
 
 If it does not print `"ok":true`, do not set the bearer secret below:
@@ -126,18 +182,23 @@ look before it is used.
 
 The bearer secret: made on a tmpfs, put into the Worker and into the
 workflow's environment, and not kept anywhere else (`gh` and `wrangler`
-read it from standard input):
+read it from standard input). From the top of the checkout:
 
 ```sh
+(
+set -eu
+cd obpkg/renew-worker
 umask 077
-openssl rand -base64 48 | tr -d '\n=' >/dev/shm/renew-bearer
-npx wrangler secret put RENEW_BEARER </dev/shm/renew-bearer
-gh secret set OB_RENEW_WORKER_TOKEN --env obpkg-renew --repo basalt-os/basalt-os </dev/shm/renew-bearer
+bearer="$(mktemp /dev/shm/renew-bearer.XXXXXX)"
+trap 'shred -u "$bearer"' EXIT
+openssl rand -base64 48 | tr -d '\n=' >"$bearer"
+test -s "$bearer"
+npx wrangler secret put RENEW_BEARER <"$bearer"
+gh secret set OB_RENEW_WORKER_TOKEN --env obpkg-renew --repo basalt-os/basalt-os <"$bearer"
 gh variable set OB_RENEW_WORKER_URL --env obpkg-renew --repo basalt-os/basalt-os --body https://renew.obpkg.org
 curl -sS -o /dev/null -w '%{http_code}\n' https://renew.obpkg.org/basalt/44/x86_64/repodata/repomd.xml
-curl -sS -o /dev/null -w '%{http_code}\n' -H @<(printf 'Authorization: Bearer %s\n' "$(cat /dev/shm/renew-bearer)") https://renew.obpkg.org/basalt/44/x86_64/repodata/repomd.xml
-shred -u /dev/shm/renew-bearer
-cd ../..
+curl -sS -o /dev/null -w '%{http_code}\n' -H @<(printf 'Authorization: Bearer %s\n' "$(cat "$bearer")") https://renew.obpkg.org/basalt/44/x86_64/repodata/repomd.xml
+)
 ```
 
 The first `curl` must print `401` (no secret), the second `200`. No R2
@@ -198,8 +259,7 @@ What each credential allows if it leaks:
   in CI; `npx wrangler logout` ends it on that machine.
 
 To rotate the bearer secret (for example after it may have leaked), run
-the same lines again from `umask 077` to `shred`, outside the daily run at
-05:41 UTC; a run between the two `secret` commands fails with HTTP 401
+the same block again, outside the daily run at 05:41 UTC; a run between the two `secret` commands fails with HTTP 401
 and the next one works.
 
 ## 2b. Fallback: a bucket token for the workflow (no release key)
@@ -260,9 +320,16 @@ dates it prints: a newer one is a publish whose `obpkg/metadata-pins` (as
 put an older index back in the bucket, and nothing should be signed until
 that is understood.
 
+From the top of the checkout (approve the key request once; `upload.sh`
+uses the bucket credentials, as for every publish):
+
 ```sh
-scripts/release/renew-sign.sh --op /tmp/renew-out    # approve the key request once
-scripts/release/upload.sh /tmp/renew-out             # the bucket credentials, as for every publish
+(
+set -eu
+test -f obpkg/metadata-pins || { echo "run this from the top directory of the basalt-os checkout" >&2; exit 1; }
+scripts/release/renew-sign.sh --op /tmp/renew-out
+scripts/release/upload.sh /tmp/renew-out
+)
 ```
 
 With `--key-file` instead of `--op`, the key and passphrase come from
@@ -271,6 +338,8 @@ until which the metadata is valid and the date until which the workflow
 can renew it.
 
 ## 4. Commit, then run the workflow once
+
+From the top of the checkout:
 
 ```sh
 git add obpkg/metadata-renewal-key.asc obpkg/metadata-pins
@@ -359,14 +428,18 @@ differ, so a new key file in a basalt-release update also needs this
 step. When the key ceremony adds a new packages signing subkey (or
 extends the current one), and before the first publish signed with it:
 
+From the top of the checkout:
+
 ```sh
+(
+set -eu
 obpkg/renew-worker/embed-key.sh 302461D26520E077D07FFCA9AA27C62C36CCFC4B <new subkey fingerprint>
 git add obpkg/renew-worker/src/release-key.js packages/basalt-release/RPM-GPG-KEY-basalt
 git commit -m "renew-worker: accept the new packages signing subkey"
 cd obpkg/renew-worker
 npm test
 npm run deploy
-cd ../..
+)
 ```
 
 With both fingerprints the Worker accepts the schedules of either subkey
@@ -375,10 +448,12 @@ published any more (its last schedule ended, or it expired), list only the
 new one and deploy again:
 
 ```sh
+(
+set -eu
 obpkg/renew-worker/embed-key.sh <new subkey fingerprint>
 cd obpkg/renew-worker
 npm run deploy
-cd ../..
+)
 ```
 
 The scripts' default `OB_SIGNING_SUBKEY` changes in the same change of
@@ -393,10 +468,16 @@ and `upload.sh`, which uploads a renewal tree) and `obpkg/metadata-pins`
 matching what is published; a checkout of the branch that carries them is
 enough, before it is merged.
 
+From the top of the checkout (approve the key request once):
+
 ```sh
-OB_SCHEDULE_DAYS=0 OB_METADATA_VALID_DAYS=90 scripts/release/renew-sign.sh --op /tmp/renew90-out    # approve the key request once
+(
+set -eu
+test -f obpkg/metadata-pins || { echo "run this from the top directory of the basalt-os checkout" >&2; exit 1; }
+OB_SCHEDULE_DAYS=0 OB_METADATA_VALID_DAYS=90 scripts/release/renew-sign.sh --op /tmp/renew90-out
 scripts/release/upload.sh /tmp/renew90-out
 scripts/release/metadata-expiry.sh --min-days 10
+)
 ```
 
 `OB_SCHEDULE_DAYS=0` keeps it from making schedules even when

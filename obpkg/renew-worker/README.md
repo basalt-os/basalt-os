@@ -75,7 +75,8 @@ made over the stored `repomd.xml` and that is valid now.
 - `wrangler.toml`: name, R2 binding, route, rate limit; no account ID,
   token or secret;
 - `probe/entry.js` and `wrangler.probe.toml`: a one-time check of the R2
-  write conditions on a scratch bucket (never `obpkg`), run by the owner
+  write conditions on a scratch bucket (never `obpkg`), with one fixed
+  object name that it removes again in every case, run by the owner
   with `wrangler dev --remote` and by the workerd test; never deployed;
 - `test/handler.test.js` (`npm test`): the rules, with throwaway keys and
   an in-memory bucket; `test/workerd.test.js` (`npm run test:workerd`):

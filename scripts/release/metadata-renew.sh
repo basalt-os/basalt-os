@@ -347,7 +347,7 @@ still_pinned() {
 # new repomd.xml. 0 when done; otherwise $repair_why says why not.
 repair_why=""
 repair_new() {
-  local path="$1" d="$2" new c e rc
+  local path="$1" d="$2" new c e rc times
   new="$(sha256sum "$d/check.xml" | cut -d' ' -f1)"
   rc=0; get "$path.schedule" "$d/new.schedule" || rc=$?
   [[ $rc == 0 ]] || { repair_why="no schedule for the new repomd.xml"; return 1; }
@@ -360,7 +360,8 @@ repair_new() {
     { repair_why="the schedule in the bucket is not the new repomd.xml's"; return 1; }
   [[ -f "$d/new/000.asc" && ! -L "$d/new/000.asc" ]] || { repair_why="the new schedule has no entry 000"; return 1; }
   c="" e=""
-  read -r c e < <(sig_times "$d/new/000.asc" "$d/check.xml"; echo) || true
+  times="$(sig_times "$d/new/000.asc" "$d/check.xml")" || times=""
+  read -r c e <<<"$times" || true
   [[ "$c" =~ ^[0-9]+$ && "$e" =~ ^[1-9][0-9]*$ ]] && (( c <= now + skew && e > now + 3600 )) ||
     { repair_why="entry 000 of the new schedule is not a valid signature of the new repomd.xml"; return 1; }
   put_signature "$path.asc" "$d/new/000.asc" "$d/check.xml" || { repair_why="upload of entry 000 failed${put_err:+: $put_err}"; return 1; }
@@ -375,7 +376,7 @@ repair_new() {
 delay=$((OB_RENEW_DELAY_HOURS * 3600))
 renew_one() {
   local pin="$1" path="$2" prev="$3" name d rc cur_created=0 cur_expires=0 cur_ok=0 new_expires fail_days
-  local sched_end="" best="" best_created=0 best_expires=0 bad=0 total=0 sig c e left asc_key
+  local sched_end="" best="" best_created=0 best_expires=0 bad=0 total=0 sig c e left asc_key times
   name="${path%/repodata/repomd.xml}"
   asc_key="$path.asc"
   d="$work/r$n"
@@ -404,7 +405,8 @@ renew_one() {
   # The published signature: valid now, or not (clients refuse it).
   rc=0; get "$asc_key" "$d/current.asc" || rc=$?
   if [[ $rc == 0 ]]; then
-    read -r cur_created cur_expires < <(sig_times "$d/current.asc" "$d/repomd.xml"; echo) || true
+    times="$(sig_times "$d/current.asc" "$d/repomd.xml")" || times=""
+    read -r cur_created cur_expires <<<"$times" || true
     if ! [[ "${cur_created:-}" =~ ^[0-9]+$ && "${cur_expires:-}" =~ ^[0-9]+$ ]]; then
       failed "$name: the published repomd.xml.asc is not a good signature by $fpr: clients refuse the repository"
       cur_created=0 cur_expires=0
@@ -456,7 +458,8 @@ renew_one() {
         [[ -f "$sig" && ! -L "$sig" ]] || continue
         total=$((total + 1))
         c="" e=""
-        read -r c e < <(sig_times "$sig" "$d/repomd.xml"; echo) || true
+        times="$(sig_times "$sig" "$d/repomd.xml")" || times=""
+        read -r c e <<<"$times" || true
         if ! [[ "${c:-}" =~ ^[0-9]+$ && "${e:-}" =~ ^[1-9][0-9]*$ ]]; then
           bad=$((bad + 1))
           continue

@@ -193,7 +193,20 @@ describe("workerd: the R2 conditions the Worker relies on (probe/entry.js)", () 
       const res = await mf.dispatchFetch("https://probe.example.invalid/");
       const body = await res.json();
       assert.equal(res.status, 200, JSON.stringify(body));
-      assert.deepEqual(body, { createdWhenMissing: true, refusedWhenPresent: true, refusedOnOtherEtag: true, writtenOnSameEtag: true, removed: true, ok: true });
+      assert.deepEqual(body, { createdWhenMissing: true, refusedWhenPresent: true, refusedOnOtherEtag: true, writtenOnSameEtag: true, removed: true, ok: true, empty: true });
+      // A leftover object (an interrupted earlier run, or an older probe's
+      // random name) is removed, and a rerun gives the same answer.
+      const bucket = await mf.getR2Bucket("PROBE");
+      await bucket.put("renew-probe/probe", "left");
+      await bucket.put("renew-probe/0b6f3c1e-left-by-an-older-probe", "left");
+      const again = await mf.dispatchFetch("https://probe.example.invalid/");
+      assert.deepEqual(await again.json(), body);
+      assert.equal((await bucket.list()).objects.length, 0);
+      // Other paths never touch the bucket.
+      const favicon = await mf.dispatchFetch("https://probe.example.invalid/favicon.ico");
+      assert.equal(favicon.status, 404);
+      await favicon.text();
+      assert.equal((await bucket.list()).objects.length, 0);
     } finally {
       await mf.dispose();
     }
