@@ -421,7 +421,7 @@ source RPMs, together with any new build:
 
 ```sh
 OB_REPO=basalt scripts/release/merge-published.sh /tmp/promote-in
-OB_FROM=basalt-testing OB_REPO=basalt scripts/release/promote.sh /tmp/promote-in obpkg/promote/44.0-alpha.1.list
+OB_FROM=basalt-testing OB_REPO=basalt scripts/release/promote.sh /tmp/promote-in scripts/release/promotions/44.0-alpha.1.list
 OB_REPO=basalt scripts/release/sign.sh --op /tmp/promote-in /tmp/promote-out
 scripts/release/closure-check.sh /tmp/promote-out/basalt
 OB_REPO=basalt scripts/release/client-test.sh /tmp/promote-out packages/basalt-release/RPM-GPG-KEY-basalt basalt-release basalt-desktop basalt-installer-gui

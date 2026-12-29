@@ -87,15 +87,19 @@ in_fedora -v "$tree:/repo/basalt:ro" -v "${testing:-/dev/null}:/repo/testing:ro"
     ex=()
     while read -r e; do ex+=("--exclude=$e"); done </work/$set.exclude
     rc=0
-    dnf --assumeno --installroot=/tmp/root-$set --releasever=$REL --use-host-config --setopt=reposdir=/tmp/repos \
-      --setopt=install_weak_deps=$weak "${ex[@]}" install $(cat /work/$set.install) >/work/$set.out 2>&1 || rc=$?
+    opts=(--installroot=/tmp/root-$set --releasever=$REL --use-host-config --setopt=reposdir=/tmp/repos)
+    # The metadata first, with -y: dnf imports the repository key for
+    # repo_gpgcheck only after a yes, and --assumeno below would decline.
+    dnf -y "${opts[@]}" makecache >/work/$set.out 2>&1 || rc=$?
+    dnf --assumeno "${opts[@]}" --setopt=install_weak_deps=$weak "${ex[@]}" install $(cat /work/$set.install) >>/work/$set.out 2>&1 || rc=$?
     if grep -qE "^Transaction Summary|^Installing:" /work/$set.out && ! grep -qE "Failed to resolve|No match for argument|^Problem" /work/$set.out; then
       echo ok >/work/$set.status
     else
       echo fail >/work/$set.status
     fi
     # Packages from the Basalt repositories: name arch evr repo in the table.
-    awk "\$4 == \"basalt\" || \$4 == \"basalt-testing\" {print \$1, \$3, \$2, \$4}" /work/$set.out | sort -u >/work/$set.basalt
+    # (dnf prints the epoch, 0: included; rpm file names leave 0 out).
+    awk "\$4 == \"basalt\" || \$4 == \"basalt-testing\" {v = \$3; sub(/^0:/, \"\", v); print \$1, v, \$2, \$4}" /work/$set.out | sort -u >/work/$set.basalt
     echo "dnf exit $rc" >>/work/$set.status
   done'
 bad=0
@@ -116,4 +120,8 @@ if [[ -n "$testing" ]]; then
   cat "$work/live.basalt" "$work/installed.basalt" | awk '$4 == "basalt-testing" {print $1, $2, $3}' | sort -u
 fi
 [[ $bad == 0 ]] || die "the desktop does not resolve from $tree and Fedora"
-log "the desktop resolves from $tree and Fedora alone${testing:+ (with basalt-testing as well)}"
+if [[ -n "$testing" ]]; then
+  log "the desktop resolves from $tree, basalt-testing and Fedora; check the promoted tree again without --testing"
+else
+  log "the desktop resolves from $tree and Fedora alone"
+fi
