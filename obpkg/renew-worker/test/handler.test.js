@@ -3,8 +3,10 @@
 // bundled Worker in workerd as well.
 import assert from "node:assert/strict";
 import { before, describe, it } from "node:test";
+import { createHash } from "node:crypto";
+import { readSignature } from "openpgp";
 import { createHandler, MAX_SIGNATURE_BYTES } from "../src/handler.js";
-import { doubleSignature, fakeBucket, makeKey, signWith } from "./helpers.js";
+import { doubleSignature, fakeBucket, makeKey, oldFormat, signWith, withMarker } from "./helpers.js";
 
 const NOW = 1_830_000_000;
 const DAY = 86400;
@@ -33,8 +35,8 @@ before(async () => {
   shortSubKey = await makeKey({ name: "short subkey (THROWAWAY)", date: new Date((REAL - DAY) * 1000), subkeyExpiry: 10 * DAY });
 });
 
-function setup({ initial = OTHERS, secret = SECRET, limiter, now = NOW, k = key } = {}) {
-  const fb = fakeBucket(initial);
+function setup({ initial = OTHERS, secret = SECRET, limiter, now = NOW, k = key, hooks } = {}) {
+  const fb = fakeBucket(initial, hooks);
   const handle = createHandler({ publicKey: k.armoredPublic, subkeys: [k.subFpr], now: () => now });
   const env = { BUCKET: fb.bucket, RENEW_BEARER: secret, ...(limiter ? { RENEW_LIMITER: limiter } : {}) };
   return { ...fb, env, handle };
@@ -49,6 +51,7 @@ function put(path, body, { auth = `Bearer ${SECRET}`, length, headers = {} } = {
 }
 const get = (path, auth = `Bearer ${SECRET}`) =>
   new Request(`https://renew.example.invalid/${path}`, { headers: auth ? { authorization: auth } : {} });
+const openpgpRead = (armoredSignature) => readSignature({ armoredSignature });
 const sign = (which, data, created, lifetime, k = key) => signWith(k, which, new TextEncoder().encode(data), { created, lifetime });
 
 async function expectStatus(res, status, pattern) {
@@ -80,9 +83,36 @@ describe("accepted", () => {
     assertOnlyAscWritten(s);
   });
 
-  it("a signature created within the clock skew (30 minutes ahead)", async () => {
+  it("a signature created within the clock skew (4 minutes ahead)", async () => {
     const s = setup();
-    await expectStatus(await s.handle(put(ASC, await sign(0, REPOMD, NOW + 1800)), s.env), 200);
+    await expectStatus(await s.handle(put(ASC, await sign(0, REPOMD, NOW + 240)), s.env), 200);
+  });
+
+  it("a signature with an old format packet header (as gpg writes it), stored with a new one", async () => {
+    const s = setup();
+    const sig = await sign(0, REPOMD, NOW - DAY);
+    const old = await oldFormat(sig);
+    assert.notEqual(old, sig);
+    await expectStatus(await s.handle(put(ASC, old), s.env), 200);
+    assert.equal(new TextDecoder().decode(s.store.get(ASC).bytes), (await openpgpRead(sig)).armor());
+  });
+
+  it("the next schedule entry: created later and expiring later than the stored one", async () => {
+    const s = setup({ initial: { ...OTHERS, [ASC]: await sign(0, REPOMD, NOW - 8 * DAY) } });
+    await expectStatus(await s.handle(put(ASC, await sign(0, REPOMD, NOW - DAY)), s.env), 200);
+    // and again a week later
+    const s2 = setup({ initial: { ...OTHERS, [ASC]: await sign(0, REPOMD, NOW - DAY) } });
+    await expectStatus(await s2.handle(put(ASC, await sign(0, REPOMD, NOW + 60)), s2.env), 200);
+  });
+
+  it("stores the verified signature armored again, and reports its checksum", async () => {
+    const s = setup();
+    const sig = await sign(0, REPOMD, NOW - DAY);
+    const body = JSON.parse(await expectStatus(await s.handle(put(ASC, sig.replace(/\n/g, "\r\n") + "\n\n"), s.env), 200));
+    const stored = new TextDecoder().decode(s.store.get(ASC).bytes);
+    assert.equal(stored, (await openpgpRead(sig)).armor());
+    assert.equal(body.sha256, createHash("sha256").update(stored).digest("hex"));
+    assert.equal(s.store.get(ASC).customMetadata.sha256, body.sha256);
   });
 
   it("a newer signature over the same repomd.xml replaces an older one", async () => {
@@ -129,6 +159,13 @@ describe("refused signatures", () => {
     ["an expired signature", () => sign(0, REPOMD, NOW - 15 * DAY), 422, /expired/],
     ["a signature expiring within the hour", () => sign(0, REPOMD, NOW - 14 * DAY + 1800), 422, /expired or about to expire/],
     ["a signature not valid yet", () => sign(0, REPOMD, NOW + 2 * 3600), 422, /not valid yet/],
+    ["a signature created more than 5 minutes ahead", () => sign(0, REPOMD, NOW + 600), 422, /not valid yet/],
+    ["a text document signature", () => signWith(key, 0, new TextEncoder().encode(REPOMD), { created: NOW - DAY, type: "text" }), 422, /binary document/],
+    ["an issuer fingerprint that does not match the issuer key ID", () => signWith(key, 0, new TextEncoder().encode(REPOMD), { created: NOW - DAY, fakeFingerprint: true }), 422, /metadata signing subkey/],
+    ["a second armored signature after the first", async () => (await sign(0, REPOMD, NOW - DAY)) + (await sign(0, REPOMD, NOW - 2 * DAY)), 422, /exactly one armored signature/],
+    ["data after the armored signature", async () => (await sign(0, REPOMD, NOW - DAY)) + "trailing data\n", 422, /exactly one armored signature/],
+    ["an armor header", async () => (await sign(0, REPOMD, NOW - DAY)).replace("-----BEGIN PGP SIGNATURE-----\n", "-----BEGIN PGP SIGNATURE-----\nComment: hello\n"), 422, /exactly one armored signature/],
+    ["a marker packet before the signature", async () => withMarker(await sign(0, REPOMD, NOW - DAY)), 422, /exactly one signature/],
     ["a signature without expiration", () => sign(0, REPOMD, NOW - DAY, 0), 422, /without an expiration/],
     ["a signature valid for more than 91 days", () => sign(0, REPOMD, NOW - DAY, 120 * DAY), 422, /longer than 91 days/],
     ["two signatures in one body", () => doubleSignature(key, new TextEncoder().encode(REPOMD), NOW - DAY), 422, /exactly one/],
@@ -169,6 +206,52 @@ describe("refused signatures", () => {
     }
   });
 
+  it("a stored signature of the same repomd.xml that lasts longer (a 90 day one)", async () => {
+    const stored = await sign(0, REPOMD, NOW - 10 * DAY, 90 * DAY);
+    const s = setup({ initial: { ...OTHERS, [ASC]: stored } });
+    await expectStatus(await s.handle(put(ASC, await sign(0, REPOMD, NOW - DAY)), s.env), 409, /expires before the stored signature/);
+    assert.equal(new TextDecoder().decode(s.store.get(ASC).bytes), stored);
+  });
+
+  it("a stored signature of the same repomd.xml without expiration", async () => {
+    const stored = await sign(0, REPOMD, NOW - 10 * DAY, 0);
+    const s = setup({ initial: { ...OTHERS, [ASC]: stored } });
+    await expectStatus(await s.handle(put(ASC, await sign(0, REPOMD, NOW - DAY)), s.env), 409, /expires before the stored signature/);
+  });
+
+  it("a publish that writes a new repomd.xml and its signature during the request", async () => {
+    // A replayed public signature of the old index A, while a publish
+    // writes index B and then B's signature between the Worker's reads.
+    const B = "<repomd><revision>1829900000</revision></repomd>\n";
+    const sigA = await sign(0, REPOMD, NOW - DAY);
+    const sigB = await sign(0, B, NOW - 3600);
+    let done = false;
+    const s = setup({
+      initial: { ...OTHERS, [ASC]: await sign(0, REPOMD, NOW - 8 * DAY) },
+      hooks: {
+        afterGet: (k, seed) => {
+          if (k === `${DIR}/repomd.xml` && !done) {
+            done = true;
+            seed(`${DIR}/repomd.xml`, B);
+            seed(ASC, sigB);
+          }
+        },
+      },
+    });
+    await expectStatus(await s.handle(put(ASC, sigA), s.env), 409, /repomd.xml changed during the request/);
+    assert.equal(new TextDecoder().decode(s.store.get(`${DIR}/repomd.xml`).bytes), B);
+    assert.equal(new TextDecoder().decode(s.store.get(ASC).bytes), sigB);
+  });
+
+  it("a publish that writes only a new repomd.xml during the request", async () => {
+    const B = "<repomd><revision>1829900000</revision></repomd>\n";
+    const s = setup({
+      hooks: { afterGet: (k, seed) => k === ASC && seed(`${DIR}/repomd.xml`, B) },
+    });
+    await expectStatus(await s.handle(put(ASC, await sign(0, REPOMD, NOW - DAY)), s.env), 409, /repomd.xml changed during the request/);
+    assert.ok(!s.store.has(ASC));
+  });
+
   it("no repomd.xml stored for that repository", async () => {
     const s = setup();
     await expectStatus(await s.handle(put("basalt-testing/44/x86_64/repodata/repomd.xml.asc", await sign(0, REPOMD, NOW - DAY)), s.env), 409, /no repomd.xml/);
@@ -186,6 +269,7 @@ describe("refused signatures", () => {
     const sig = await sign(0, REPOMD, NOW - DAY);
     s.env.BUCKET = {
       get: (k) => s.bucket.get(k),
+      head: (k) => s.bucket.head(k),
       put: async (k, v, o) => {
         s.seed(ASC, "changed by someone else");
         return realPut(k, v, o);
@@ -291,6 +375,26 @@ describe("refused requests", () => {
 });
 
 describe("embedded key", () => {
+  it("a key that failed to load is loaded again on the next request", async () => {
+    let calls = 0;
+    const handle = createHandler({
+      publicKey: key.armoredPublic,
+      subkeys: [key.subFpr],
+      now: () => NOW,
+      loader: async (opts) => {
+        calls += 1;
+        if (calls === 1) throw new Error("transient failure");
+        return (await import("../src/verify.js")).loadVerifier(opts);
+      },
+    });
+    const s = setup();
+    const sig = await sign(0, REPOMD, NOW - DAY);
+    await assert.rejects(handle(put(ASC, sig), s.env), /transient failure/);
+    assert.ok(!s.store.has(ASC));
+    await expectStatus(await handle(put(ASC, sig), s.env), 200);
+    assert.equal(calls, 2);
+  });
+
   it("refuses a subkey list that names a fingerprint not in the key", async () => {
     const handle = createHandler({ publicKey: key.armoredPublic, subkeys: [otherKey.subFpr], now: () => NOW });
     const s = setup();

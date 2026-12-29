@@ -10,10 +10,11 @@
 // its schedule), which are public at obpkg.org anyway; the Worker serves
 // them straight from the bucket, without the CDN cache.
 //
-// createHandler({ publicKey, subkeys, now }) returns fetch(request, env):
+// createHandler({ publicKey, subkeys, now, loader }) returns fetch(request, env):
 //   publicKey  armored OpenBasalt release public key (embedded at deploy time)
 //   subkeys    fingerprints of the subkeys accepted for metadata signatures
 //   now        () => current time in seconds (tests replace it)
+//   loader     the key loader, loadVerifier by default (tests replace it)
 // env.BUCKET        R2 binding of the obpkg bucket
 // env.RENEW_BEARER  Worker secret the caller sends as "Authorization: Bearer"
 // env.RENEW_LIMITER optional rate limiting binding
@@ -29,10 +30,15 @@ const WRITE_RE = new RegExp(`^/(${REPO_DIR})/repomd\\.xml\\.asc$`);
 // Limits: a detached armored RSA 4096 signature is about 900 bytes.
 export const MAX_SIGNATURE_BYTES = 8192;
 const MAX_REPOMD_BYTES = 1 << 20;
-// A signature created up to this far in the future is accepted (clock
-// skew between the signer and Cloudflare), the same hour that
-// metadata-renew.sh allows.
-export const CLOCK_SKEW_SECONDS = 3600;
+// A signature created up to this far in the future is accepted, for clock
+// skew between the machine that signed it (or the renewal run that sends
+// it) and Cloudflare; metadata-renew.sh allows the same. Clients refuse a
+// signature created after their own time, so this is also how early an
+// entry of a schedule can be published. NTP keeps GitHub's runners and
+// Cloudflare within a second or so; five minutes leaves room for a
+// signing machine whose clock drifts a little, and bounds that early
+// window to five minutes.
+export const CLOCK_SKEW_SECONDS = 300;
 // A signature must still be valid this long after it is written.
 export const MIN_REMAINING_SECONDS = 3600;
 // Longest validity of a metadata signature (renew-sign.sh allows 90 days).
@@ -91,9 +97,15 @@ async function readCapped(request, max) {
   return out;
 }
 
-export function createHandler({ publicKey, subkeys, now = () => Math.floor(Date.now() / 1000) }) {
+export function createHandler({ publicKey, subkeys, now = () => Math.floor(Date.now() / 1000), loader = loadVerifier }) {
+  // Parsed once per isolate; a failure is not kept, so the next request
+  // tries again (and fails closed until the key loads).
   let verifier;
-  const getVerifier = () => (verifier ??= loadVerifier({ publicKey, subkeys }));
+  const getVerifier = () =>
+    (verifier ??= loader({ publicKey, subkeys }).catch((e) => {
+      verifier = undefined;
+      throw e;
+    }));
 
   async function handleGet(env, key) {
     const obj = await env.BUCKET.get(key);
@@ -141,9 +153,11 @@ export function createHandler({ publicKey, subkeys, now = () => Math.floor(Date.
     if (sig.expires <= t + MIN_REMAINING_SECONDS) return fail(422, "signature expired or about to expire");
 
     // Monotonic: when the stored signature is a good one of this same
-    // repomd.xml (expired or not), the new one must be created later. A
-    // stored signature over another repomd.xml, by another key, or created
-    // in the future (which clients refuse) sets no lower bound.
+    // repomd.xml (expired or not), the new one must be created later and
+    // must not expire earlier, so a write never shortens what clients
+    // accept (a stored signature without expiration is never replaced
+    // here). A stored signature over another repomd.xml, by another key,
+    // or created in the future (which clients refuse) sets no bound.
     const stored = await env.BUCKET.get(key);
     let onlyIf;
     if (stored) {
@@ -152,20 +166,38 @@ export function createHandler({ publicKey, subkeys, now = () => Math.floor(Date.
         const storedText = await stored.text();
         let prev = null;
         try {
-          prev = await v.check(storedText, repomd, t, { ignoreExpiry: true });
+          prev = await v.check(storedText, repomd, t, { ignoreExpiry: true, strict: false });
         } catch (e) {
           if (!(e instanceof SignatureError)) throw e;
         }
-        if (prev && prev.created <= t + CLOCK_SKEW_SECONDS && sig.created <= prev.created) {
-          return fail(409, "signature not newer than the stored signature of this repomd.xml");
+        if (prev && prev.created <= t + CLOCK_SKEW_SECONDS) {
+          if (sig.created <= prev.created) return fail(409, "signature not newer than the stored signature of this repomd.xml");
+          if (!prev.expires || sig.expires < prev.expires) {
+            return fail(409, "signature expires before the stored signature of this repomd.xml");
+          }
         }
       } else {
         await stored.body?.cancel?.();
       }
     }
 
-    const sha256 = await sha256Hex(body);
-    const written = await env.BUCKET.put(key, body, {
+    // A publish may have written a new repomd.xml (and then its own
+    // signature) since the bytes above were read: the signature checked
+    // against them must not land next to another index. A publish that
+    // writes repomd.xml after this point also writes its own signature
+    // after it (upload.sh), which replaces this one; one that already wrote
+    // its signature makes the conditional write below fail. (With no
+    // signature stored at all there is no etag to condition on; the
+    // renewal run reads repomd.xml again after its write and reports it.)
+    const current = await env.BUCKET.head(`${dir}/repomd.xml`);
+    if (!current || current.etag !== repomdObj.etag) {
+      return fail(409, "repomd.xml changed during the request; try again");
+    }
+
+    // Only the verified signature packet is stored, armored again.
+    const canonical = new TextEncoder().encode(sig.canonical);
+    const sha256 = await sha256Hex(canonical);
+    const written = await env.BUCKET.put(key, canonical, {
       httpMetadata: UPLOAD_HTTP_METADATA,
       customMetadata: { sha256 },
       ...(onlyIf ? { onlyIf } : {}),

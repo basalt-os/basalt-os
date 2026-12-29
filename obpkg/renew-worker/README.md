@@ -24,18 +24,24 @@ What it accepts, on its own route (`renew.obpkg.org` in `wrangler.toml`):
     `302461D26520E077D07FFCA9AA27C62C36CCFC4B`, the one `sign.sh` and
     `renew-sign.sh` sign `repomd.xml` with), never by the primary key,
     another subkey, or a key the caller sends;
-  - is valid now: created at most an hour in the future, not expired
-    and not expiring within the hour, with an expiration at most 91 days
-    after its creation and not after the subkey's, by a subkey that is
-    neither expired nor revoked now;
+  - is valid now: created at most five minutes in the future, not
+    expired and not expiring within the hour, with an expiration at most
+    91 days after its creation and not after the subkey's, by a subkey
+    that is neither expired nor revoked now;
   - is newer than the stored `repomd.xml.asc` when that one is a good
     signature of the same `repomd.xml` (expired or not): its creation
-    time must be later, so an older entry of a schedule cannot replace a
-    newer one;
+    time must be later and its expiration no earlier, so an older entry
+    of a schedule cannot replace a newer one and a write never shortens
+    what clients accept;
+  - is exactly one armor block, without armor headers or anything after
+    it, holding one signature packet and nothing else;
 
-  and is written with `Content-Type: application/pgp-signature`,
-  `Cache-Control: public, max-age=60` and the `sha256` metadata, as
-  `metadata-renew.sh` writes it through the S3 API.
+  and, if `repomd.xml` did not change since its bytes were checked (its
+  metadata is read again right before the write), the verified signature
+  packet is armored again and written with `Content-Type:
+  application/pgp-signature`, `Cache-Control: public, max-age=60` and the
+  `sha256` metadata, as `metadata-renew.sh` writes it through the S3 API.
+  The reply carries that `sha256`.
 
 Repositories are the ones in `scripts/release/pins.sh` (`PIN_PATH_RE`):
 `basalt`, `basalt-tools`, `basalt-testing`, `basalt-nonfree`,
@@ -45,7 +51,9 @@ it. Everything else is refused before any bucket access: other methods
 (405), other paths or a query string (404), a missing or wrong bearer
 secret (401), a body over 8 KiB (413). It never lists or deletes. Each
 client address gets 120 requests a minute (the rate limiting binding);
-a daily renewal run makes at most about 50.
+a daily renewal run makes at most about 50. That limit applies once the
+Worker runs; a rate limiting rule of the zone, set up by the owner
+(docs/metadata-renewal-setup.md, step 2), stops a flood before it.
 
 The bearer secret (`RENEW_BEARER`, compared in constant time) only
 authenticates the caller. The signature checks are the control: a leaked

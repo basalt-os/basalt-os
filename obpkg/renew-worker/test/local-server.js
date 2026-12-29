@@ -35,7 +35,7 @@ function readMeta(k, bytes) {
   }
 }
 
-// The R2 binding's get and put, over the fake S3 state directory.
+// The R2 binding's get, head and put, over the fake S3 state directory.
 const bucket = {
   async get(k) {
     let bytes;
@@ -58,6 +58,12 @@ const bucket = {
       arrayBuffer: async () => u8.slice().buffer,
       text: async () => new TextDecoder().decode(u8),
     };
+  },
+  async head(k) {
+    const o = await this.get(k);
+    if (!o) return null;
+    const { body, arrayBuffer, text, ...meta } = o;
+    return meta;
   },
   async put(k, value, opts = {}) {
     const bytes = Buffer.from(value);

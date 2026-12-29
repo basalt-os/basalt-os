@@ -110,6 +110,20 @@ describe("workerd: throwaway key compiled in", () => {
     }
   });
 
+  it("refuses data after the signature, and stores the signature armored again", async () => {
+    const data = new TextEncoder().encode(REPOMD);
+    const sig = await signWith(key, 0, data, { created: now() - DAY / 2 });
+    let res = await put(mf, ASC, sig + "trailing data\n");
+    assert.equal(res.status, 422, await res.text());
+    // CRLF line ends and a trailing blank line: accepted, stored canonical.
+    res = await put(mf, ASC, sig.replace(/\n/g, "\r\n") + "\r\n");
+    const body = await res.json();
+    assert.equal(res.status, 200, JSON.stringify(body));
+    const o = await bucket.get(ASC);
+    assert.equal(await o.text(), sig);
+    assert.equal(o.customMetadata.sha256, body.sha256);
+  });
+
   it("serves the reads with Last-Modified and refuses others", async () => {
     const res = await mf.dispatchFetch(`https://renew.example.invalid/${DIR}/repomd.xml`, { headers: { authorization: `Bearer ${SECRET}` } });
     assert.equal(res.status, 200);

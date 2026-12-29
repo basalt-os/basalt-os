@@ -30,10 +30,21 @@ export async function makeKey({ name = "renew worker test (THROWAWAY)", date, su
 // signWith(key, which, data, { created, lifetime }): an armored detached
 // signature of data by the primary key ("primary") or subkey 0 or 1, created
 // at `created` (seconds), expiring `lifetime` seconds later (0: never).
-export async function signWith(key, which, data, { created, lifetime = 14 * 86400 } = {}) {
-  const keyPacket = which === "primary" ? key.privateKey.keyPacket : key.privateKey.subkeys[which].keyPacket;
+// type "text" makes a text document signature; fakeFingerprint puts an
+// issuer fingerprint that is not the key's but ends with its key ID (so the
+// key ID still names the key).
+export async function signWith(key, which, data, { created, lifetime = 14 * 86400, type = "binary", fakeFingerprint = false } = {}) {
+  const real = which === "primary" ? key.privateKey.keyPacket : key.privateKey.subkeys[which].keyPacket;
+  let keyPacket = real;
+  if (fakeFingerprint) {
+    keyPacket = Object.create(real);
+    const fake = new Uint8Array(20);
+    fake.fill(0x5a, 0, 12);
+    fake.set(real.getKeyID().write(), 12);
+    keyPacket.getFingerprintBytes = () => fake;
+  }
   const p = new openpgp.SignaturePacket();
-  p.signatureType = enums.signature.binary;
+  p.signatureType = type === "text" ? enums.signature.text : enums.signature.binary;
   p.publicKeyAlgorithm = keyPacket.algorithm;
   p.hashAlgorithm = enums.hash.sha256;
   if (lifetime) p.signatureExpirationTime = lifetime;
@@ -57,9 +68,11 @@ export async function doubleSignature(key, data, created) {
 const enc = new TextEncoder();
 const toBytes = (v) => (typeof v === "string" ? enc.encode(v) : new Uint8Array(v));
 
-// An R2 bucket in memory: get, put (with onlyIf.etagMatches) and nothing
-// else; any other method throws, so a test fails if the Worker tries one.
-export function fakeBucket(initial = {}) {
+// An R2 bucket in memory: get, head, put (with onlyIf.etagMatches) and
+// nothing else; any other method throws, so a test fails if the Worker
+// tries one. hooks.afterGet(key, seed) runs after each get, so a test can
+// make something else write in the middle of a request.
+export function fakeBucket(initial = {}, hooks = {}) {
   const store = new Map();
   const calls = [];
   let n = 0;
@@ -91,7 +104,16 @@ export function fakeBucket(initial = {}) {
     async get(key) {
       calls.push(`get ${key}`);
       const o = store.get(key);
-      return o ? object(key, o) : null;
+      const r = o ? object(key, o) : null;
+      if (hooks.afterGet) await hooks.afterGet(key, put);
+      return r;
+    },
+    async head(key) {
+      calls.push(`head ${key}`);
+      const o = store.get(key);
+      if (!o) return null;
+      const { body, arrayBuffer, text, ...meta } = object(key, o);
+      return meta;
     },
     async put(key, value, opts = {}) {
       calls.push(`put ${key}`);
@@ -109,4 +131,24 @@ export function fakeBucket(initial = {}) {
     },
   });
   return { bucket, store, calls, seed: put };
+}
+
+// The armored signature with a marker packet in front of it.
+export async function withMarker(armored) {
+  const sig = await openpgp.readSignature({ armoredSignature: armored });
+  const body = sig.write();
+  const out = new Uint8Array(5 + body.byteLength);
+  out.set([0xa8, 0x03, 0x50, 0x47, 0x50]);
+  out.set(body, 5);
+  return openpgp.armor(enums.armor.signature, out, undefined, undefined, undefined, true);
+}
+
+// The armored signature with an old format packet header, as gpg writes it.
+export async function oldFormat(armored) {
+  const sig = await openpgp.readSignature({ armoredSignature: armored });
+  const body = sig.packets[0].write();
+  const out = new Uint8Array(3 + body.byteLength);
+  out.set([0x89, body.byteLength >> 8, body.byteLength & 0xff]);
+  out.set(body, 3);
+  return openpgp.armor(enums.armor.signature, out, undefined, undefined, undefined, true);
 }
