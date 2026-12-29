@@ -404,19 +404,25 @@ What the workflow's secrets allow, and what they do not:
   `repomd.xml`, only within that signature's two weeks.
 - The renewal Worker's bearer secret lets someone publish, as
   `repomd.xml.asc`, only a signature that the release key already made
-  over the `repomd.xml` stored in the bucket, valid now and newer than the
-  published one (see A narrow write path for the renewal workflow). It
-  writes no other object, and alone it has no such signature to send.
+  over the `repomd.xml` stored in the bucket, valid now, newer than the
+  published one and expiring no earlier (see A narrow write path for the
+  renewal workflow). It writes no other object. Alone it has only
+  signatures that were published before: they are refused while the
+  published signature is a good one of the stored `repomd.xml`, and
+  otherwise they can only put back a signature of that same index that
+  clients accept.
 - With the renewal key and the bearer secret, someone can publish each
-  signature of the current schedule from its creation time on, up to a
-  day earlier than the workflow does, so clients whose clock runs up to a
-  day late refuse the metadata as not yet valid for that time; and keep
+  signature of the current schedule up to five minutes before its
+  creation time and up to a day earlier than the workflow does, so
+  clients refuse the metadata as not yet valid for at most those five
+  minutes, or, with a clock that runs late, until their clock reaches
+  that creation time; and keep
   clients on the current metadata until its schedule ends, up to 196
   days (182 + 14) after it was signed. The same freeze that a long
   signature validity allows, never an installed package, and never an
   earlier `repomd.xml`: the Worker only signs off on the stored one.
-- In the fallback mode the workflow holds a bucket token instead of the
-  bearer secret. It has Object Read and Write on the whole bucket: with
+- In the fallback mode, chosen by name (`OB_RENEW_UPLOAD=s3`), the
+  workflow holds a bucket token instead of the bearer secret. It has Object Read and Write on the whole bucket: with
   it someone can overwrite or delete any object (packages, repository
   metadata, the APT tree), which breaks downloads until the next publish,
   and can put back an older `repomd.xml` together with a signature that
@@ -538,10 +544,11 @@ repository files against them, with their clocks moved forward.
 The workflow publishes through a small Cloudflare Worker,
 `obpkg/renew-worker`, on its own route (`renew.obpkg.org`) and bound to
 the bucket (an R2 binding), instead of a token that can write the whole
-bucket. It is the recommended setup (metadata-renewal-setup.md, step 2);
-the bucket token stays available as a fallback (`OB_RENEW_UPLOAD=s3`,
-step 2b), and `metadata-renew.sh` picks the Worker when
-`OB_RENEW_WORKER_URL` is set.
+bucket. It is the recommended setup (metadata-renewal-setup.md, step 2).
+A bucket token stays available as a fallback that has to be chosen by
+name (`OB_RENEW_UPLOAD=s3`, step 2b): `metadata-renew.sh` and the
+workflow use the Worker when it is configured, refuse a bucket token
+next to it, and never fall back to a token on their own.
 
 The Worker accepts a `GET` of `repomd.xml`, `repomd.xml.asc` and
 `repomd.xml.schedule` (public objects, served from the bucket without the
@@ -558,25 +565,45 @@ is a detached signature over exactly those bytes that:
   `packages/basalt-release/RPM-GPG-KEY-basalt` by `embed-key.sh`, checked
   by the lint); the primary key, other subkeys and any key the caller
   sends are not accepted;
-- is valid now: created at most an hour ahead of the Worker's clock, not
-  expired and not expiring within the hour, with an expiration no later
-  than the subkey's and at most 91 days after its creation, by a subkey
-  that is valid now;
+- is valid now: created at most five minutes ahead of the Worker's clock
+  (clients refuse a signature created after their own time, so this is
+  also how early a schedule entry can be published; NTP keeps GitHub's
+  runners and Cloudflare within about a second), not expired and not
+  expiring within the hour, with an expiration no later than the
+  subkey's and at most 91 days after its creation, by a subkey that is
+  valid now;
 - is newer than the stored signature when that one is a good signature
-  of the same `repomd.xml`, expired or not: a later creation time, so an
-  older entry of a schedule cannot replace a newer one. A stored
-  signature over another `repomd.xml` (after a publish), by another key,
-  or created in the future sets no such bound.
+  of the same `repomd.xml`, expired or not: a later creation time and an
+  expiration no earlier, so an older entry of a schedule cannot replace a
+  newer one and a write never shortens what clients accept (a stored
+  signature without expiration is not replaced through the Worker). A
+  stored signature over another `repomd.xml` (after a publish), by
+  another key, or created more than five minutes in the future sets no
+  such bound;
+- is exactly one armored signature: one armor block without armor
+  headers or anything after it, holding one signature packet and no other
+  packet.
 
-It writes the signature with the content type, cache control and
-`sha256` metadata that the S3 upload sets, and `metadata-renew.sh` reads
-it back as before. The caller authenticates with a bearer secret (a
+Right before the write it reads the stored `repomd.xml`'s metadata again
+and refuses (409) when it changed since its bytes were checked: a publish
+writes `repomd.xml` before its signature (`upload.sh`), so a signature of
+the earlier index never lands next to the new one; a publish whose
+signature was written in between makes the conditional write fail, and
+one that writes `repomd.xml` after that check also writes its signature
+after it. It stores only the verified signature packet, armored again,
+with the content type, cache control and `sha256` metadata that the S3
+upload sets, and answers with that `sha256`; `metadata-renew.sh` reads
+the object back and checks it is the one reported, with the same
+signature it sent. The caller authenticates with a bearer secret (a
 Worker secret, compared in constant time); that is enough because the
 signature checks are the control: a leaked bearer secret can only publish
 a signature the release key already made over the stored index, valid
 now. Requests are refused before any bucket access when the method, the
 path or the secret is wrong or the body is larger than 8 KiB, and a rate
-limit per client address (120 a minute) bounds the rest.
+limit per client address (120 a minute) bounds the rest. That limit only
+applies once the Worker runs, so a rate limiting rule of the zone on the
+Worker's hostname (metadata-renewal-setup.md, step 2) stops a flood
+before it reaches the Worker.
 
 The pins and the checks before and after each write in
 `metadata-renew.sh` stay as they are. The APT tree (`InRelease`,

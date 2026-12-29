@@ -60,10 +60,13 @@ reviewers to it: the workflow runs every day on its own.
 The workflow publishes through the renewal Worker (`obpkg/renew-worker`),
 a Cloudflare Worker bound to the `obpkg` bucket that writes nothing but a
 `repomd.xml.asc` that the release key made over the stored `repomd.xml`,
-valid now and newer than the stored one (docs/publishing.md, A narrow
-write path for the renewal workflow). The workflow then holds no
-credential that can write anything else in the bucket. This is the
-recommended way; a bucket token (2b) is the fallback.
+valid now, newer than the stored one and lasting at least as long
+(docs/publishing.md, A narrow write path for the renewal workflow). Once
+the Worker is set up and no bucket token is left in the `obpkg-renew`
+environment (step 4; the workflow fails while one is left next to the
+Worker), the workflow holds no credential that can write anything else in
+the bucket. This is the recommended way; a bucket token (2b) is a
+fallback that has to be chosen by name.
 
 You deploy it from your own machine, with your own Cloudflare login, from
 a checkout of this repository with Node.js 22.19 or newer and `openssl`.
@@ -106,22 +109,52 @@ shred -u /dev/shm/renew-bearer
 cd ../..
 ```
 
-The first `curl` must print `401` (no secret), the second `200`. Then
-nothing else is needed in Cloudflare: no R2 token for the workflow.
+The first `curl` must print `401` (no secret), the second `200`. No R2
+token is needed for the workflow.
+
+A rate limiting rule in front of the Worker. The Worker limits requests
+itself, but only once it runs, and every request that reaches it counts
+against the account's Workers requests. A rule of the zone stops a flood
+before the Worker: in the Cloudflare dashboard, the obpkg.org zone,
+Security, WAF, Rate limiting rules, create a rule:
+
+- name: `renew worker`;
+- if incoming requests match: Hostname equals `renew.obpkg.org`;
+- with the same characteristics: IP;
+- when the rate exceeds 60 requests per 10 seconds;
+- then: Block, for 10 seconds (the Free plan allows one rule, with a 10
+  second period and block duration);
+- deploy it.
+
+A daily run makes at most about 50 requests, spread over its run, well
+below that. Requests the rule blocks do not reach the Worker. If the
+account's Workers requests for the day still run out (the Free plan has a
+daily allowance), the Worker answers with an error until the allowance
+resets, the renewal run fails (it cannot read through the Worker) and the
+usual warnings fire: the failed run, the expiry workflow and the watch.
+The published signatures stay valid for at least 5 more days after a
+successful run, so a run on a later day catches up.
 
 What each credential allows if it leaks:
 
 - The bearer secret (`OB_RENEW_WORKER_TOKEN`, and `RENEW_BEARER` in the
   Worker): read `repomd.xml`, its signature and its schedule, which are
   public anyway, and publish as `repomd.xml.asc` a signature that the
-  release key already made over the stored `repomd.xml`, that is valid
-  now and newer than the published one. Alone it has no such signature
-  to send: the published ones are not newer. Together with the renewal
-  key it can publish each schedule signature from its creation time on,
-  up to a day before the workflow would (the workflow waits a day for
-  clients whose clock runs late); clients with a clock up to a day late
-  then refuse the metadata as not yet valid until their clock reaches
-  that time. It cannot write, overwrite or delete any other object.
+  release key already made over the stored `repomd.xml`, valid now. Alone
+  it can only send signatures that were published before, and the Worker
+  takes one only when it is newer than the stored signature and expires
+  no earlier, or when the stored signature is not a good one of the
+  stored `repomd.xml` (missing, by another key, over another index). As
+  the published signature is the newest one, a replay is refused; where
+  the stored signature is not a good one, a replay can only put back a
+  signature of that same `repomd.xml` that clients accept. Together with
+  the renewal key it can publish each schedule signature up to five
+  minutes before its creation time, and up to a day before the workflow
+  would (the workflow waits a day for clients whose clock runs late):
+  clients refuse a signature created after their own time, so a client
+  whose clock is right refuses the metadata for at most those five
+  minutes, and one whose clock runs late until its clock reaches that
+  creation time. It cannot write, overwrite or delete any other object.
 - The renewal key (`OB_RENEW_KEY`): decrypts the schedules (step 1).
 - Your Cloudflare login on your machine: the whole account. It is never
   in CI; `npx wrangler logout` ends it on that machine.
@@ -133,7 +166,11 @@ and the next one works.
 
 ## 2b. Fallback: a bucket token for the workflow (no release key)
 
-Use this only when the Worker cannot be used. In the Cloudflare
+Use this only when the Worker cannot be used: the workflow uses a bucket
+token only when it is chosen by name (the environment variable
+`OB_RENEW_UPLOAD` set to `s3`) and the Worker settings are not there.
+Without the Worker settings and without that choice, a run with renewal
+secrets fails instead of falling back. In the Cloudflare
 dashboard, R2, Manage API tokens: create a token with Object Read and
 Write, applied to the `obpkg` bucket only, used by nothing else. Know what
 it allows: it can overwrite or delete any object in the bucket, which
@@ -155,19 +192,23 @@ gh secret set OB_R2_RENEW_SECRET_ACCESS_KEY --env obpkg-renew --repo basalt-os/b
 gh secret set OB_R2_ENDPOINT --env obpkg-renew --repo basalt-os/basalt-os
 ```
 
-The workflow uses the Worker when `OB_RENEW_WORKER_URL` and
-`OB_RENEW_WORKER_TOKEN` are set, and the token only when they are not. To
-fall back from a deployed Worker, set the token as above and delete the
-variable (the run then warns that it renews with the bucket token):
+Then choose it, and remove the Worker settings (a run with both fails);
+each run then warns that it renews with the bucket token:
 
 ```sh
+gh variable set OB_RENEW_UPLOAD --env obpkg-renew --repo basalt-os/basalt-os --body s3
 gh variable delete OB_RENEW_WORKER_URL --env obpkg-renew --repo basalt-os/basalt-os
+gh secret delete OB_RENEW_WORKER_TOKEN --env obpkg-renew --repo basalt-os/basalt-os
 ```
 
-Run by hand, `metadata-renew.sh` picks the same way (`OB_RENEW_UPLOAD`,
-default `auto`: the Worker when `OB_RENEW_WORKER_URL` is set, else the S3
-API when `OB_R2_ACCESS_KEY_ID_FILE` is set); `OB_RENEW_UPLOAD=s3` forces
-the token.
+Back to the Worker: delete the variable `OB_RENEW_UPLOAD` and the three
+token secrets (step 4), revoke the token in the dashboard, and set the
+Worker's secret and variable again (step 2).
+
+Run by hand, `metadata-renew.sh` follows the same rule: the Worker when
+`OB_RENEW_WORKER_URL` is set, the S3 API only with `OB_RENEW_UPLOAD=s3`
+and the `OB_R2_*` credentials, and it refuses the credentials without
+that choice or next to the Worker.
 
 ## 3. Sign every repository again: the one step with the release key
 
@@ -211,8 +252,9 @@ when it can be renewed.
 Its log says `bucket access: the renewal Worker at https://renew.obpkg.org`.
 
 If a bucket token for the workflow was made before the Worker existed,
-remove it now: delete the three secrets, then the token itself in the
-Cloudflare dashboard (R2, Manage API tokens), so no copy of it can be used:
+remove it now (the run fails while its secrets are next to the Worker's):
+delete the three secrets, then the token itself in the Cloudflare
+dashboard (R2, Manage API tokens), so no copy of it can be used:
 
 ```sh
 gh secret delete OB_R2_RENEW_ACCESS_KEY_ID --env obpkg-renew --repo basalt-os/basalt-os
@@ -220,8 +262,16 @@ gh secret delete OB_R2_RENEW_SECRET_ACCESS_KEY --env obpkg-renew --repo basalt-o
 gh secret delete OB_R2_ENDPOINT --env obpkg-renew --repo basalt-os/basalt-os
 ```
 
-While they are set next to the Worker's, the run notes that they are not
-used.
+Delete the variable `OB_RENEW_UPLOAD` too, if it was set
+(`gh variable delete OB_RENEW_UPLOAD --env obpkg-renew --repo basalt-os/basalt-os`).
+
+A signature published by hand that lasts longer than the schedule's (a 90
+day one, last section) is not replaced by a schedule entry that expires
+earlier: neither the Worker nor the workflow shortens what clients
+accept. The schedule takes over once its entries outlast it; to switch
+sooner, sign again with the renewal key (step 3: `renew-sign.sh` and
+`upload.sh`, your own path with the bucket credentials, which writes the
+new signature directly).
 
 ## 5. The watch outside GitHub (no key, no secret)
 
