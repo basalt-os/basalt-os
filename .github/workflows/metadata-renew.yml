@@ -98,6 +98,10 @@ jobs:
           if [ -n "${R2_ACCESS_KEY_ID:-}" ] || [ -n "${R2_SECRET_ACCESS_KEY:-}" ] || [ -n "${R2_ENDPOINT:-}" ]; then r2_any=1; fi
           d="$(mktemp -d /dev/shm/metadata-renew.XXXXXX)"
           trap 'find "$d" -type f -exec shred -u {} + 2>/dev/null; rm -rf "$d"' EXIT
+          case "${UPLOAD_MODE:-}" in
+            "" | worker | s3) ;;
+            *) refuse "the variable OB_RENEW_UPLOAD is '$UPLOAD_MODE': it may only be worker or s3 (docs/metadata-renewal-setup.md, step 2b)" ;;
+          esac
           if [ -n "${WORKER_URL:-}" ] || [ -n "${WORKER_TOKEN:-}" ]; then
             # The renewal Worker: the recommended way, and the only one while it is configured.
             if [ -n "$r2_any" ] || [ "${UPLOAD_MODE:-}" = s3 ]; then
@@ -122,8 +126,8 @@ jobs:
             printf '%s\n' "$R2_ENDPOINT" >"$d/endpoint"
             export OB_RENEW_UPLOAD=s3 OB_RENEW_KEY_FILE="$d/renew-key.asc" OB_R2_ACCESS_KEY_ID_FILE="$d/access-key-id"
             export OB_R2_SECRET_ACCESS_KEY_FILE="$d/secret-access-key" OB_R2_ENDPOINT_FILE="$d/endpoint"
-          elif [ -n "${UPLOAD_MODE:-}" ]; then
-            refuse "the variable OB_RENEW_UPLOAD is '$UPLOAD_MODE' without the renewal Worker settings; it may only be s3 (docs/metadata-renewal-setup.md, step 2b)"
+          elif [ "${UPLOAD_MODE:-}" = worker ]; then
+            refuse "the variable OB_RENEW_UPLOAD is worker, which needs the renewal Worker settings (OB_RENEW_WORKER_URL, OB_RENEW_WORKER_TOKEN; docs/metadata-renewal-setup.md, step 2)"
           elif [ -n "${RENEW_KEY:-}" ] || [ -n "$r2_any" ]; then
             refuse "renewal secrets are set but not the renewal Worker (OB_RENEW_WORKER_URL, OB_RENEW_WORKER_TOKEN); a bucket token is used only with the variable OB_RENEW_UPLOAD=s3 (docs/metadata-renewal-setup.md, step 2)"
           else

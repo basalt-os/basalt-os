@@ -33,7 +33,8 @@
 #      Worker mode without any bucket credential: the day 15 and day 22
 #      signatures are published through it and clients install; the Worker
 #      refuses a signature not valid yet, an older one, one by an unknown
-#      key, another object, another method and a wrong bearer secret, and
+#      key, another object, another method, a wrong bearer secret, and an
+#      entry less than a day old while a good signature is in place, and
 #      the published signature stays as it was.
 set -euo pipefail
 
@@ -318,6 +319,13 @@ out="$(env "${wenv[@]}" OB_RENEW_NOW=$((now + 15 * day)) "$rel/metadata-renew.sh
   ! grep -q 'published the signature of' <<<"$out" && ok "day 15 again: nothing newer to publish" || bad "second day 15 run" "$out"
 
 step "9. day 22 through the Worker"
+# An hour after entry 003's creation time: refused, it is not a day old yet
+# and a good signature of this repomd.xml (entry 002) is in place.
+printf '%s\n' $(( $(sig_created "$tmp/s/003.asc") + 3600 )) >"$tmp/worker/clock"
+got="$(wput "$tmp/s/003.asc" "$p")"
+[[ "$got" == 409 ]] && grep -q 'less than a day old' "$tmp/wput.out" &&
+  ok "Worker refuses entry 003 an hour after its creation time (HTTP 409: $(sed -n 's/.*"error":"\([^"]*\)".*/\1/p' "$tmp/wput.out" | cut -c1-40))" ||
+  bad "Worker on entry 003 an hour old: HTTP $got" "$(cat "$tmp/wput.out")"
 printf '%s\n' $((now + 22 * day)) >"$tmp/worker/clock"
 out="$(env "${wenv[@]}" OB_RENEW_NOW=$((now + 22 * day)) "$rel/metadata-renew.sh" 2>&1)" || true
 grep -q 'published the signature of' <<<"$out" && [[ "$(sig_created "$R/repomd.xml.asc")" == "$(sig_created "$tmp/s/003.asc")" ]] &&

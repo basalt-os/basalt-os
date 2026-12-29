@@ -414,6 +414,7 @@ wcase "the bucket credentials without OB_RENEW_UPLOAD=s3" "used only with OB_REN
 wcase "the bucket credentials next to the Worker" "both the renewal Worker" "${r2[@]}" OB_RENEW_WORKER_URL=https://renew.example.invalid OB_RENEW_WORKER_TOKEN_FILE="$tmp/worker-token"
 wcase "OB_RENEW_UPLOAD=s3 next to the Worker" "both the renewal Worker" "${r2[@]}" OB_RENEW_UPLOAD=s3 OB_RENEW_WORKER_URL=https://renew.example.invalid OB_RENEW_WORKER_TOKEN_FILE="$tmp/worker-token"
 wcase "OB_RENEW_UPLOAD=s3 without the bucket credentials" "needs OB_R2_ACCESS_KEY_ID_FILE" OB_RENEW_UPLOAD=s3
+wcase "a delay under a day with the Worker" "must be 24 or more with the renewal Worker" OB_RENEW_DELAY_HOURS=12 OB_RENEW_WORKER_URL=https://renew.example.invalid OB_RENEW_WORKER_TOKEN_FILE="$tmp/worker-token"
 wcase "OB_RENEW_NOW with an https Worker" "OB_RENEW_NOW is for tests" OB_RENEW_WORKER_URL=https://renew.example.invalid OB_RENEW_WORKER_TOKEN_FILE="$tmp/worker-token" OB_RENEW_NOW=1 OB_R2_BUCKET=testbucket
 wcase "OB_RENEW_TEST_HOOK with an https Worker" "OB_RENEW_TEST_HOOK is for tests" OB_RENEW_WORKER_URL=https://renew.example.invalid OB_RENEW_WORKER_TOKEN_FILE="$tmp/worker-token" OB_RENEW_TEST_HOOK=true OB_R2_BUCKET=testbucket
 
@@ -461,7 +462,10 @@ wfcase "the Worker settings deleted, only the renewal key" 1 "renewal secrets ar
 wfcase "the token chosen by name" 0 "RENEW mode=s3 key=yes worker= r2=yes" "${wf_k[@]}" "${wf_t[@]}" UPLOAD_MODE=s3
 wfcase "the token chosen by name: a warning" 0 "renewing with the bucket token" "${wf_k[@]}" "${wf_t[@]}" UPLOAD_MODE=s3
 wfcase "the token chosen by name, incomplete" 1 "OB_RENEW_UPLOAD=s3 needs" "${wf_k[@]}" R2_ACCESS_KEY_ID=id UPLOAD_MODE=s3
-wfcase "another OB_RENEW_UPLOAD value" 1 "it may only be s3" "${wf_k[@]}" UPLOAD_MODE=worker
+wfcase "OB_RENEW_UPLOAD=worker without the Worker settings" 1 "needs the renewal Worker settings" "${wf_k[@]}" UPLOAD_MODE=worker
+wfcase "another OB_RENEW_UPLOAD value" 1 "may only be worker or s3" "${wf_k[@]}" UPLOAD_MODE=token
+wfcase "the Worker and an unknown OB_RENEW_UPLOAD value" 1 "may only be worker or s3" "${wf_k[@]}" "${wf_w[@]}" UPLOAD_MODE=token
+wfcase "the Worker and OB_RENEW_UPLOAD=worker" 0 "RENEW mode=worker key=yes worker=yes r2=" "${wf_k[@]}" "${wf_w[@]}" UPLOAD_MODE=worker
 wfcase "no renewal secret at all" 0 "RENEW mode=auto key= worker= r2=" 
 
 # --- 13. renew-sign.sh and pin-published.sh refuse an older repomd.xml ----------------

@@ -204,6 +204,9 @@ if [[ $OB_RENEW_UPLOAD == worker ]]; then
   # A curl header file on the tmpfs, so the secret is never on a command line.
   printf 'Authorization: Bearer %s\n' "$token" >"$work/worker-auth"
   unset token
+  # The Worker takes an entry only a day after its creation time while a
+  # good signature of the same repomd.xml is stored (its SETTLE_SECONDS).
+  (( OB_RENEW_DELAY_HOURS >= 24 )) || die "OB_RENEW_DELAY_HOURS must be 24 or more with the renewal Worker (it refuses younger signatures)"
   worker=1
 elif [[ $OB_RENEW_UPLOAD == s3 ]]; then
   for var in OB_R2_ACCESS_KEY_ID_FILE OB_R2_SECRET_ACCESS_KEY_FILE; do
