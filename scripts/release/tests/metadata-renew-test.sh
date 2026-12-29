@@ -37,6 +37,11 @@
 # gpg, python3, curl, tar, openssl and the AWS CLI v2. Without the AWS CLI it
 # is skipped with a message, except in CI ($CI set), where that fails.
 set -euo pipefail
+# As on CI runners, which start jobs with SIGPIPE ignored: a write to a
+# closed pipe then fails with an error message instead of ending the
+# writer quietly (bash 5.2 prints it for a process substitution that
+# writes after read returned), and the checks below see that message.
+trap '' PIPE
 
 here="$(cd "$(dirname "$0")" && pwd)"
 rel="$here/.."
@@ -166,9 +171,13 @@ t0=$((now - 10 * day))
 sign_at "$obj/$R/repomd.xml.asc" "$t0" 14
 cp "$obj/$R/repomd.xml.asc" "$tmp/sig0.asc"
 schedule() { # schedule SIGNER OUT [T0] [FIRST] [SCHEDULE_DAYS]: from T0 (default: the T0 above)
+  local src=0
   FPR="$1" PASSFILE="$shm/pass" T0="${3:-$t0}" FIRST="${4:-$tmp/sig0.asc}" VALID_DAYS=14 SCHEDULE_DAYS="${5:-28}" \
     RECIPIENT="$tmp/renewal.asc" LABEL=basalt-tools/44/x86_64 "$rel/sign-schedule.sh" "$obj/$R/repomd.xml" "$2" \
-    2> >(tee -a "$tmp/stderr.log" >&2)
+    2>"$tmp/schedule.err" || src=$?
+  cat "$tmp/schedule.err" >>"$tmp/stderr.log"
+  cat "$tmp/schedule.err" >&2
+  return "$src"
 }
 # Every run's stderr (or combined output) is kept here: no write error may
 # show in it, so a real error is never lost among harmless ones.
@@ -668,8 +677,11 @@ eq "pins: the new repomd.xml with its revision, the source pin and the other rep
   "$(grep -v '^#' "$tmp/pins2" | tr '\n' '|' | sed 's/|$//')"
 has "pins: a kept source pin is named" "basalt-testing/44/source/repodata/repomd.xml stays pinned" "$out"
 
-wait
 hasnt "no run of sign-schedule.sh or metadata-renew.sh printed a write error" "Broken pipe" "$(cat "$tmp/stderr.log")"
+# Not every bash prints that error, so the pattern that caused it is
+# checked in the sources too: read from a process substitution that writes
+# more after the line read takes.
+eq "no read from a process substitution that ends with an echo" "" "$(grep -nE '< <\(.*; *echo *\)' "$rel"/*.sh || true)"
 grep -q 'plan basalt-tools/44/x86_64' "$tmp/stderr.log" && pass=$((pass + 1)) ||
   { echo "FAIL the stderr log holds the runs' output" >&2; fails=$((fails + 1)); }
 
