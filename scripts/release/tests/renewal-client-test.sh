@@ -166,7 +166,7 @@ out="$(install_a 15 "$key_a" 2>&1)" && bad "day 15: expired metadata accepted" "
 # --- 4. metadata-renew.sh on day 15 ---------------------------------------------------
 step "4. metadata-renew.sh with its clock on day 15, then the day 15 client"
 out="$(env "${s3env[@]}" OB_RELEASE_PUBKEY="$key_a" OB_SIGNING_SUBKEY="$(awk '/^subkey: / {print $2}' "$tmp/tree/SIGNED-OK")" \
-  OB_RENEW_KEY_FILE="$shm/renewal-secret.asc" OB_RENEW_NOW=$((now + 15 * day)) "$rel/metadata-renew.sh" 2>&1)" || true
+  OB_RENEW_KEY_FILE="$shm/renewal-secret.asc" OB_RENEW_UPLOAD=s3 OB_RENEW_NOW=$((now + 15 * day)) "$rel/metadata-renew.sh" 2>&1)" || true
 grep -q 'published the signature of' <<<"$out" && ok "metadata-renew.sh published a signature" || bad "metadata-renew.sh" "$out"
 grep '^PUT ' "$tmp/s3/requests" | tail -1 | grep -q 'repodata/repomd.xml.asc$' && ok "it wrote only repomd.xml.asc" || bad "metadata-renew.sh wrote something else" "$(tail -3 "$tmp/s3/requests")"
 out="$(install_a 15 "$key_a" 2>&1)" && grep -q 'Complete!' <<<"$out" && ok "day 15: renewed metadata accepted, installed" || bad "day 15 after renewal" "$out"
@@ -269,6 +269,9 @@ wurl="http://127.0.0.1:$(cat "$tmp/worker/port")"
 wenv=(OB_PUBLIC_URL="$public" OB_METADATA_PINS="$tmp/pins" OB_RELEASE_PUBKEY="$key_a" OB_SIGNING_SUBKEY="$sub_a"
   OB_RENEW_KEY_FILE="$shm/renewal-secret.asc" OB_RENEW_WORKER_URL="$wurl" OB_RENEW_WORKER_TOKEN_FILE="$shm/worker-token")
 asc_sum() { sha256sum "$R/repomd.xml.asc" | cut -d' ' -f1; }
+# sig_created FILE: the creation time of the signature in FILE (the Worker
+# stores the signature armored again, so bytes differ from gpg's armor).
+sig_created() { gpg --batch --list-packets "$1" 2>/dev/null | sed -n 's/.*:signature packet:.* created \([0-9]*\),.*/\1/p;s/^[[:space:]]*version 4, created \([0-9]*\),.*/\1/p' | head -1; }
 : >"$tmp/s3/requests"
 : >"$tmp/s3/worker-requests"
 out="$(env "${wenv[@]}" OB_RENEW_NOW=$((now + 15 * day)) "$rel/metadata-renew.sh" 2>&1)" || true
@@ -279,7 +282,10 @@ grep -q 'bucket access: the renewal Worker' <<<"$out" && grep -q 'published the 
   ok "one PUT, of repomd.xml.asc, accepted by the Worker" || bad "Worker requests" "$(cat "$tmp/s3/worker-requests")"
 grep -q '"Content-Type":"application/pgp-signature","Cache-Control":"public, max-age=60","x-amz-meta-sha256":"[0-9a-f]\{64\}"' "$tmp/s3/meta/basalt-tools/44/x86_64/repodata/repomd.xml.asc.json" &&
   ok "written with the upload's content type and cache metadata" || bad "metadata" "$(cat "$tmp/s3/meta/basalt-tools/44/x86_64/repodata/repomd.xml.asc.json")"
-cmp -s "$R/repomd.xml.asc" "$tmp/s/002.asc" && ok "the published signature is entry 002 (day 14)" || bad "the Worker published another signature"
+[[ -n "$(sig_created "$R/repomd.xml.asc")" && "$(sig_created "$R/repomd.xml.asc")" == "$(sig_created "$tmp/s/002.asc")" ]] &&
+  ok "the published signature is entry 002 (day 14)" || bad "the Worker published another signature" "$(gpg --batch --list-packets "$R/repomd.xml.asc" 2>&1)"
+[[ "$(grep -c 'BEGIN PGP SIGNATURE' "$R/repomd.xml.asc")" == 1 ]] && ! grep -q '^[A-Za-z]*: ' "$R/repomd.xml.asc" &&
+  ok "stored as one armored signature, without armor headers" || bad "stored signature form" "$(cat "$R/repomd.xml.asc")"
 out="$(install_a 15 "$key_a" 2>&1)" && grep -q 'Complete!' <<<"$out" && ok "day 15: the client installs" || bad "day 15 client after the Worker" "$out"
 
 step "9. what the Worker refuses"
@@ -314,7 +320,7 @@ out="$(env "${wenv[@]}" OB_RENEW_NOW=$((now + 15 * day)) "$rel/metadata-renew.sh
 step "9. day 22 through the Worker"
 printf '%s\n' $((now + 22 * day)) >"$tmp/worker/clock"
 out="$(env "${wenv[@]}" OB_RENEW_NOW=$((now + 22 * day)) "$rel/metadata-renew.sh" 2>&1)" || true
-grep -q 'published the signature of' <<<"$out" && cmp -s "$R/repomd.xml.asc" "$tmp/s/003.asc" &&
+grep -q 'published the signature of' <<<"$out" && [[ "$(sig_created "$R/repomd.xml.asc")" == "$(sig_created "$tmp/s/003.asc")" ]] &&
   ok "day 22: entry 003 published through the Worker" || bad "day 22 renewal" "$out"
 out="$(install_a 22 "$key_a" 2>&1)" && grep -q 'Complete!' <<<"$out" && ok "day 22: the client installs" || bad "day 22 client" "$out"
 out="$(install_a 37 "$key_a" 2>&1)" && bad "day 37: an expired signature accepted" "$out" || ok "day 37 without a renewal: refused again"

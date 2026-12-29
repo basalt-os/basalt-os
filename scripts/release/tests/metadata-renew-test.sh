@@ -13,7 +13,10 @@
 #   in the future), goes on with the other repositories when one cannot be
 #   read, and reports when the schedule runs out;
 # - metadata-renew.sh's options for the renewal Worker (an https URL, a
-#   0600 bearer secret file, no test clock against a real Worker); the
+#   0600 bearer secret file, no test clock against a real Worker), and the
+#   bucket token used only with OB_RENEW_UPLOAD=s3 and never next to the
+#   Worker, in the script and in the workflow's run block; a published
+#   signature that lasts longer is not replaced; the
 #   Worker itself is tested in obpkg/renew-worker and, with dnf clients, by
 #   renewal-client-test.sh;
 # - renew-sign.sh and pin-published.sh refuse a repomd.xml older than the
@@ -202,7 +205,7 @@ renew() { # renew [VAR=VALUE...]: metadata-renew.sh through the S3 API, output i
   out="$(env OB_PUBLIC_URL="$public" OB_R2_BUCKET=testbucket OB_R2_ENDPOINT="$endpoint" \
     OB_R2_ACCESS_KEY_ID_FILE="$tmp/key_id" OB_R2_SECRET_ACCESS_KEY_FILE="$tmp/secret" \
     OB_METADATA_PINS="$tmp/pins" OB_RELEASE_PUBKEY="$tmp/release.asc" OB_SIGNING_SUBKEY="$fpr" \
-    OB_RENEW_KEY_FILE="$shm/renewal-secret.asc" "$@" "$rel/metadata-renew.sh" 2>&1)" || rc=$?
+    OB_RENEW_KEY_FILE="$shm/renewal-secret.asc" OB_RENEW_UPLOAD=s3 "$@" "$rel/metadata-renew.sh" 2>&1)" || rc=$?
 }
 created() { gpg --batch --status-fd 1 --verify "$obj/$R/repomd.xml.asc" "$obj/$R/repomd.xml" 2>/dev/null | awk '/^\[GNUPG:\] VALIDSIG / {print $5; exit}'; }
 puts() { grep -c '^PUT ' "$tmp/s3/requests" || true; }
@@ -230,6 +233,17 @@ cp "$obj/$R/repomd.xml.asc" "$tmp/sig1.asc"
 renew
 eq "second run exits 0" 0 "$rc"
 eq "second run uploads nothing" 0 "$(puts)"
+
+# --- 3b. A published signature that lasts longer is kept -----------------------------
+# A 90 day signature (renewed by hand) next to the schedule: signature 2 is
+# newer but expires first, so it does not replace it.
+sign_at "$obj/$R/repomd.xml.asc" $((t0 + day)) 90
+: >"$tmp/s3/requests"
+renew OB_RENEW_NOW=$((t0 + 15 * day + 60))
+eq "a longer published signature: exit 0" 0 "$rc"
+eq "a longer published signature: not replaced by a shorter one" 0 "$(puts)"
+has "a longer published signature: reported valid until its end" "valid until $(date -u -d "@$((t0 + 91 * day))" +%Y-%m-%dT%H:%M:%SZ)" "$out"
+cp "$tmp/sig1.asc" "$obj/$R/repomd.xml.asc"
 
 # --- 4. Due only after OB_RENEW_DELAY_HOURS: signature 2 (T0 + 14 days) -----------
 renew OB_RENEW_NOW=$((t0 + 14 * day + 12 * 3600))
@@ -394,8 +408,61 @@ wcase "a Worker URL with a path" "must be https" OB_RENEW_WORKER_URL=https://ren
 wcase "the Worker without a token file" "set OB_RENEW_WORKER_TOKEN_FILE" OB_RENEW_WORKER_URL=https://renew.example.invalid
 wcase "a token file readable by others" "must be mode 0600" OB_RENEW_WORKER_URL=https://renew.example.invalid OB_RENEW_WORKER_TOKEN_FILE="$tmp/worker-token-open"
 wcase "a short token" "32 or more characters" OB_RENEW_WORKER_URL=https://renew.example.invalid OB_RENEW_WORKER_TOKEN_FILE="$tmp/worker-short"
+# The bucket token only by name, never next to the Worker.
+r2=(OB_R2_BUCKET=testbucket OB_R2_ENDPOINT="$endpoint" OB_R2_ACCESS_KEY_ID_FILE="$tmp/key_id" OB_R2_SECRET_ACCESS_KEY_FILE="$tmp/secret")
+wcase "the bucket credentials without OB_RENEW_UPLOAD=s3" "used only with OB_RENEW_UPLOAD=s3" "${r2[@]}"
+wcase "the bucket credentials next to the Worker" "both the renewal Worker" "${r2[@]}" OB_RENEW_WORKER_URL=https://renew.example.invalid OB_RENEW_WORKER_TOKEN_FILE="$tmp/worker-token"
+wcase "OB_RENEW_UPLOAD=s3 next to the Worker" "both the renewal Worker" "${r2[@]}" OB_RENEW_UPLOAD=s3 OB_RENEW_WORKER_URL=https://renew.example.invalid OB_RENEW_WORKER_TOKEN_FILE="$tmp/worker-token"
+wcase "OB_RENEW_UPLOAD=s3 without the bucket credentials" "needs OB_R2_ACCESS_KEY_ID_FILE" OB_RENEW_UPLOAD=s3
 wcase "OB_RENEW_NOW with an https Worker" "OB_RENEW_NOW is for tests" OB_RENEW_WORKER_URL=https://renew.example.invalid OB_RENEW_WORKER_TOKEN_FILE="$tmp/worker-token" OB_RENEW_NOW=1 OB_R2_BUCKET=testbucket
 wcase "OB_RENEW_TEST_HOOK with an https Worker" "OB_RENEW_TEST_HOOK is for tests" OB_RENEW_WORKER_URL=https://renew.example.invalid OB_RENEW_WORKER_TOKEN_FILE="$tmp/worker-token" OB_RENEW_TEST_HOOK=true OB_R2_BUCKET=testbucket
+
+# The workflow's choice of mode: its run block, from the workflow file, with
+# a stand-in for curl (the environment's branch policy: main only) and for
+# metadata-renew.sh (prints what it was given).
+wf="$tmp/wf"
+mkdir -p "$wf/bin" "$wf/repo/scripts/release"
+python3 - "$here/../../../.github/workflows/metadata-renew.yml" "$wf/run.sh" <<'PY'
+import sys, yaml
+steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["renew"]["steps"]
+run = [x["run"] for x in steps if x.get("name") == "Publish the signatures that are due"][0]
+open(sys.argv[2], "w").write(run)
+PY
+cat >"$wf/bin/curl" <<'SH'
+#!/usr/bin/env bash
+for a in "$@"; do last="$a"; done
+case "$last" in
+  */deployment-branch-policies) echo '{"branch_policies":[{"name":"main","type":"branch"}]}' ;;
+  *) echo '{"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}' ;;
+esac
+SH
+cat >"$wf/repo/scripts/release/metadata-renew.sh" <<'SH'
+#!/usr/bin/env bash
+echo "RENEW mode=${OB_RENEW_UPLOAD:-auto} key=${OB_RENEW_KEY_FILE:+yes} worker=${OB_RENEW_WORKER_TOKEN_FILE:+yes} r2=${OB_R2_ACCESS_KEY_ID_FILE:+yes}"
+SH
+chmod +x "$wf/bin/curl" "$wf/repo/scripts/release/metadata-renew.sh"
+wfcase() { # wfcase NAME RC PATTERN VAR=VALUE...: the run block with these secrets and variables
+  local name="$1" want="$2" pat="$3"; shift 3
+  rc=0
+  out="$(cd "$wf/repo" && env -i PATH="$wf/bin:$PATH" HOME="$HOME" GITHUB_REPOSITORY=basalt-os/basalt-os "$@" bash -e "$wf/run.sh" 2>&1)" || rc=$?
+  eq "workflow: $name: exit $want" "$want" "$rc"
+  has "workflow: $name" "$pat" "$out"
+}
+wf_w=(WORKER_URL=https://renew.example.invalid WORKER_TOKEN=worker-secret-0123456789abcdef0123456789)
+wf_k=(RENEW_KEY=renewal-key)
+wf_t=(R2_ACCESS_KEY_ID=id R2_SECRET_ACCESS_KEY=secret R2_ENDPOINT=https://r2.example.invalid)
+wfcase "the Worker" 0 "RENEW mode=worker key=yes worker=yes r2=" "${wf_k[@]}" "${wf_w[@]}"
+wfcase "the Worker and a leftover token" 1 "is still set: delete them" "${wf_k[@]}" "${wf_w[@]}" "${wf_t[@]}"
+wfcase "the Worker and a leftover token: no secret used" 1 "RENEW mode=auto key= worker= r2=" "${wf_k[@]}" "${wf_w[@]}" R2_ENDPOINT=x
+wfcase "the Worker and OB_RENEW_UPLOAD=s3" 1 "is still set" "${wf_k[@]}" "${wf_w[@]}" UPLOAD_MODE=s3
+wfcase "the Worker URL deleted, its secret kept" 1 "needs the OB_RENEW_KEY and OB_RENEW_WORKER_TOKEN" "${wf_k[@]}" WORKER_TOKEN=worker-secret-0123456789abcdef0123456789
+wfcase "the Worker settings deleted, a token kept" 1 "a bucket token is used only with the variable OB_RENEW_UPLOAD=s3" "${wf_k[@]}" "${wf_t[@]}"
+wfcase "the Worker settings deleted, only the renewal key" 1 "renewal secrets are set but not the renewal Worker" "${wf_k[@]}"
+wfcase "the token chosen by name" 0 "RENEW mode=s3 key=yes worker= r2=yes" "${wf_k[@]}" "${wf_t[@]}" UPLOAD_MODE=s3
+wfcase "the token chosen by name: a warning" 0 "renewing with the bucket token" "${wf_k[@]}" "${wf_t[@]}" UPLOAD_MODE=s3
+wfcase "the token chosen by name, incomplete" 1 "OB_RENEW_UPLOAD=s3 needs" "${wf_k[@]}" R2_ACCESS_KEY_ID=id UPLOAD_MODE=s3
+wfcase "another OB_RENEW_UPLOAD value" 1 "it may only be s3" "${wf_k[@]}" UPLOAD_MODE=worker
+wfcase "no renewal secret at all" 0 "RENEW mode=auto key= worker= r2=" 
 
 # --- 13. renew-sign.sh and pin-published.sh refuse an older repomd.xml ----------------
 older_setup() {

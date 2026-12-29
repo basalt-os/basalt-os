@@ -28,9 +28,11 @@
 #   4. the newest signature that clients accept now (created at least
 #      OB_RENEW_DELAY_HOURS ago, default 24, so a client whose clock runs up
 #      to a day late accepts it too, and not expired) is uploaded as
-#      repomd.xml.asc when it is newer than the published one, or when the
-#      published one is not valid now (expired, from another key, or with a
-#      creation time in the future, which clients refuse). Right before the
+#      repomd.xml.asc when it is newer than the published one and does not
+#      expire before it (so a renewal never shortens what clients accept;
+#      the renewal Worker refuses that too), or when the published one is
+#      not valid now (expired, from another key, or with a creation time
+#      more than 5 minutes in the future, which clients refuse). Right before the
 #      upload, and again after it, repomd.xml is read again: if it is no
 #      longer the pinned one, a publish ran at the same time and the run
 #      fails. When the publish's own signature was overwritten, it puts that
@@ -45,16 +47,19 @@
 #           OB_RENEW_WORKER_TOKEN_FILE (a 0600 file with its bearer
 #           secret). The Worker reads only these three objects and writes
 #           only a repomd.xml.asc that the release key's packages subkey
-#           made over the stored repomd.xml, valid now and newer than the
-#           stored one; it checks that itself, whatever this script sends.
+#           made over the stored repomd.xml, valid now, newer than the
+#           stored one and expiring no earlier; it checks that itself,
+#           whatever this script sends.
 #   s3      the bucket's S3 API with an R2 token (the earlier way, kept as
-#           a fallback): OB_R2_ACCESS_KEY_ID_FILE,
+#           a fallback, only when asked for by name): OB_R2_ACCESS_KEY_ID_FILE,
 #           OB_R2_SECRET_ACCESS_KEY_FILE, OB_R2_ENDPOINT_FILE (or
 #           OB_R2_ENDPOINT), as for upload.sh; OB_R2_BUCKET defaults to
 #           obpkg. That token can write any object of the bucket.
-#   auto    worker when OB_RENEW_WORKER_URL is set, else s3 when
-#           OB_R2_ACCESS_KEY_ID_FILE is set, else the public URL (report
-#           only).
+#   auto    worker when OB_RENEW_WORKER_URL is set, else the public URL
+#           (report only). The bucket credentials are never picked by
+#           auto: with OB_R2_ACCESS_KEY_ID_FILE set and no OB_RENEW_UPLOAD=s3
+#           it fails, and so does any mode with both the Worker and the
+#           bucket credentials set.
 #
 # --dry-run, or no OB_RENEW_KEY_FILE: nothing is uploaded. Without the key it
 # reports how long each published signature stays valid, as
@@ -108,21 +113,31 @@ dry=0
 case "${1:-}" in
   --dry-run) dry=1 ;;
   "") ;;
-  -h | --help) sed -n '2,83p' "$0"; exit 0 ;;
+  -h | --help) sed -n '2,88p' "$0"; exit 0 ;;
   *) die "unknown argument $1 (see --help)" ;;
 esac
 now="$(date +%s)"
 : "${OB_RENEW_UPLOAD:=auto}"
 case "$OB_RENEW_UPLOAD" in
-  auto)
-    if [[ -n "${OB_RENEW_WORKER_URL:-}" ]]; then OB_RENEW_UPLOAD=worker
-    elif [[ -n "${OB_R2_ACCESS_KEY_ID_FILE:-}" ]]; then OB_RENEW_UPLOAD=s3
-    else OB_RENEW_UPLOAD=none
-    fi ;;
-  worker) [[ -n "${OB_RENEW_WORKER_URL:-}" ]] || die "OB_RENEW_UPLOAD=worker needs OB_RENEW_WORKER_URL" ;;
-  s3) [[ -n "${OB_R2_ACCESS_KEY_ID_FILE:-}" ]] || die "OB_RENEW_UPLOAD=s3 needs OB_R2_ACCESS_KEY_ID_FILE" ;;
+  auto | worker | s3) ;;
   *) die "OB_RENEW_UPLOAD must be auto, worker or s3" ;;
 esac
+# The bucket token only when asked for by name, and never next to the Worker.
+if [[ -n "${OB_RENEW_WORKER_URL:-}" && -n "${OB_R2_ACCESS_KEY_ID_FILE:-}" ]]; then
+  die "both the renewal Worker (OB_RENEW_WORKER_URL) and the bucket credentials (OB_R2_*) are set: unset the bucket credentials (or the Worker URL, with OB_RENEW_UPLOAD=s3)"
+fi
+case "$OB_RENEW_UPLOAD" in
+  auto)
+    [[ -z "${OB_R2_ACCESS_KEY_ID_FILE:-}" ]] ||
+      die "the bucket credentials (OB_R2_*) are used only with OB_RENEW_UPLOAD=s3; the renewal Worker (OB_RENEW_WORKER_URL) is the narrower way"
+    if [[ -n "${OB_RENEW_WORKER_URL:-}" ]]; then OB_RENEW_UPLOAD=worker; else OB_RENEW_UPLOAD=none; fi ;;
+  worker) [[ -n "${OB_RENEW_WORKER_URL:-}" ]] || die "OB_RENEW_UPLOAD=worker needs OB_RENEW_WORKER_URL" ;;
+  s3) [[ -n "${OB_R2_ACCESS_KEY_ID_FILE:-}" ]] || die "OB_RENEW_UPLOAD=s3 needs OB_R2_ACCESS_KEY_ID_FILE" ;;
+esac
+# How far in the future a signature's creation time may be and still count
+# as valid now: the renewal Worker's CLOCK_SKEW_SECONDS (clients refuse a
+# signature created after their own time).
+skew=300
 worker_url="" worker_proto='=https'
 if [[ $OB_RENEW_UPLOAD == worker ]]; then
   worker_url="${OB_RENEW_WORKER_URL%/}"
@@ -273,11 +288,15 @@ sig_times() {
   grep -q '^\[GNUPG:\] REVKEYSIG ' <<<"$st" && return 0
   awk -v f="$fpr" '/^\[GNUPG:\] VALIDSIG / && $3 == f {print $5, $6; exit}' <<<"$st"
 }
-# put_signature KEY FILE: upload a repomd.xml.asc, then read back its
-# checksum. $put_err says why when it fails.
+# put_signature KEY FILE DATA: upload FILE as repomd.xml.asc (a signature
+# of DATA, the repomd.xml), then read it back. Through the Worker, which
+# stores the verified signature armored again, the stored object must be
+# the one it reports (its sha256) and carry the same signature (creation
+# and expiration over DATA). $put_err says why when it fails.
 put_err=""
 put_signature() {
-  local k="$1" f="$2" sha got code
+  local k="$1" f="$2" data="$3" sha got code reported mine
+  put_err=""
   put_err=""
   [[ "$k" =~ ${PIN_PATH_RE%\$}\.asc$ ]] || die "refusing to write $k: only repomd.xml.asc objects are renewed"
   sha="$(sha256sum "$f" | cut -d' ' -f1)"
@@ -288,8 +307,13 @@ put_signature() {
     fi
     # Read back in every case: a retried PUT whose first try was written
     # is refused as not newer, though the signature is in place.
-    if get "$k" "$work/readback.asc" && [[ "$(sha256sum "$work/readback.asc" | cut -d' ' -f1)" == "$sha" ]]; then
-      return 0
+    reported="$(sed -n 's/.*"sha256":"\([0-9a-f]\{64\}\)".*/\1/p' "$work/put.out" 2>/dev/null | head -1)"
+    mine="$(sig_times "$f" "$data")"
+    if [[ -n "$mine" ]] && get "$k" "$work/readback.asc" && [[ "$(sig_times "$work/readback.asc" "$data")" == "$mine" ]]; then
+      got="$(sha256sum "$work/readback.asc" | cut -d' ' -f1)"
+      if [[ "$code" != 200 || "$got" == "$reported" ]]; then
+        return 0
+      fi
     fi
     if [[ "$code" == 200 ]]; then
       put_err="the renewal Worker accepted it but the stored signature differs"
@@ -334,9 +358,9 @@ repair_new() {
   [[ -f "$d/new/000.asc" && ! -L "$d/new/000.asc" ]] || { repair_why="the new schedule has no entry 000"; return 1; }
   c="" e=""
   read -r c e < <(sig_times "$d/new/000.asc" "$d/check.xml"; echo) || true
-  [[ "$c" =~ ^[0-9]+$ && "$e" =~ ^[1-9][0-9]*$ ]] && (( c <= now + 3600 && e > now + 3600 )) ||
+  [[ "$c" =~ ^[0-9]+$ && "$e" =~ ^[1-9][0-9]*$ ]] && (( c <= now + skew && e > now + 3600 )) ||
     { repair_why="entry 000 of the new schedule is not a valid signature of the new repomd.xml"; return 1; }
-  put_signature "$path.asc" "$d/new/000.asc" || { repair_why="upload of entry 000 failed${put_err:+: $put_err}"; return 1; }
+  put_signature "$path.asc" "$d/new/000.asc" "$d/check.xml" || { repair_why="upload of entry 000 failed${put_err:+: $put_err}"; return 1; }
   get "$path" "$d/check2.xml" && [[ "$(sha256sum "$d/check2.xml" | cut -d' ' -f1)" == "$new" ]] ||
     { repair_why="repomd.xml changed again"; return 1; }
   return 0
@@ -381,7 +405,7 @@ renew_one() {
     if ! [[ "${cur_created:-}" =~ ^[0-9]+$ && "${cur_expires:-}" =~ ^[0-9]+$ ]]; then
       failed "$name: the published repomd.xml.asc is not a good signature by $fpr: clients refuse the repository"
       cur_created=0 cur_expires=0
-    elif (( cur_created > now + 3600 )); then
+    elif (( cur_created > now + skew )); then
       failed "$name: the published signature was created on $(day "$cur_created"), in the future: clients refuse it until then"
       cur_created=0 cur_expires=0
     elif (( cur_expires != 0 && cur_expires <= now )); then
@@ -445,14 +469,17 @@ renew_one() {
         return
       fi
     fi
-    if [[ -n "$best" ]] && { [[ $cur_ok == 0 ]] || (( best_created > cur_created )); }; then
+    # Newer, and not shorter: the published one, when clients accept it,
+    # is replaced only by a signature created later that expires no
+    # earlier (one without expiration is never replaced here).
+    if [[ -n "$best" ]] && { [[ $cur_ok == 0 ]] || (( best_created > cur_created && cur_expires != 0 && best_expires >= cur_expires )); }; then
       if [[ $publish == 1 ]]; then
         # A publish at the same moment must not lose its signature to this one.
         if ! still_pinned "$path" "$pin" "$d"; then
           failed "$name: repomd.xml changed while renewing (a publish at the same time?); nothing renewed"
           return
         fi
-        if ! put_signature "$asc_key" "$best"; then
+        if ! put_signature "$asc_key" "$best" "$d/repomd.xml"; then
           failed "$name: upload of repomd.xml.asc failed${put_err:+: $put_err}"
           return
         fi
