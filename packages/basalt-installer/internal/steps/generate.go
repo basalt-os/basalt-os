@@ -827,8 +827,8 @@ func (g *gen) accounts() {
 // way `firewall-offline-cmd --zone=basalt --remove-service=ssh` would.
 const basaltZoneNoSSH = `<?xml version="1.0" encoding="utf-8"?>
 <!-- Written by the Basalt OS installer: the SSH server is off (plan: ssh.enabled).
-     Nothing is reachable from the network; add services explicitly, e.g.
-     firewall-cmd --permanent --zone=basalt --add-service=ssh -->
+     Nothing is reachable from the network; add services explicitly with
+     firewall-cmd (see docs/installer.md, ssh.enabled). -->
 <zone>
   <short>Basalt</short>
   <description>Basalt OS default zone. Nothing is allowed in; add services explicitly.</description>

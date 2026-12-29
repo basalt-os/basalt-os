@@ -2,7 +2,9 @@ package steps
 
 import (
 	"bytes"
+	"encoding/xml"
 	"flag"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -536,6 +538,17 @@ func TestSSHServerFollowsTheEdition(t *testing.T) {
 					zone = i
 					if strings.Contains(s.Write.Content, `service name="ssh"`) {
 						t.Fatal("the zone written for a system without sshd lets SSH in")
+					}
+					// firewalld refuses a zone file that is not well-formed XML
+					// (a "--" inside a comment, for example) and falls back to
+					// its stock configuration.
+					d := xml.NewDecoder(strings.NewReader(s.Write.Content))
+					for {
+						if _, err := d.Token(); err == io.EOF {
+							break
+						} else if err != nil {
+							t.Fatalf("the zone file is not well-formed XML: %v", err)
+						}
 					}
 				}
 			}
