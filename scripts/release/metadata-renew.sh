@@ -10,9 +10,10 @@
 # scripts/release/pins.sh; written by upload.sh after each publish and
 # committed):
 #   1. repomd.xml, repomd.xml.asc and repomd.xml.schedule are read from the
-#      bucket through its S3 API (never through the CDN, whose copy can be
-#      up to a minute old), or, for a report without the bucket
-#      credentials, from OB_PUBLIC_URL (default https://obpkg.org);
+#      bucket, through the renewal Worker or the bucket's S3 API (never
+#      through the CDN, whose copy can be up to a minute old), or, for a
+#      report without either, from OB_PUBLIC_URL (default
+#      https://obpkg.org);
 #   2. repomd.xml must be the pinned one, else nothing is published for it:
 #      the workflow never signs, it only publishes signatures made with the
 #      release key for exactly that file, and the pin keeps it from
@@ -38,9 +39,22 @@
 #      when it cannot. Only keys of the form
 #      <repo>/<releasever>/<arch or source>/repodata/repomd.xml.asc are
 #      ever written.
-# Credentials for the bucket: OB_R2_ACCESS_KEY_ID_FILE,
-# OB_R2_SECRET_ACCESS_KEY_FILE, OB_R2_ENDPOINT_FILE (or OB_R2_ENDPOINT), as
-# for upload.sh; OB_R2_BUCKET defaults to obpkg.
+# How it reaches the bucket (OB_RENEW_UPLOAD, default auto):
+#   worker  the renewal Worker (obpkg/renew-worker, the recommended way):
+#           OB_RENEW_WORKER_URL (https://renew.obpkg.org) and
+#           OB_RENEW_WORKER_TOKEN_FILE (a 0600 file with its bearer
+#           secret). The Worker reads only these three objects and writes
+#           only a repomd.xml.asc that the release key's packages subkey
+#           made over the stored repomd.xml, valid now and newer than the
+#           stored one; it checks that itself, whatever this script sends.
+#   s3      the bucket's S3 API with an R2 token (the earlier way, kept as
+#           a fallback): OB_R2_ACCESS_KEY_ID_FILE,
+#           OB_R2_SECRET_ACCESS_KEY_FILE, OB_R2_ENDPOINT_FILE (or
+#           OB_R2_ENDPOINT), as for upload.sh; OB_R2_BUCKET defaults to
+#           obpkg. That token can write any object of the bucket.
+#   auto    worker when OB_RENEW_WORKER_URL is set, else s3 when
+#           OB_R2_ACCESS_KEY_ID_FILE is set, else the public URL (report
+#           only).
 #
 # --dry-run, or no OB_RENEW_KEY_FILE: nothing is uploaded. Without the key it
 # reports how long each published signature stays valid, as
@@ -63,10 +77,10 @@
 # A daily run publishes it within the next day, so the one it replaces had
 # at least 14 - 7 - 1 - 1 = 5 days left, and at least 6 at every run before.
 #
-# For tests only (refused for the obpkg bucket unless --dry-run):
-# OB_RENEW_NOW (epoch) replaces the current time, and OB_RENEW_TEST_HOOK
-# is a command run right after an upload (to simulate a publish at the
-# same moment).
+# For tests only (refused for the obpkg bucket, and for a Worker that is
+# not on http://127.0.0.1, unless --dry-run): OB_RENEW_NOW (epoch) replaces
+# the current time, and OB_RENEW_TEST_HOOK is a command run right after an
+# upload (to simulate a publish at the same moment).
 source "$(dirname "$0")/../lib.sh"
 # shellcheck source=scripts/release/signing-key.sh
 source "$(dirname "$0")/signing-key.sh"
@@ -94,17 +108,44 @@ dry=0
 case "${1:-}" in
   --dry-run) dry=1 ;;
   "") ;;
-  -h | --help) sed -n '2,64p' "$0"; exit 0 ;;
+  -h | --help) sed -n '2,83p' "$0"; exit 0 ;;
   *) die "unknown argument $1 (see --help)" ;;
 esac
 now="$(date +%s)"
+: "${OB_RENEW_UPLOAD:=auto}"
+case "$OB_RENEW_UPLOAD" in
+  auto)
+    if [[ -n "${OB_RENEW_WORKER_URL:-}" ]]; then OB_RENEW_UPLOAD=worker
+    elif [[ -n "${OB_R2_ACCESS_KEY_ID_FILE:-}" ]]; then OB_RENEW_UPLOAD=s3
+    else OB_RENEW_UPLOAD=none
+    fi ;;
+  worker) [[ -n "${OB_RENEW_WORKER_URL:-}" ]] || die "OB_RENEW_UPLOAD=worker needs OB_RENEW_WORKER_URL" ;;
+  s3) [[ -n "${OB_R2_ACCESS_KEY_ID_FILE:-}" ]] || die "OB_RENEW_UPLOAD=s3 needs OB_R2_ACCESS_KEY_ID_FILE" ;;
+  *) die "OB_RENEW_UPLOAD must be auto, worker or s3" ;;
+esac
+worker_url="" worker_proto='=https'
+if [[ $OB_RENEW_UPLOAD == worker ]]; then
+  worker_url="${OB_RENEW_WORKER_URL%/}"
+  if [[ "$worker_url" =~ ^http://127\.0\.0\.1:[0-9]{1,5}$ ]]; then
+    worker_proto='=http'
+  elif ! [[ "$worker_url" =~ ^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?$ ]]; then
+    die "OB_RENEW_WORKER_URL must be https://<host> (plain http only on 127.0.0.1, for tests)"
+  fi
+fi
+# A target that is not the real bucket: a test bucket, or a Worker on 127.0.0.1.
+test_target=0
+if [[ $OB_RENEW_UPLOAD == worker ]]; then
+  [[ $worker_proto == '=http' ]] && test_target=1
+else
+  [[ "$OB_R2_BUCKET" != obpkg ]] && test_target=1
+fi
 if [[ -n "${OB_RENEW_NOW:-}" ]]; then
   [[ "$OB_RENEW_NOW" =~ ^[0-9]+$ ]] || die "OB_RENEW_NOW must be an epoch"
-  [[ "$OB_R2_BUCKET" != obpkg || $dry == 1 ]] || die "OB_RENEW_NOW is for tests; not with the obpkg bucket"
+  [[ $test_target == 1 || $dry == 1 ]] || die "OB_RENEW_NOW is for tests; not with the obpkg bucket"
   now="$OB_RENEW_NOW"
 fi
 if [[ -n "${OB_RENEW_TEST_HOOK:-}" ]]; then
-  [[ "$OB_R2_BUCKET" != obpkg ]] || die "OB_RENEW_TEST_HOOK is for tests; not with the obpkg bucket"
+  [[ $test_target == 1 ]] || die "OB_RENEW_TEST_HOOK is for tests; not with the obpkg bucket"
 fi
 for c in curl gpg tar sha256sum; do command -v "$c" >/dev/null || die "$c not installed"; done
 [[ -f "$OB_METADATA_PINS" ]] || die "$OB_METADATA_PINS missing"
@@ -137,8 +178,19 @@ info() { echo "ok   $1"; [[ "${GITHUB_ACTIONS:-}" == true && -n "${GITHUB_STEP_S
 day() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ; }
 
 # --- Bucket access -------------------------------------------------------------
-s3=0
-if [[ -n "${OB_R2_ACCESS_KEY_ID_FILE:-}" ]]; then
+s3=0 worker=0
+if [[ $OB_RENEW_UPLOAD == worker ]]; then
+  f="${OB_RENEW_WORKER_TOKEN_FILE:-}"
+  [[ -n "$f" ]] || die "set OB_RENEW_WORKER_TOKEN_FILE (the renewal Worker's bearer secret)"
+  [[ -f "$f" && ! -L "$f" ]] || die "OB_RENEW_WORKER_TOKEN_FILE: $f is not a regular file"
+  [[ "$(stat -c '%a %u' "$f")" == "600 $(id -u)" ]] || die "OB_RENEW_WORKER_TOKEN_FILE: $f must be mode 0600 and owned by $(id -un)"
+  token="$(tr -d '[:space:]' <"$f")"
+  [[ ${#token} -ge 32 && "$token" =~ ^[A-Za-z0-9+/=._~-]+$ ]] || die "OB_RENEW_WORKER_TOKEN_FILE: not a bearer secret of 32 or more characters"
+  # A curl header file on the tmpfs, so the secret is never on a command line.
+  printf 'Authorization: Bearer %s\n' "$token" >"$work/worker-auth"
+  unset token
+  worker=1
+elif [[ $OB_RENEW_UPLOAD == s3 ]]; then
   for var in OB_R2_ACCESS_KEY_ID_FILE OB_R2_SECRET_ACCESS_KEY_FILE; do
     f="${!var:-}"
     [[ -n "$f" ]] || die "set $var"
@@ -161,19 +213,41 @@ if [[ -n "${OB_R2_ACCESS_KEY_ID_FILE:-}" ]]; then
   export AWS_EC2_METADATA_DISABLED=true AWS_PAGER=""
   s3=1
 elif [[ $have_key == 1 && $dry == 0 ]]; then
-  die "the renewal key without the bucket credentials (OB_R2_*): nothing could be published; use --dry-run for a plan"
+  die "the renewal key without a way to publish (OB_RENEW_WORKER_URL, or the bucket credentials OB_R2_*): nothing could be published; use --dry-run for a plan"
 fi
 publish=0
-[[ $have_key == 1 && $dry == 0 && $s3 == 1 ]] && publish=1
+[[ $have_key == 1 && $dry == 0 && ( $s3 == 1 || $worker == 1 ) ]] && publish=1
+if [[ $worker == 1 ]]; then
+  log "bucket access: the renewal Worker at $worker_url"
+elif [[ $s3 == 1 ]]; then
+  log "bucket access: the S3 API with a bucket token (the renewal Worker is the narrower way, docs/metadata-renewal-setup.md)"
+fi
+# worker_error FILE: the Worker's error message in a JSON reply, if any.
+worker_error() { sed -n 's/.*"error":"\([^"]*\)".*/\1/p' "$1" 2>/dev/null | head -1; }
 
-# get KEY FILE: reads one object of the bucket (S3 API with the
-# credentials, the public URL without). 0 when read, 1 when it does not
-# exist, 2 on any other error (reported in $get_err). With the S3 API,
-# $get_modified is when the object was written (epoch).
+# get KEY FILE: reads one object of the bucket (the renewal Worker or the
+# S3 API, the public URL without either). 0 when read, 1 when it does not
+# exist, 2 on any other error (reported in $get_err). Through the Worker or
+# the S3 API, $get_modified is when the object was written (epoch).
 get_err="" get_modified=""
 get() {
-  local k="$1" f="$2" out code
+  local k="$1" f="$2" out code lm
   get_err="" get_modified=""
+  if [[ $worker == 1 ]]; then
+    if ! code="$(curl -sS --proto "$worker_proto" --max-time 60 "${CURL_RETRY[@]}" -H @"$work/worker-auth" -D "$work/get.headers" \
+      -o "$f" -w '%{http_code}' "$worker_url/$k" 2>&1)"; then
+      get_err="cannot reach the renewal Worker: ${code//$'\n'/ }"
+      return 2
+    fi
+    case "$code" in
+      200)
+        lm="$(sed -n 's/^[Ll]ast-[Mm]odified: *//p' "$work/get.headers" | tr -d '\r' | tail -1)"
+        get_modified="$(date -d "$lm" +%s 2>/dev/null || true)"
+        return 0 ;;
+      404) rm -f "$f"; return 1 ;;
+      *) get_err="renewal Worker: HTTP $code $(worker_error "$f")"; rm -f "$f"; return 2 ;;
+    esac
+  fi
   if [[ $s3 == 1 ]]; then
     if out="$(aws --endpoint-url "$S3_ENDPOINT" s3api get-object --bucket "$OB_R2_BUCKET" --key "$k" "$f" \
       --query LastModified --output text 2>&1)"; then
@@ -199,11 +273,33 @@ sig_times() {
   grep -q '^\[GNUPG:\] REVKEYSIG ' <<<"$st" && return 0
   awk -v f="$fpr" '/^\[GNUPG:\] VALIDSIG / && $3 == f {print $5, $6; exit}' <<<"$st"
 }
-# put_signature KEY FILE: upload a repomd.xml.asc, then read back its checksum.
+# put_signature KEY FILE: upload a repomd.xml.asc, then read back its
+# checksum. $put_err says why when it fails.
+put_err=""
 put_signature() {
-  local k="$1" f="$2" sha got
+  local k="$1" f="$2" sha got code
+  put_err=""
   [[ "$k" =~ ${PIN_PATH_RE%\$}\.asc$ ]] || die "refusing to write $k: only repomd.xml.asc objects are renewed"
   sha="$(sha256sum "$f" | cut -d' ' -f1)"
+  if [[ $worker == 1 ]]; then
+    if ! code="$(curl -sS --proto "$worker_proto" --max-time 60 "${CURL_RETRY[@]}" -X PUT -H @"$work/worker-auth" \
+      -H 'Content-Type: application/pgp-signature' --data-binary @"$f" -o "$work/put.out" -w '%{http_code}' "$worker_url/$k" 2>&1)"; then
+      code="none"
+    fi
+    # Read back in every case: a retried PUT whose first try was written
+    # is refused as not newer, though the signature is in place.
+    if get "$k" "$work/readback.asc" && [[ "$(sha256sum "$work/readback.asc" | cut -d' ' -f1)" == "$sha" ]]; then
+      return 0
+    fi
+    if [[ "$code" == 200 ]]; then
+      put_err="the renewal Worker accepted it but the stored signature differs"
+    elif [[ "$code" == none ]]; then
+      put_err="cannot reach the renewal Worker"
+    else
+      put_err="the renewal Worker refused it (HTTP $code: $(worker_error "$work/put.out"))"
+    fi
+    return 1
+  fi
   aws --endpoint-url "$S3_ENDPOINT" s3api put-object --bucket "$OB_R2_BUCKET" --key "$k" --body "$f" \
     --content-type application/pgp-signature --cache-control "public, max-age=60" \
     --metadata "sha256=$sha" --content-md5 "$(openssl dgst -md5 -binary "$f" | base64)" >/dev/null ||
@@ -240,7 +336,7 @@ repair_new() {
   read -r c e < <(sig_times "$d/new/000.asc" "$d/check.xml"; echo) || true
   [[ "$c" =~ ^[0-9]+$ && "$e" =~ ^[1-9][0-9]*$ ]] && (( c <= now + 3600 && e > now + 3600 )) ||
     { repair_why="entry 000 of the new schedule is not a valid signature of the new repomd.xml"; return 1; }
-  put_signature "$path.asc" "$d/new/000.asc" || { repair_why="upload of entry 000 failed"; return 1; }
+  put_signature "$path.asc" "$d/new/000.asc" || { repair_why="upload of entry 000 failed${put_err:+: $put_err}"; return 1; }
   get "$path" "$d/check2.xml" && [[ "$(sha256sum "$d/check2.xml" | cut -d' ' -f1)" == "$new" ]] ||
     { repair_why="repomd.xml changed again"; return 1; }
   return 0
@@ -357,7 +453,7 @@ renew_one() {
           return
         fi
         if ! put_signature "$asc_key" "$best"; then
-          failed "$name: upload of repomd.xml.asc failed"
+          failed "$name: upload of repomd.xml.asc failed${put_err:+: $put_err}"
           return
         fi
         if [[ -n "${OB_RENEW_TEST_HOOK:-}" ]]; then bash -c "$OB_RENEW_TEST_HOOK" || die "OB_RENEW_TEST_HOOK failed"; fi

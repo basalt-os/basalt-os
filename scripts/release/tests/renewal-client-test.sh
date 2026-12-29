@@ -26,7 +26,15 @@
 #   8. assumption behind the design (docs/publishing.md, Metadata renewal):
 #      dnf trusts every key of a repository's gpgkey= list for packages too,
 #      so a package signed only by a key added there for the metadata
-#      installs with -y. If this ever stops being true, the check says so.
+#      installs with -y. If this ever stops being true, the check says so;
+#   9. the renewal Worker (obpkg/renew-worker): a local instance of its
+#      handler (test/local-server.js, in a Node container, bound to the
+#      fake bucket, the step 1 key embedded) and metadata-renew.sh in
+#      Worker mode without any bucket credential: the day 15 and day 22
+#      signatures are published through it and clients install; the Worker
+#      refuses a signature not valid yet, an older one, one by an unknown
+#      key, another object, another method and a wrong bearer secret, and
+#      the published signature stays as it was.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -34,15 +42,17 @@ rel="$here/.."
 root="$(cd "$here/../../.." && pwd)"
 : "${SIGN_PODMAN:=podman}"
 : "${FEDORA_RELEASE:=44}"
+: "${NODE_IMAGE:=docker.io/library/node:22-bookworm}"
 client_image="localhost/basalt-renewal-client:$FEDORA_RELEASE"
 for c in "$SIGN_PODMAN" aws gpg python3 rpmbuild curl; do command -v "$c" >/dev/null || { echo "renewal-client-test: $c not installed" >&2; exit 1; }; done
 
 tmp="$(mktemp -d)"
 shm="$(mktemp -d /dev/shm/renewal-client-test.XXXXXX)"
-pids=()
+pids=() worker_cid=""
 cleanup() {
   local p
   for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; wait "$p" 2>/dev/null || true; done
+  [[ -n "$worker_cid" ]] && $SIGN_PODMAN rm -f -t 2 "$worker_cid" >/dev/null 2>&1
   rm -rf "$tmp" "$shm"
 }
 trap cleanup EXIT
@@ -116,6 +126,8 @@ s3env=(OB_R2_BUCKET=testbucket OB_R2_ENDPOINT="$endpoint" OB_R2_ACCESS_KEY_ID_FI
 env "${s3env[@]}" "$rel/upload.sh" "$tmp/tree" >"$tmp/upload.log" 2>&1 && ok "upload.sh published the tree" || bad "upload.sh" "$(cat "$tmp/upload.log")"
 grep -qE ' basalt-tools/44/x86_64/repodata/repomd.xml  [0-9]+$' "$tmp/pins" && ok "upload.sh pinned the new repomd.xml with its revision" || bad "pins" "$(cat "$tmp/pins" 2>&1)"
 R="$tmp/s3/objects/basalt-tools/44/x86_64/repodata"
+# The published repodata as uploaded (entry 000 of the schedule), for step 9.
+cp -a "$R" "$tmp/repodata-day0"
 now="$(date +%s)"
 day=86400
 
@@ -231,6 +243,82 @@ if grep -q '^evil-1-1.noarch$' <<<"$out" && grep -q '^ran$' <<<"$out"; then
 else
   bad "dnf no longer trusts every gpgkey= key for packages: the design choice in docs/publishing.md can be revisited" "$out"
 fi
+
+# --- 9. The renewal Worker ----------------------------------------------------------------
+step "9. metadata-renew.sh through a local renewal Worker, no bucket credential"
+for f in repomd.xml repomd.xml.asc repomd.xml.schedule; do cp "$tmp/repodata-day0/$f" "$R/$f"; done
+rm -f "$tmp/s3/meta/basalt-tools/44/x86_64/repodata/repomd.xml.asc.json"
+touch -d '2 hours ago' "$R/repomd.xml"
+sub_a="$(awk '/^subkey: / {print $2}' "$tmp/tree/SIGNED-OK")"
+mkdir -p "$tmp/worker"
+cp -a "$root/obpkg/renew-worker/package.json" "$root/obpkg/renew-worker/package-lock.json" "$root/obpkg/renew-worker/src" "$root/obpkg/renew-worker/test" "$tmp/worker/"
+cp "$key_a" "$tmp/worker/key.asc"
+(umask 077 && head -c 32 /dev/urandom | base64 | tr -d '\n=' >"$shm/worker-token" && printf 'not-the-secret-0123456789abcdef0123456789\n' >"$shm/wrong-token")
+printf '%s\n' $((now + 15 * day)) >"$tmp/worker/clock"
+# The Worker's runtime dependency (OpenPGP.js) from its lockfile; files stay the caller's (rootless podman).
+$SIGN_PODMAN run --rm --userns keep-id --security-opt label=disable -v "$tmp/worker:/w" -w /w -e npm_config_cache=/tmp/npm-cache \
+  "$NODE_IMAGE" npm ci --omit=dev --ignore-scripts --no-audit --no-fund >"$tmp/npm.log" 2>&1 ||
+  { cat "$tmp/npm.log" >&2; exit 1; }
+cp "$shm/worker-token" "$tmp/worker/bearer"
+worker_cid="$($SIGN_PODMAN run -d --rm --network host --userns keep-id --security-opt label=disable -v "$tmp/worker:/w" -v "$tmp/s3:/state" -w /w \
+  "$NODE_IMAGE" node test/local-server.js /state /w/port /w/key.asc "$sub_a" /w/bearer /w/clock)"
+for _ in $(seq 200); do [[ -s "$tmp/worker/port" ]] && break; sleep 0.1; done
+[[ -s "$tmp/worker/port" ]] || { $SIGN_PODMAN logs "$worker_cid" >&2; exit 1; }
+rm -f "$tmp/worker/bearer"
+wurl="http://127.0.0.1:$(cat "$tmp/worker/port")"
+wenv=(OB_PUBLIC_URL="$public" OB_METADATA_PINS="$tmp/pins" OB_RELEASE_PUBKEY="$key_a" OB_SIGNING_SUBKEY="$sub_a"
+  OB_RENEW_KEY_FILE="$shm/renewal-secret.asc" OB_RENEW_WORKER_URL="$wurl" OB_RENEW_WORKER_TOKEN_FILE="$shm/worker-token")
+asc_sum() { sha256sum "$R/repomd.xml.asc" | cut -d' ' -f1; }
+: >"$tmp/s3/requests"
+: >"$tmp/s3/worker-requests"
+out="$(env "${wenv[@]}" OB_RENEW_NOW=$((now + 15 * day)) "$rel/metadata-renew.sh" 2>&1)" || true
+grep -q 'bucket access: the renewal Worker' <<<"$out" && grep -q 'published the signature of' <<<"$out" &&
+  ok "day 15: metadata-renew.sh published the due signature through the Worker" || bad "metadata-renew.sh in Worker mode" "$out"
+[[ ! -s "$tmp/s3/requests" ]] && ok "the S3 API was not used" || bad "the S3 API was used in Worker mode" "$(cat "$tmp/s3/requests")"
+[[ "$(grep -c '^PUT ' "$tmp/s3/worker-requests")" == 1 ]] && grep -q '^PUT basalt-tools/44/x86_64/repodata/repomd.xml.asc 200$' "$tmp/s3/worker-requests" &&
+  ok "one PUT, of repomd.xml.asc, accepted by the Worker" || bad "Worker requests" "$(cat "$tmp/s3/worker-requests")"
+grep -q '"Content-Type":"application/pgp-signature","Cache-Control":"public, max-age=60","x-amz-meta-sha256":"[0-9a-f]\{64\}"' "$tmp/s3/meta/basalt-tools/44/x86_64/repodata/repomd.xml.asc.json" &&
+  ok "written with the upload's content type and cache metadata" || bad "metadata" "$(cat "$tmp/s3/meta/basalt-tools/44/x86_64/repodata/repomd.xml.asc.json")"
+cmp -s "$R/repomd.xml.asc" "$tmp/s/002.asc" && ok "the published signature is entry 002 (day 14)" || bad "the Worker published another signature"
+out="$(install_a 15 "$key_a" 2>&1)" && grep -q 'Complete!' <<<"$out" && ok "day 15: the client installs" || bad "day 15 client after the Worker" "$out"
+
+step "9. what the Worker refuses"
+before_sum="$(asc_sum)"
+wput() { # wput FILE PATH [TOKEN_FILE] [METHOD]: HTTP status of a request to the Worker
+  curl -sS -o "$tmp/wput.out" -w '%{http_code}' -X "${4:-PUT}" -H @<(printf 'Authorization: Bearer %s\n' "$(cat "${3:-$shm/worker-token}")") \
+    --data-binary @"$1" "$wurl/$2"
+}
+p=basalt-tools/44/x86_64/repodata/repomd.xml.asc
+gpg -q --batch --yes --pinentry-mode loopback --passphrase "" --local-user unknown@example.invalid --default-sig-expire 14d --detach-sign --armor -o "$tmp/unknown.asc" "$R/repomd.xml" 2>/dev/null
+for c in "entry 003 (day 21) on day 15: 422 $tmp/s/003.asc $p" "entry 001, older than the published one: 409 $tmp/s/001.asc $p" \
+  "a signature by an unknown key: 422 $tmp/unknown.asc $p" "entry 003 as another object (repomd.xml): 404 $tmp/s/003.asc basalt-tools/44/x86_64/repodata/repomd.xml" \
+  "a path outside the repositories: 404 $tmp/s/003.asc keys/openbasalt-release-key.asc"; do
+  name="${c%%: *}" rest="${c#*: }"
+  read -r want file path <<<"$rest"
+  got="$(wput "$file" "$path")"
+  [[ "$got" == "$want" ]] && ok "Worker refuses $name (HTTP $got: $(sed -n 's/.*"error":"\([^"]*\)".*/\1/p' "$tmp/wput.out"))" || bad "Worker on $name: HTTP $got" "$(cat "$tmp/wput.out")"
+done
+got="$(wput "$tmp/s/003.asc" "$p" "$shm/worker-token" DELETE)"
+[[ "$got" == 405 ]] && ok "Worker refuses DELETE (HTTP 405)" || bad "Worker on DELETE: HTTP $got"
+got="$(wput "$tmp/s/003.asc" "$p" "$shm/wrong-token")"
+[[ "$got" == 401 ]] && ok "Worker refuses a wrong bearer secret (HTTP 401)" || bad "Worker on a wrong secret: HTTP $got"
+[[ "$(asc_sum)" == "$before_sum" ]] && ok "the published signature is unchanged after the refused requests" || bad "a refused request changed repomd.xml.asc"
+[[ -z "$(find "$tmp/s3/objects" -newer "$R/repomd.xml.asc" -type f)" ]] && ok "no other object was written" || bad "objects written: $(find "$tmp/s3/objects" -newer "$R/repomd.xml.asc" -type f)"
+(umask 077 && cp "$shm/wrong-token" "$shm/wrong-token-file")
+out="$(env "${wenv[@]}" OB_RENEW_WORKER_TOKEN_FILE="$shm/wrong-token-file" OB_RENEW_NOW=$((now + 15 * day)) "$rel/metadata-renew.sh" 2>&1)" &&
+  bad "metadata-renew.sh with a wrong bearer secret succeeded" "$out" ||
+  { grep -q 'HTTP 401 unauthorized' <<<"$out" && ok "metadata-renew.sh with a wrong bearer secret fails and says so" || bad "wrong secret message" "$out"; }
+out="$(env "${wenv[@]}" OB_RENEW_NOW=$((now + 15 * day)) "$rel/metadata-renew.sh" 2>&1)" &&
+  ! grep -q 'published the signature of' <<<"$out" && ok "day 15 again: nothing newer to publish" || bad "second day 15 run" "$out"
+
+step "9. day 22 through the Worker"
+printf '%s\n' $((now + 22 * day)) >"$tmp/worker/clock"
+out="$(env "${wenv[@]}" OB_RENEW_NOW=$((now + 22 * day)) "$rel/metadata-renew.sh" 2>&1)" || true
+grep -q 'published the signature of' <<<"$out" && cmp -s "$R/repomd.xml.asc" "$tmp/s/003.asc" &&
+  ok "day 22: entry 003 published through the Worker" || bad "day 22 renewal" "$out"
+out="$(install_a 22 "$key_a" 2>&1)" && grep -q 'Complete!' <<<"$out" && ok "day 22: the client installs" || bad "day 22 client" "$out"
+out="$(install_a 37 "$key_a" 2>&1)" && bad "day 37: an expired signature accepted" "$out" || ok "day 37 without a renewal: refused again"
+$SIGN_PODMAN rm -f -t 2 "$worker_cid" >/dev/null 2>&1 && worker_cid=""
 
 printf '\nrenewal-client-test: %d passed, %d failed\n' "$pass" "$fails"
 [[ $fails == 0 ]]

@@ -7,11 +7,16 @@
 # each valid from its own creation time; this workflow never holds that
 # key. It can only publish a signature that already exists, for a
 # repomd.xml pinned in obpkg/metadata-pins, once its time has come. It
-# holds the secret part of the renewal key (to decrypt the schedules) and a
-# token that writes to the obpkg bucket: secrets of the obpkg-renew
-# environment of this repository, which only the main branch may use.
-# Without them it only reports how long each published signature stays
-# valid. A failed run is the reminder to sign again (renew-sign.sh).
+# holds the secret part of the renewal key (to decrypt the schedules) and
+# the bearer secret of the renewal Worker (obpkg/renew-worker), which
+# writes nothing but a repomd.xml.asc that the release key made over the
+# stored repomd.xml, valid now and newer than the stored one. Secrets of
+# the obpkg-renew environment of this repository, which only the main
+# branch may use; the Worker's URL is a variable of that environment.
+# Without the Worker it falls back to a bucket token (OB_R2_RENEW_*), which
+# can write any object of the bucket; without either it only reports how
+# long each published signature stays valid. A failed run is the reminder
+# to sign again (renew-sign.sh).
 # No pull_request trigger: nothing from a pull request runs here.
 # GitHub creates the environment, unprotected, if this runs before the
 # setup (docs/metadata-renewal-setup.md); the job then fails without using
@@ -47,6 +52,8 @@ jobs:
       - name: Publish the signatures that are due
         env:
           RENEW_KEY: ${{ secrets.OB_RENEW_KEY }}
+          WORKER_URL: ${{ vars.OB_RENEW_WORKER_URL }}
+          WORKER_TOKEN: ${{ secrets.OB_RENEW_WORKER_TOKEN }}
           R2_ACCESS_KEY_ID: ${{ secrets.OB_R2_RENEW_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.OB_R2_RENEW_SECRET_ACCESS_KEY }}
           R2_ENDPOINT: ${{ secrets.OB_R2_ENDPOINT }}
@@ -71,13 +78,24 @@ jobs:
           if [ "$policy" != main-only ]; then
             # Still report how long each repository stays valid, then fail.
             echo "::error title=Repository metadata renewal::the obpkg-renew environment does not allow main only (policy: $policy): protect it (docs/metadata-renewal-setup.md, step 1); no secret was used, report only"
-            unset RENEW_KEY R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_ENDPOINT
+            unset RENEW_KEY WORKER_TOKEN R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_ENDPOINT
             scripts/release/metadata-renew.sh || true
             exit 1
           fi
           d="$(mktemp -d /dev/shm/metadata-renew.XXXXXX)"
           trap 'find "$d" -type f -exec shred -u {} + 2>/dev/null; rm -rf "$d"' EXIT
-          if [ -n "${RENEW_KEY:-}" ] && [ -n "${R2_ACCESS_KEY_ID:-}" ] && [ -n "${R2_SECRET_ACCESS_KEY:-}" ] && [ -n "${R2_ENDPOINT:-}" ]; then
+          if [ -n "${RENEW_KEY:-}" ] && [ -n "${WORKER_URL:-}" ] && [ -n "${WORKER_TOKEN:-}" ]; then
+            # The renewal Worker: the recommended way; no bucket token is used.
+            printf '%s\n' "$RENEW_KEY" >"$d/renew-key.asc"
+            printf '%s\n' "$WORKER_TOKEN" >"$d/worker-token"
+            export OB_RENEW_UPLOAD=worker OB_RENEW_WORKER_URL="$WORKER_URL"
+            export OB_RENEW_KEY_FILE="$d/renew-key.asc" OB_RENEW_WORKER_TOKEN_FILE="$d/worker-token"
+            if [ -n "${R2_ACCESS_KEY_ID:-}" ] || [ -n "${R2_SECRET_ACCESS_KEY:-}" ]; then
+              echo "::notice title=Repository metadata renewal::the bucket token secrets (OB_R2_RENEW_*) are still set but not used: delete them and the token (docs/metadata-renewal-setup.md)"
+            fi
+          elif [ -n "${RENEW_KEY:-}" ] && [ -n "${R2_ACCESS_KEY_ID:-}" ] && [ -n "${R2_SECRET_ACCESS_KEY:-}" ] && [ -n "${R2_ENDPOINT:-}" ]; then
+            echo "::warning title=Repository metadata renewal::renewing with the bucket token, which can write any object of the bucket; the renewal Worker is the narrower way (docs/metadata-renewal-setup.md)"
+            export OB_RENEW_UPLOAD=s3
             printf '%s\n' "$RENEW_KEY" >"$d/renew-key.asc"
             printf '%s\n' "$R2_ACCESS_KEY_ID" >"$d/access-key-id"
             printf '%s\n' "$R2_SECRET_ACCESS_KEY" >"$d/secret-access-key"
@@ -87,5 +105,5 @@ jobs:
           else
             echo "::warning title=Repository metadata renewal::the obpkg-renew environment secrets are not set: report only, nothing renewed"
           fi
-          unset RENEW_KEY R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_ENDPOINT
+          unset RENEW_KEY WORKER_TOKEN R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_ENDPOINT
           scripts/release/metadata-renew.sh

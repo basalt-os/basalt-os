@@ -12,6 +12,10 @@
 #   published signature that clients refuse (from another key, or created
 #   in the future), goes on with the other repositories when one cannot be
 #   read, and reports when the schedule runs out;
+# - metadata-renew.sh's options for the renewal Worker (an https URL, a
+#   0600 bearer secret file, no test clock against a real Worker); the
+#   Worker itself is tested in obpkg/renew-worker and, with dnf clients, by
+#   renewal-client-test.sh;
 # - renew-sign.sh and pin-published.sh refuse a repomd.xml older than the
 #   pinned one;
 # - metadata-expiry.sh: a signature created in the future fails; a
@@ -372,6 +376,26 @@ has "dry run (key, no bucket) plans a signature" "plan basalt-tools/44/x86_64: w
 rc=0
 OB_R2_BUCKET=obpkg OB_RENEW_NOW=1 OB_METADATA_PINS="$tmp/pins" "$rel/metadata-renew.sh" >/dev/null 2>&1 || rc=$?
 eq "OB_RENEW_NOW is refused for the obpkg bucket" 1 "$rc"
+# The Worker mode's options (renewal-client-test.sh runs it against a local Worker).
+(umask 077 && printf 'renew-worker-test-secret-0123456789abcdef\n' >"$tmp/worker-token" && printf 'short\n' >"$tmp/worker-short")
+cp "$tmp/worker-token" "$tmp/worker-token-open" && chmod 644 "$tmp/worker-token-open"
+wcase() { # wcase NAME PATTERN VAR=VALUE...: metadata-renew.sh must fail and print PATTERN
+  local name="$1" pat="$2"; shift 2
+  rc=0
+  out="$(env OB_PUBLIC_URL="$public" OB_METADATA_PINS="$tmp/pins" OB_RELEASE_PUBKEY="$tmp/release.asc" OB_SIGNING_SUBKEY="$fpr" \
+    OB_RENEW_KEY_FILE="$shm/renewal-secret.asc" "$@" "$rel/metadata-renew.sh" 2>&1)" || rc=$?
+  eq "$name: refused" 1 "$rc"
+  has "$name: says why" "$pat" "$out"
+}
+wcase "OB_RENEW_UPLOAD=worker without a URL" "needs OB_RENEW_WORKER_URL" OB_RENEW_UPLOAD=worker
+wcase "OB_RENEW_UPLOAD with another value" "must be auto, worker or s3" OB_RENEW_UPLOAD=token
+wcase "a plain http Worker URL that is not 127.0.0.1" "must be https" OB_RENEW_WORKER_URL=http://renew.example.invalid OB_RENEW_WORKER_TOKEN_FILE="$tmp/worker-token"
+wcase "a Worker URL with a path" "must be https" OB_RENEW_WORKER_URL=https://renew.example.invalid/x OB_RENEW_WORKER_TOKEN_FILE="$tmp/worker-token"
+wcase "the Worker without a token file" "set OB_RENEW_WORKER_TOKEN_FILE" OB_RENEW_WORKER_URL=https://renew.example.invalid
+wcase "a token file readable by others" "must be mode 0600" OB_RENEW_WORKER_URL=https://renew.example.invalid OB_RENEW_WORKER_TOKEN_FILE="$tmp/worker-token-open"
+wcase "a short token" "32 or more characters" OB_RENEW_WORKER_URL=https://renew.example.invalid OB_RENEW_WORKER_TOKEN_FILE="$tmp/worker-short"
+wcase "OB_RENEW_NOW with an https Worker" "OB_RENEW_NOW is for tests" OB_RENEW_WORKER_URL=https://renew.example.invalid OB_RENEW_WORKER_TOKEN_FILE="$tmp/worker-token" OB_RENEW_NOW=1 OB_R2_BUCKET=testbucket
+wcase "OB_RENEW_TEST_HOOK with an https Worker" "OB_RENEW_TEST_HOOK is for tests" OB_RENEW_WORKER_URL=https://renew.example.invalid OB_RENEW_WORKER_TOKEN_FILE="$tmp/worker-token" OB_RENEW_TEST_HOOK=true OB_R2_BUCKET=testbucket
 
 # --- 13. renew-sign.sh and pin-published.sh refuse an older repomd.xml ----------------
 older_setup() {
