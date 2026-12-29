@@ -20,6 +20,8 @@
 #   iso/testing/<version>/   alpha, beta and release candidate images
 #   iso/<version>/           an official release
 # with the images (hard links when IN_DIR is on the same file system),
+# their provenance files (<image>.provenance, from build-live.sh; each must
+# match its image and name the signed repositories it was built from),
 # SHA256SUMS over them and SHA256SUMS.asc, a detached ASCII armored
 # signature made with exactly the releases subkey (OB_ISO_SIGNING_SUBKEY,
 # 2F99675812FB851DCF037753FF36A935DF30DC8F, forced with gpg's "!" suffix).
@@ -104,6 +106,26 @@ if [[ -f "$in/SHA256SUMS" ]]; then
     [[ "$(sha256sum "$in/$f" | cut -d' ' -f1)" == "$want" ]] || die "$f does not match $in/SHA256SUMS"
   done
 fi
+# Provenance (build-live.sh writes <image>.provenance next to the image):
+# it must describe this very image, built from signed trees. upload.sh
+# checks its repomd.xml lines against obpkg.org before it publishes.
+for f in "${images[@]}"; do
+  p="$in/${f%.iso}.provenance"
+  [[ -f "$p" ]] || die "${f%.iso}.provenance missing next to $f: build the image with packages/basalt-installer/live/build-live.sh"
+  [[ "$(awk '$1 == "image:" {print $2}' "$p")" == "$f" ]] || die "${f%.iso}.provenance names another image"
+  [[ "$(awk '$1 == "image-sha256:" {print $2}' "$p")" == "$(sha256sum "$in/$f" | cut -d' ' -f1)" ]] ||
+    die "${f%.iso}.provenance does not match $f (rebuilt or changed after the build)"
+  grep -qE '^repomd: [a-z-]+/[0-9]+/[a-z0-9_]+/repodata/repomd\.xml [0-9a-f]{64}$' "$p" ||
+    die "${f%.iso}.provenance names no repository the image was built from"
+  src="$(awk '$1 == "source:" {print $2}' "$p")"
+  case "$src" in
+    obpkg | staging) ;;
+    *) [[ "$mode" == --test-key ]] || die "$f was built from a ${src:-unknown} repository; a published image comes from obpkg or a signed staging tree" ;;
+  esac
+  if [[ "$(awk '$1 == "staging-mode:" {print $2}' "$p")" == test-key && "$mode" != --test-key ]]; then
+    die "$f was built from a staging tree signed with a throwaway test key; it is never published"
+  fi
+done
 case "$version" in
   *-alpha.* | *-beta.* | *-rc.*) dest="iso/testing/$version" ;;
   *) dest="iso/$version" ;;
@@ -115,6 +137,7 @@ mkdir -p "$out/$dest"
 out="$(cd "$out" && pwd)"
 for f in "${images[@]}"; do
   ln "$in/$f" "$out/$dest/$f" 2>/dev/null || cp -p "$in/$f" "$out/$dest/$f"
+  cp -p "$in/${f%.iso}.provenance" "$out/$dest/${f%.iso}.provenance"
 done
 (cd "$out/$dest" && printf '%s\n' "${images[@]}" | xargs -d '\n' sha256sum >SHA256SUMS)
 log "SHA256SUMS for ${#images[@]} image(s) of $version in $dest"

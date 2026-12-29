@@ -39,6 +39,13 @@
 # 30 days); the other files under dists/ are metadata (max-age=60).
 #
 # Images (repo: iso): a published release directory is never changed.
+# Before an upload to the obpkg bucket the release is verified with the
+# release key and the releases subkey (verify-iso.sh), and each image's
+# provenance file must name the repomd.xml files https://obpkg.org serves
+# now (the packages first, then the image). Every object of an image
+# release is created only if it does not exist (If-None-Match: *).
+# An image goes in one PUT: an ISO must stay under the single PUT limit
+# (about 5 GiB).
 # The images go first (Cache-Control public, max-age=2592000, immutable),
 # then SHA256SUMS.asc and SHA256SUMS last (max-age=60), so the sums are
 # never served before what they list. Any file of the release already in
@@ -116,6 +123,11 @@ if [[ "$repo" == iso ]]; then
   plan=()
   mapfile -t plan < <(cd "$tree" && find "$rel" -maxdepth 1 -type f -name '*.iso' | LC_ALL=C sort)
   [[ ${#plan[@]} -gt 0 ]] || die "no images in $tree/$rel"
+  images=("${plan[@]}")
+  for k in "${images[@]}"; do
+    [[ -f "$tree/${k%.iso}.provenance" ]] || die "${k%.iso}.provenance missing: sign the images with scripts/release/sign-iso.sh"
+    plan+=("${k%.iso}.provenance")
+  done
   plan+=("$rel/SHA256SUMS.asc" "$rel/SHA256SUMS")
   [[ ${#plan[@]} -eq $(cd "$tree" && find iso -type f | wc -l) ]] || die "unexpected files in $tree/$rel"
 elif [[ "$repo" == renewal ]]; then
@@ -151,6 +163,7 @@ fi
 
 content_type() {
   case "$1" in
+    iso/*.provenance) echo "text/plain; charset=utf-8" ;;
     *.rpm) echo application/x-rpm ;;
     *.iso) echo application/x-iso9660-image ;;
     iso/*/SHA256SUMS) echo "text/plain; charset=utf-8" ;;
@@ -179,12 +192,55 @@ is_metadata() {
 }
 cache_control() {
   case "$1" in
-    iso/*/SHA256SUMS | iso/*/SHA256SUMS.asc) echo "public, max-age=60" ;;
+    iso/*/SHA256SUMS | iso/*/SHA256SUMS.asc | iso/*.provenance) echo "public, max-age=60" ;;
     */by-hash/*) echo "public, max-age=2592000, immutable" ;;
     */repomd.xml | */repomd.xml.asc | */repomd.xml.schedule | apt/dists/*) echo "public, max-age=60" ;;
     *) echo "public, max-age=2592000, immutable" ;;
   esac
 }
+
+# 2b. Images: before anything goes to the obpkg bucket (or with
+# OB_ISO_PUBLISH_CHECKS=1, for tests against another bucket), check the
+# release as a person would (verify-iso.sh: SHA256SUMS signed by the
+# releases subkey of the release key, every image listed) instead of
+# trusting the mode: line of SIGNED-OK, and check that obpkg.org serves
+# exactly the repomd.xml of every repository each image was built from
+# (its provenance file): an image is published after its packages, never
+# before, and never with packages other than the published ones.
+RELEASES_SUBKEY=2F99675812FB851DCF037753FF36A935DF30DC8F
+RELEASE_PRIMARY=3601734842BD4E482D19DE4AE4EED5ECA395B302
+if [[ "$repo" == iso ]] && [[ "$OB_R2_BUCKET" == obpkg || "${OB_ISO_PUBLISH_CHECKS:-0}" == 1 ]]; then
+  if [[ "$OB_R2_BUCKET" == obpkg ]]; then
+    for var in OB_ISO_RELEASE_PUBKEY OB_ISO_SIGNING_SUBKEY OB_ISO_RELEASE_PRIMARY; do
+      [[ -z "${!var:-}" ]] || die "$var is for tests against another bucket; the obpkg bucket is checked with the release key only"
+    done
+    [[ "$OB_PUBLIC_URL" == https://obpkg.org ]] || die "the obpkg bucket is checked against https://obpkg.org, not $OB_PUBLIC_URL"
+  fi
+  OB_RELEASE_PUBKEY="${OB_ISO_RELEASE_PUBKEY:-$REPO_ROOT/packages/basalt-release/RPM-GPG-KEY-basalt}" \
+    OB_ISO_SIGNING_SUBKEY="${OB_ISO_SIGNING_SUBKEY:-$RELEASES_SUBKEY}" OB_RELEASE_PRIMARY="${OB_ISO_RELEASE_PRIMARY:-$RELEASE_PRIMARY}" \
+    "$REPO_ROOT/scripts/release/verify-iso.sh" "$tree/$rel" ||
+    die "$rel does not verify with the release key and the releases subkey; nothing was sent"
+  url_proto='=https'
+  [[ "$OB_R2_BUCKET" != obpkg && "$OB_PUBLIC_URL" == http://* ]] && url_proto='=http,https'
+  for k in "${images[@]}"; do
+    p="$tree/${k%.iso}.provenance"
+    [[ "$(awk '$1 == "image-sha256:" {print $2}' "$p")" == "$(sha256sum "$tree/$k" | cut -d' ' -f1)" ]] ||
+      die "${k%.iso}.provenance does not match $k"
+    src="$(awk '$1 == "source:" {print $2}' "$p")"
+    [[ "$src" == obpkg || "$src" == staging ]] || die "$k was built from a ${src:-unknown} repository; it is never published"
+    n=0
+    while read -r _ path sum; do
+      [[ "$path" =~ ^[a-z-]+/[0-9]+/[a-z0-9_]+/repodata/repomd\.xml$ ]] || die "${k%.iso}.provenance: unexpected repository $path"
+      got="$(curl -fsSL --proto "$url_proto" --max-time 60 --retry 3 --retry-delay 2 -H 'Cache-Control: no-cache' "$OB_PUBLIC_URL/$path?v=$(date +%s)" | sha256sum | cut -d' ' -f1)" ||
+        die "cannot fetch $OB_PUBLIC_URL/$path to compare it with the provenance of $k"
+      [[ "$got" == "$sum" ]] ||
+        die "$k was built from another ${path%/repodata/repomd.xml} than $OB_PUBLIC_URL serves (repomd.xml $sum, published $got): publish its packages first (docs/publishing.md, Order of a release), or rebuild the image with LIVE_SOURCE=obpkg; nothing was sent"
+      n=$((n + 1))
+    done < <(grep '^repomd: ' "$p")
+    [[ $n -gt 0 ]] || die "${k%.iso}.provenance names no repository"
+    log "$k: built from the repositories $OB_PUBLIC_URL serves ($n repomd.xml, source $src)"
+  done
+fi
 
 if [[ $dry == 1 ]]; then
   log "dry run: ${#plan[@]} objects to s3://$OB_R2_BUCKET/ (signed: $mode)"
@@ -291,7 +347,7 @@ for k in "${plan[@]}"; do
     # Never replaced either, but sent after the images (new_object below).
     if [[ -n "${remote_etag[$k]+x}" ]]; then
       same_object "$k" "${remote_etag[$k]}" "${remote_size[$k]}" ||
-        die "$k is already published with different content; a published release is never changed"
+        die "$k is already published with different content; a published release is never changed (if an upload of this same OUT_DIR was interrupted, run it again with the same OUT_DIR)"
       log "already published, identical: $k"
     else
       last+=("$k")
@@ -302,7 +358,7 @@ for k in "${plan[@]}"; do
     if same_object "$k" "${remote_etag[$k]}" "${remote_size[$k]}"; then
       log "already published, identical: $k"
     else
-      die "$k is already published with different content; a published file is never replaced"
+      die "$k is already published with different content; a published file is never replaced$([[ "$repo" == iso ]] && echo " (if an upload of this same OUT_DIR was interrupted, run it again with the same OUT_DIR)")"
     fi
   else
     immutable+=("$k")
@@ -312,8 +368,11 @@ done
 # put_object KEY: one single-part upload, checked by the server against
 # Content-MD5, with the SHA-256 of the content as object metadata.
 put_object() {
-  local k="$1"
-  s3api put-object --bucket "$OB_R2_BUCKET" --key "$k" --body "$tree/$k" \
+  local k="$1" cond=()
+  # Image releases are create only (If-None-Match: *): two uploads of the
+  # same release cannot overwrite each other's objects.
+  [[ "$repo" == iso ]] && cond=(--if-none-match '*')
+  s3api put-object --bucket "$OB_R2_BUCKET" --key "$k" --body "$tree/$k" "${cond[@]}" \
     --content-type "$(content_type "$k")" --cache-control "$(cache_control "$k")" \
     --metadata "sha256=$(sha256sum "$tree/$k" | cut -d' ' -f1)" \
     --content-md5 "$(openssl dgst -md5 -binary "$tree/$k" | base64)" >/dev/null
@@ -330,12 +389,22 @@ new_object() {
       log "already published, identical: $k"
       return 0
     fi
-    printf 'error: %s is already published with different content; a published file is never replaced\n' "$k" >&2
+    printf 'error: %s is already published with different content; a published file is never replaced%s\n' "$k" \
+      "$([[ "$repo" == iso ]] && echo " (if an upload of this same OUT_DIR was interrupted, run it again with the same OUT_DIR)")" >&2
     return 1
   fi
   err="$(cat "$ef")"
   [[ "$err" == *"(404)"* || "$err" == *"Not Found"* ]] || { printf 'error: cannot check %s: %s\n' "$k" "$err" >&2; return 1; }
-  put_object "$k" || { printf 'error: upload of %s failed\n' "$k" >&2; return 1; }
+  if ! put_object "$k" 2>"$ef"; then
+    err="$(cat "$ef")"
+    if [[ "$err" == *PreconditionFailed* || "$err" == *"(412)"* ]]; then
+      # Another upload created it between the HEAD and this PUT: never replaced.
+      printf 'error: %s was created by another upload meanwhile; nothing replaced. Run the upload again with the same OUT_DIR: identical files are skipped\n' "$k" >&2
+      return 1
+    fi
+    printf 'error: upload of %s failed: %s\n' "$k" "$err" >&2
+    return 1
+  fi
   log "uploaded $k"
 }
 

@@ -11,7 +11,10 @@
 # skipped. URL: SHA256SUMS and its signature are fetched and checked; with
 # IMAGE (a file name from SHA256SUMS) that image is downloaded too, into
 # the current directory, and checked. Without IMAGE only the signature of
-# the published sums is checked (no large download).
+# the published sums is checked (no large download). When the directory
+# (or the last part of URL) is named after a release version, such as
+# 44.0-alpha.1, every image in SHA256SUMS must carry that version; a
+# directory with another name is not checked for it.
 #
 # Key: OB_RELEASE_PUBKEY (default the release key next to this script,
 # packages/basalt-release/RPM-GPG-KEY-basalt) or, outside a checkout, the
@@ -80,6 +83,15 @@ grep -qE '^\[GNUPG:\] (REVKEYSIG|EXPKEYSIG|KEYREVOKED)' <<<"$st" && die "SHA256S
 log "SHA256SUMS: good signature by the releases subkey $fpr"
 # Every line is "<sha256>  <image name>" (no paths).
 grep -vqE '^[0-9a-f]{64}  basalt-os-[A-Za-z0-9._-]+\.iso$' "$dir/SHA256SUMS" && die "SHA256SUMS: unexpected lines"
+# A release directory is named after its version (iso/testing/44.0-alpha.1,
+# iso/44.0): every image listed must carry that version, so the signed
+# sums of one release cannot be served as another's.
+case "$src" in https://* | http://*) dirname="${src%/}"; dirname="${dirname##*/}" ;; *) dirname="$(basename "$dir")" ;; esac
+if [[ "$dirname" =~ ^[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[1-9][0-9]*)?$ ]]; then
+  awk '{print $2}' "$dir/SHA256SUMS" | grep -qvE "^basalt-os-${dirname//./\\.}-(server|desktop)-[a-z0-9_]+(-[a-z0-9]+)?\.iso$" &&
+    die "SHA256SUMS lists an image of another version than the directory $dirname"
+  log "every image in SHA256SUMS is of version $dirname"
+fi
 
 case "$src" in
   https://* | http://*)

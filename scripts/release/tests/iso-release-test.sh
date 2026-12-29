@@ -82,11 +82,26 @@ keyfiles() {
   cp "$shm/$n.pass" "$shm/pass"
   chmod 600 "$shm/key.asc" "$shm/pass"
 }
-images() { # images DIR NAME...: small fake images
+# The repomd.xml "obpkg.org" serves in these tests (an HTTP server on
+# $tmp/pub in the upload part) and the provenance build-live.sh would
+# write for an image built from it.
+mkdir -p "$tmp/pub/basalt/44/x86_64/repodata"
+echo "<repomd published/>" >"$tmp/pub/basalt/44/x86_64/repodata/repomd.xml"
+pubsum="$(sha256sum "$tmp/pub/basalt/44/x86_64/repodata/repomd.xml" | cut -d' ' -f1)"
+provenance() { # provenance DIR IMAGE: <image>.provenance (PROV_SOURCE, PROV_MODE, PROV_SUM)
+  {
+    echo "image: $2"
+    echo "image-sha256: $(sha256sum "$1/$2" | cut -d' ' -f1)"
+    echo "source: ${PROV_SOURCE:-staging}"
+    echo "staging-mode: ${PROV_MODE:-op}"
+    echo "repomd: basalt/44/x86_64/repodata/repomd.xml ${PROV_SUM:-$pubsum}"
+  } >"$1/${2%.iso}.provenance"
+}
+images() { # images DIR NAME...: small fake images, each with its provenance
   local d="$1"
   shift
   rm -rf "$d" && mkdir -p "$d"
-  for f in "$@"; do head -c 4096 /dev/urandom >"$d/$f"; done
+  for f in "$@"; do head -c 4096 /dev/urandom >"$d/$f"; provenance "$d" "$f"; done
 }
 sign_run() { # sign_run MODE IN OUT [ENV...]
   local mode="$1" in="$2" o="$3"
@@ -114,12 +129,12 @@ keyfiles rel
 sign_run --key-file "$tmp/live" "$tmp/out1"
 eq "sign exits 0" 0 "$rc"; [[ $rc == 0 ]] || printf '%s\n' "$out" >&2
 d="$tmp/out1/iso/testing/44.0-alpha.1"
-eq "alpha goes to iso/testing/<version>" "SHA256SUMS SHA256SUMS.asc $alpha $server" "$(cd "$d" 2>/dev/null && LC_ALL=C ls | tr '\n' ' ' | sed 's/ $//')"
+eq "alpha goes to iso/testing/<version>, provenance along" "SHA256SUMS SHA256SUMS.asc $alpha ${alpha%.iso}.provenance $server ${server%.iso}.provenance" "$(cd "$d" 2>/dev/null && LC_ALL=C ls | tr '\n' ' ' | sed 's/ $//')"
 eq "SHA256SUMS lists both images" 2 "$(grep -cE '^[0-9a-f]{64}  basalt-os-' "$d/SHA256SUMS" 2>/dev/null || echo 0)"
 eq "the key files are shredded" "no no" "$([[ -e "$shm/key.asc" ]] && echo yes || echo no) $([[ -e "$shm/pass" ]] && echo yes || echo no)"
 has "SIGNED-OK names the release directory" "path: iso/testing/44.0-alpha.1" "$(cat "$tmp/out1/SIGNED-OK" 2>/dev/null)"
 has "SIGNED-OK marks a test run" "mode: test-run" "$(cat "$tmp/out1/SIGNED-OK" 2>/dev/null)"
-eq "SIGNED-OK lists every file" 4 "$(grep -cE '^[0-9a-f]{64}  iso/' "$tmp/out1/SIGNED-OK" 2>/dev/null || echo 0)"
+eq "SIGNED-OK lists every file" 6 "$(grep -cE '^[0-9a-f]{64}  iso/' "$tmp/out1/SIGNED-OK" 2>/dev/null || echo 0)"
 st="$(GNUPGHOME="$tmp/gnupg-rel" gpg --batch --status-fd 1 --verify "$d/SHA256SUMS.asc" "$d/SHA256SUMS" 2>/dev/null || true)"
 has "signed by exactly the releases-like subkey" "VALIDSIG $(cat "$tmp/rel.sub2") " "$st"
 has "the signature does not expire" "VALIDSIG $(cat "$tmp/rel.sub2") $(date -u +%F)" "$st"
@@ -193,6 +208,38 @@ sign_run --key-file "$tmp/final" "$tmp/out-final"
 eq "a final release goes to iso/<version>" 0 "$rc"
 eq "final layout" yes "$([[ -f "$tmp/out-final/iso/44.0/SHA256SUMS.asc" ]] && echo yes || echo no)"
 
+# Provenance: build-live.sh's record of what the image was built from.
+images "$tmp/np" "$alpha"
+rm "$tmp/np/${alpha%.iso}.provenance"
+keyfiles rel
+sign_run --key-file "$tmp/np" "$tmp/out-np"
+eq "an image without provenance: refused" 1 "$rc"
+has "names the provenance" "provenance missing" "$out"
+images "$tmp/pm" "$alpha"
+printf 'x' >>"$tmp/pm/$alpha"
+keyfiles rel
+sign_run --key-file "$tmp/pm" "$tmp/out-pm"
+eq "provenance of another build of the image: refused" 1 "$rc"
+has "says it does not match" "does not match" "$out"
+PROV_SOURCE=local images "$tmp/pl" "$alpha"
+keyfiles rel
+sign_run --key-file "$tmp/pl" "$tmp/out-pl"
+eq "an image built from a local repository: refused" 1 "$rc"
+PROV_MODE=test-key images "$tmp/pt" "$alpha"
+keyfiles rel
+sign_run --key-file "$tmp/pt" "$tmp/out-pt"
+eq "an image built from a test-key staging tree: refused" 1 "$rc"
+has "says test key" "throwaway test key" "$out"
+
+# A release directory carries its version in every image name.
+cp -r "$d" "$tmp/44.0-alpha.2"
+verify_run "$tmp/44.0-alpha.2"
+eq "verify: sums of another version's directory fail" 1 "$rc"
+has "verify names the version" "another version than the directory 44.0-alpha.2" "$out"
+cp -r "$d" "$tmp/download"
+verify_run "$tmp/download"
+eq "verify: a directory not named after a version is not held to it" 0 "$rc"
+
 # --- 4. --test-key: suffixed test variants are fine, the public key is kept --------------
 images "$tmp/tk" basalt-os-44.0-alpha.1-desktop-x86_64-testkey.iso
 sign_run --test-key "$tmp/tk" "$tmp/out-tk"
@@ -222,9 +269,13 @@ else
   up "$tmp/out1"
   eq "upload exits 0" 0 "$rc"; [[ $rc == 0 ]] || printf '%s\n' "$out" >&2
   rel=iso/testing/44.0-alpha.1
-  # The two images go in parallel (any order), then the signature, then the sums.
-  eq "upload: the images first" "PUT $rel/$alpha|PUT $rel/$server" "$(grep '^PUT ' "$tmp/s3/requests" | head -2 | LC_ALL=C sort | paste -sd'|')"
-  eq "upload: then the signature, the sums last" "PUT $rel/SHA256SUMS.asc|PUT $rel/SHA256SUMS" "$(grep '^PUT ' "$tmp/s3/requests" | tail -2 | paste -sd'|')"
+  # The images and their provenance go in parallel (any order), then the
+  # signature, then the sums; every object is created only (If-None-Match).
+  c=" if-none-match"
+  eq "upload: the images and provenance first" "PUT $rel/$alpha$c|PUT $rel/${alpha%.iso}.provenance$c|PUT $rel/$server$c|PUT $rel/${server%.iso}.provenance$c" \
+    "$(grep '^PUT ' "$tmp/s3/requests" | head -4 | LC_ALL=C sort | paste -sd'|')"
+  eq "upload: then the signature, the sums last" "PUT $rel/SHA256SUMS.asc$c|PUT $rel/SHA256SUMS$c" "$(grep '^PUT ' "$tmp/s3/requests" | tail -2 | paste -sd'|')"
+  eq "upload: every PUT is create-only" "$(grep -c '^PUT ' "$tmp/s3/requests")" "$(grep -c '^PUT .* if-none-match$' "$tmp/s3/requests")"
   meta() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["headers"].get(sys.argv[2], ""))' "$tmp/s3/meta/$1.json" "$2"; }
   eq "image cache" "public, max-age=2592000, immutable" "$(meta "$rel/$alpha" Cache-Control)"
   eq "image type" "application/x-iso9660-image" "$(meta "$rel/$alpha" Content-Type)"
@@ -249,7 +300,18 @@ else
   : >"$tmp/s3/requests"
   up "$tmp/out1"
   eq "an interrupted upload completes" 0 "$rc"
-  eq "only the missing sums are sent" "PUT $rel/SHA256SUMS" "$(grep '^PUT ' "$tmp/s3/requests" | paste -sd'|')"
+  eq "only the missing sums are sent" "PUT $rel/SHA256SUMS$c" "$(grep '^PUT ' "$tmp/s3/requests" | paste -sd'|')"
+  has "the refusal says to rerun the same OUT_DIR" "same OUT_DIR" "$(up "$tmp/out2"; echo "$out")"
+  # Another upload created an object after this one looked (hidden from
+  # LIST and HEAD): the create-only PUT fails, nothing is replaced.
+  mkdir -p "$tmp/s3/objects/iso/44.0" "$tmp/s3/hidden/iso/44.0"
+  echo "another upload" >"$tmp/s3/objects/iso/44.0/SHA256SUMS"
+  touch "$tmp/s3/hidden/iso/44.0/SHA256SUMS"
+  up "$tmp/out-final"
+  eq "a racing upload: refused" 1 "$rc"
+  has "says another upload created it" "created by another upload meanwhile" "$out"
+  eq "the racing object is not replaced" "another upload" "$(cat "$tmp/s3/objects/iso/44.0/SHA256SUMS")"
+  rm -rf "$tmp/s3/hidden"
   # Changed after signing, or a test signature for the real bucket.
   cp -r "$tmp/out1" "$tmp/out1c" && printf 'x' >>"$tmp/out1c/$rel/$alpha"
   up "$tmp/out1c"
@@ -257,6 +319,47 @@ else
   up "$tmp/out-tk" obpkg
   eq "a test signature for the obpkg bucket: refused" 1 "$rc"
   has "says test key" "throwaway test key" "$out"
+
+  # Publish checks (always for the obpkg bucket; OB_ISO_PUBLISH_CHECKS=1
+  # here, with the test keys, against an HTTP server standing in for
+  # obpkg.org): verify-iso.sh on the tree, then each image's provenance
+  # against the repomd.xml the server publishes. --dry-run: checks only.
+  python3 -u -m http.server 0 --bind 127.0.0.1 --directory "$tmp/pub" >"$tmp/pub.log" 2>&1 &
+  pub_pid=$!
+  for _ in $(seq 100); do grep -q "Serving HTTP" "$tmp/pub.log" && break; sleep 0.05; done
+  puburl="http://127.0.0.1:$(sed -n 's/.*port \([0-9]*\).*/\1/p' "$tmp/pub.log" | head -1)"
+  checks() { # checks TREE BUCKET [ENV...]
+    local t="$1" b="$2"
+    shift 2
+    run env OB_R2_BUCKET="$b" OB_R2_ENDPOINT="$endpoint" OB_R2_ACCESS_KEY_ID_FILE="$tmp/key_id" OB_R2_SECRET_ACCESS_KEY_FILE="$tmp/secret" "$@" "$upload" --dry-run "$t"
+  }
+  testkeys=(OB_ISO_PUBLISH_CHECKS=1 OB_PUBLIC_URL="$puburl" OB_ISO_RELEASE_PUBKEY="$tmp/rel.pub.asc"
+    OB_ISO_SIGNING_SUBKEY="$(cat "$tmp/rel.sub2")" OB_ISO_RELEASE_PRIMARY="$(cat "$tmp/rel.primary")")
+  checks "$tmp/out1" testbucket "${testkeys[@]}"
+  eq "checks: built from what is published, signed by the right key: passes" 0 "$rc"; [[ $rc == 0 ]] || printf '%s\n' "$out" >&2
+  has "checks: names the provenance check" "built from the repositories" "$out"
+  echo "<repomd newer/>" >"$tmp/pub/basalt/44/x86_64/repodata/repomd.xml"
+  checks "$tmp/out1" testbucket "${testkeys[@]}"
+  eq "checks: the published channel is not the one the image was built from: refused" 1 "$rc"
+  has "checks: says to publish the packages first" "publish its packages first" "$out"
+  rm "$tmp/pub/basalt/44/x86_64/repodata/repomd.xml"
+  checks "$tmp/out1" testbucket "${testkeys[@]}"
+  eq "checks: the channel is not published at all: refused" 1 "$rc"
+  echo "<repomd published/>" >"$tmp/pub/basalt/44/x86_64/repodata/repomd.xml"
+  checks "$tmp/out1" testbucket OB_ISO_PUBLISH_CHECKS=1 OB_PUBLIC_URL="$puburl"
+  eq "checks: a tree not signed by the release key: refused" 1 "$rc"
+  has "checks: says it does not verify" "does not verify with the release key" "$out"
+  # A tree whose mode: line was edited (SIGNED-OK does not list itself):
+  # the obpkg bucket verifies the signature instead of trusting the line.
+  cp -r "$tmp/out1" "$tmp/out1m" && sed -i 's/^mode: test-run$/mode: op/' "$tmp/out1m/SIGNED-OK"
+  checks "$tmp/out1m" obpkg "${testkeys[@]:1}"
+  eq "checks: test keys for the obpkg bucket: refused" 1 "$rc"
+  has "checks: says the overrides are for tests" "for tests against another bucket" "$out"
+  checks "$tmp/out1m" obpkg
+  eq "checks: a test tree marked as signed for real: refused for obpkg" 1 "$rc"
+  has "checks: by the signature check" "does not verify with the release key" "$out"
+  kill "$pub_pid" 2>/dev/null || true
+  wait "$pub_pid" 2>/dev/null || true
 fi
 
 printf 'iso-release-test: %d passed, %d failed\n' "$pass" "$fails" >&2

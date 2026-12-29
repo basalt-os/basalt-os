@@ -66,7 +66,9 @@
 # BASALT_BUILD; docs/versioning.md).
 # Output: $BUILD_DIR/live/basalt-os-<version>-<edition>-<arch>[-<name>].iso
 # (edition server for the installer image, desktop for the live desktop)
-# and $BUILD_DIR/live/SHA256SUMS over the images of that version.
+# and $BUILD_DIR/live/SHA256SUMS over the images of that version, and
+# <image>.provenance next to each: the source mode, the sha256 of each
+# repomd.xml the image was built from (and of the staging SIGNED-OK).
 source "$(dirname "$0")/../../../scripts/lib.sh"
 live="$REPO_ROOT/packages/basalt-installer/live"
 : "${LIVE_CMDLINE:=}"
@@ -96,6 +98,21 @@ fi
   die "a release image ($BASALT_STAGE) installs from the official channel only: LIVE_TESTING=1 is for development builds"
 [[ $release == 0 || "$LIVE_SOURCE" != local ]] ||
   die "a release image ($BASALT_STAGE) is built from signed trees: LIVE_SOURCE=obpkg, or LIVE_SOURCE=staging before a promotion"
+# Nothing on the media or the boot line may point a release image
+# elsewhere: no plan that turns basalt-testing on, no other repository.
+if [[ $release == 1 ]]; then
+  case " $LIVE_CMDLINE " in
+    *" basalt.inst.repo="*) die "a release image ($BASALT_STAGE) installs from the media and the official channel: remove basalt.inst.repo= from LIVE_CMDLINE" ;;
+  esac
+  if [[ -n "$LIVE_PLANS" ]]; then
+    [[ -d "$LIVE_PLANS" ]] || die "LIVE_PLANS=$LIVE_PLANS is not a directory"
+    bad_plans="$(grep -lisE '(^|[[:space:]{,])["'"'"']?testing["'"'"']?[[:space:]]*:[[:space:]]*["'"'"']?(true|yes|on)\b' "$LIVE_PLANS"/* 2>/dev/null || true)"
+    [[ -z "$bad_plans" ]] || die "a release image ($BASALT_STAGE) never turns basalt-testing on: repos.testing is true in ${bad_plans//$'\n'/ }"
+  fi
+fi
+# The repositories the image is built from, for the provenance file next
+# to the ISO (sign-iso.sh and upload.sh check it against obpkg.org).
+prov=()
 # basalt-testing, as its own repository (obpkg); empty when REPO_DIR holds it.
 testing_dir=""
 source_mode="$LIVE_SOURCE"
@@ -104,9 +121,12 @@ case "$LIVE_SOURCE" in
   obpkg)
     REPO_DIR="$BUILD_DIR/obpkg/basalt"
     OB_REPO=basalt "$REPO_ROOT/scripts/release/mirror-published.sh" "$REPO_DIR"
+    # The mirror is byte-identical: this is the published repomd.xml.
+    prov+=("repomd: basalt/$FEDORA_RELEASE/$ARCH/repodata/repomd.xml $(sha256sum "$REPO_DIR/$FEDORA_RELEASE/$ARCH/repodata/repomd.xml" | cut -d' ' -f1)")
     if [[ "$LIVE_PROFILE" == desktop && "$LIVE_TESTING" == 1 ]]; then
       testing_dir="$BUILD_DIR/obpkg/basalt-testing"
       OB_REPO=basalt-testing "$REPO_ROOT/scripts/release/mirror-published.sh" "$testing_dir"
+      prov+=("repomd: basalt-testing/$FEDORA_RELEASE/$ARCH/repodata/repomd.xml $(sha256sum "$testing_dir/$FEDORA_RELEASE/$ARCH/repodata/repomd.xml" | cut -d' ' -f1)")
     fi ;;
   staging)
     # A signed basalt tree (scripts/release/sign.sh OUT_DIR), exactly as
@@ -130,6 +150,9 @@ case "$LIVE_SOURCE" in
     rm -rf "$REPO_DIR" && mkdir -p "$REPO_DIR"
     cp -al "$staged/basalt/$FEDORA_RELEASE" "$REPO_DIR/" 2>/dev/null || cp -a "$staged/basalt/$FEDORA_RELEASE" "$REPO_DIR/"
     cp "$LIVE_STAGING_KEY" "$REPO_DIR/RPM-GPG-KEY-basalt"
+    prov+=("staging-signed-ok: $(sha256sum "$staged/SIGNED-OK" | cut -d' ' -f1)"
+      "staging-mode: $(awk '/^mode: / {print $2}' "$staged/SIGNED-OK")"
+      "repomd: basalt/$FEDORA_RELEASE/$ARCH/repodata/repomd.xml $(sha256sum "$staged/basalt/$FEDORA_RELEASE/$ARCH/repodata/repomd.xml" | cut -d' ' -f1)")
     log "staging tree $staged (signed: $(awk '/^mode: / {print $2}' "$staged/SIGNED-OK"), key $LIVE_STAGING_KEY)" ;;
   *) die "LIVE_SOURCE must be local, obpkg or staging" ;;
 esac
@@ -342,4 +365,22 @@ sudo chown "$(id -u):$(id -g)" "$out/$name".* 2>/dev/null || true
 # SHA256SUMS over every image of this version in the output directory
 # (docs/versioning.md; the release signer signs that file).
 (cd "$out" && find . -maxdepth 1 -name "basalt-os-$BASALT_FULL_VERSION-*.iso" -printf '%P\n' | sort | xargs -d '\n' sha256sum >SHA256SUMS)
+# Provenance: which signed repositories this image was built from.
+# sign-iso.sh carries it to the release tree and upload.sh refuses to
+# publish the image while obpkg.org serves another repomd.xml for any of
+# them (docs/publishing.md, Order of a release).
+[[ "$LIVE_SOURCE" == local ]] &&
+  prov+=("repomd: local $(sha256sum "$REPO_DIR/$FEDORA_RELEASE/$ARCH/repodata/repomd.xml" | cut -d' ' -f1)")
+{
+  echo "# Basalt OS image provenance (packages/basalt-installer/live/build-live.sh)"
+  echo "image: $name.iso"
+  echo "image-sha256: $(sha256sum "$out/$name.iso" | cut -d' ' -f1)"
+  echo "version: $BASALT_FULL_VERSION"
+  echo "stage: $BASALT_STAGE"
+  echo "source: $LIVE_SOURCE"
+  echo "testing: $LIVE_TESTING"
+  echo "commit: $(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null || echo unknown)"
+  echo "built: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  printf '%s\n' "${prov[@]}"
+} >"$out/$name.provenance"
 log "ISO: $out/$name.iso ($(du -m "$out/$name.iso" | cut -f1) MiB), listed in $out/SHA256SUMS"
