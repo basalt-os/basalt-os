@@ -1,0 +1,10 @@
+# Started by basalt-nonfree-kernel-watch.service when it fails: sends the
+# hook a short report, unless the watch already did (exit 3).
+[Unit]
+Description=Basalt OS NVIDIA kernel module watch: report a failed run
+
+[Service]
+Type=oneshot
+TimeoutStartSec=5min
+EnvironmentFile=-%h/.config/basalt-nonfree-kernel-watch.env
+ExecStart=%h/src/basalt-os/scripts/release/nonfree-kernel-watch.sh --on-failure

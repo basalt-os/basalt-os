@@ -273,12 +273,105 @@ repository, and so does every update of a system without the driver. When
 that kernel has no module yet, `basalt drivers` says so (`no-module`) and
 offers no install, which could not succeed. So the modules must be
 published as soon as Fedora publishes a kernel, best while it is still in
-`updates-testing`: `scripts/release/nonfree-kernels.sh`, meant to run on
-a schedule, reads Fedora's kernels and the published channels and fails
-when the newest stable kernel has no module, or `kmod-nvidia-open` does
-not follow it (publishing.md). When a kernel whose module is already
-published reaches `updates`, a new `kmod-nvidia-open` is enough
-(`build-nonfree.sh follower`): no module is built or signed again.
+`updates-testing`. The kernel module alert below says when a kernel is
+waiting. When a kernel whose module is already published reaches
+`updates`, a new `kmod-nvidia-open` is enough (`build-nonfree.sh
+follower`): no module is built or signed again.
+
+## Kernel module alert
+
+The project's prebuilt, signed module is how machines get the driver for
+a new kernel, and the signing needs the release signer. The alert tells
+the release signer when a kernel is waiting, so the routine runs on
+time:
+
+1. Build ahead. Fedora kernels usually spend some days in
+   `updates-testing` before they reach `updates`. When the alert reports
+   an updates-testing kernel without a module, build the modules with
+   `NONFREE_TESTING_KERNELS=1`, so the new kernel is in the build.
+2. Sign in a weekly batch. The modules built during the week are signed
+   together (`sign-modules.sh`) and published to
+   `basalt-nonfree-testing`, then to `basalt-nonfree`. A kernel of
+   `updates` without a module is not left for the batch: the alert reports
+   it as held, and its module is built, signed and published right away.
+3. Follow. When the kernel reaches `updates` with its module already
+   published, only `kmod-nvidia-open` follows it (`build-nonfree.sh
+   follower`), with no module signing.
+
+`scripts/release/nonfree-kernel-check.sh` (no key, no secret) compares
+the `kernel-core` packages of Fedora's `fedora`, `updates` and
+`updates-testing` repositories with the `kmod-nvidia-open-<kernel>`
+packages of each published channel, read from `OB_PUBLIC_URL` (default
+https://obpkg.org) with the repository signature verified against the
+release key. Per channel it reports the kernels covered, the kernels
+without a module and how long ago each was built, the kernel
+`kmod-nvidia-open` follows and the driver version; a channel that is not
+published is reported as such and skipped. The waiting time counts from
+the `kernel-core` build time in Fedora's repository metadata: a kernel
+reaches `updates` some days after its build, so the count is an upper
+bound of its time there.
+
+```sh
+scripts/release/nonfree-kernel-check.sh                  # both channels, plain text
+scripts/release/nonfree-kernel-check.sh --json basalt-nonfree-testing
+```
+
+| Exit status | Meaning |
+|---|---|
+| 0 | every kernel has its module (or the channel is not published) |
+| 2 | held: a kernel of `updates` (or the newest stable kernel, when `updates` has none) has no module, or `kmod-nvidia-open` follows an older kernel |
+| 3 | build ahead: only a kernel of `updates-testing` has no module |
+| 1 | a channel could not be read or verified (unreachable, a bad or missing repository signature), or Fedora's repositories could not be read; this wins over 2 and 3 |
+
+The JSON report has `fedora` (the kernels of each Fedora repository, with
+`built` and `days_since_build`), `newest_stable`, `newest_testing`,
+`time_source`, `result` (`ok`, `held`, `ahead`, `error`), `exit_code`, and
+per channel in `repositories`: `status` (`published`, `not-published`,
+`error`), `error`, `driver_versions`, `follows`, `follower_behind`,
+`covered`, `missing` (each with `kernel`, `source`, `built`,
+`days_since_build`, `held`, `superseded`), `other_modules` (published
+modules for kernels Fedora no longer has) and `result`. dnf runs in a
+Fedora container (`PODMAN`, by default `sudo podman`), or on the host with
+`OB_KERNEL_CHECK_HOST=1` on Fedora or Basalt OS.
+`scripts/release/nonfree-kernels.sh`, its earlier name, runs it and treats
+exit 3 as success.
+
+The scheduled workflow `.github/workflows/nonfree-kernels.yml` runs the
+check every day. A held kernel fails the run and opens one issue, "Kernel
+K is waiting for its signed NVIDIA module", with the label
+`nvidia-kernel`, the build date and the commands to build, sign and
+publish the module (or only the follower, when the module is already
+published). An updates-testing kernel without a module is a warning
+annotation and an issue "Build the NVIDIA module ahead of time for kernel
+K (updates-testing)"; the run passes. Each kernel has one issue: later
+runs update it only when the facts change, reopen it when it was closed,
+and close it with a comment once the module is published or the kernel
+moves on (an ahead of time issue closes when its kernel reaches `updates`
+and the held issue takes over). While a channel cannot be read no issue
+is closed. `scripts/release/nonfree-kernel-issues.sh` holds that logic
+and takes the JSON report, so it can be tried with
+`OB_ISSUES_DRY_RUN=1`. The job token can only read the code and write
+issues.
+
+Outside GitHub, `scripts/release/nonfree-kernel-watch.sh` runs the check
+and, when a kernel is held, a channel cannot be read or (unless
+`OB_KERNEL_WATCH_AHEAD=0`) an updates-testing kernel has no module, runs
+`OB_WATCH_HOOK` with the report on its standard input, the same
+convention as the repository metadata watch (publishing.md, When GitHub
+stops the schedule): exit 3 when the hook ran, `OB_WATCH_OK_FILE` and
+`OB_WATCH_OK_HOOK` as a heartbeat, and a failure unit for runs that end
+any other way. `scripts/release/watch/` has its systemd user service and
+timer (once a day). To install them, with a checkout at `~/src/basalt-os`
+and rootless podman:
+
+```sh
+mkdir -p ~/.config/systemd/user
+cp scripts/release/watch/basalt-nonfree-kernel-watch.service scripts/release/watch/basalt-nonfree-kernel-watch-failure.service scripts/release/watch/basalt-nonfree-kernel-watch.timer ~/.config/systemd/user/
+printf 'OB_WATCH_HOOK=%s\nOB_WATCH_OK_FILE=%s\nPODMAN=podman\n' 'your-alert-command' "$HOME/.cache/basalt-nonfree-kernel-watch.ok" >~/.config/basalt-nonfree-kernel-watch.env
+systemctl --user daemon-reload
+systemctl --user enable --now basalt-nonfree-kernel-watch.timer
+loginctl enable-linger "$USER"
+```
 
 ## Laptops with two GPUs
 

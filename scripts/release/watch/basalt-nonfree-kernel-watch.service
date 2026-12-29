@@ -1,0 +1,22 @@
+# NVIDIA kernel module watch (scripts/release/nonfree-kernel-watch.sh),
+# outside GitHub. A systemd user unit for a machine that is not the release
+# signer; docs/nvidia.md, Kernel module alert, says how to install it. It
+# reads only public data and holds no secret. Adjust the checkout path; put
+# OB_WATCH_HOOK=<command> (run with the report on stdin when a kernel is
+# waiting), PODMAN=podman for rootless podman (or OB_KERNEL_CHECK_HOST=1 on
+# a Fedora or Basalt OS host) and, for a heartbeat, OB_WATCH_OK_FILE=<file>
+# or OB_WATCH_OK_HOOK=<command> in ~/.config/basalt-nonfree-kernel-watch.env.
+# A run that hangs is stopped after 20 minutes; any failure that the run
+# did not report itself (a timeout, a crash, a hook that failed) starts
+# basalt-nonfree-kernel-watch-failure.service, which runs the hook.
+[Unit]
+Description=Basalt OS NVIDIA kernel module watch (Fedora kernels and the basalt-nonfree channels)
+Wants=network-online.target
+After=network-online.target
+OnFailure=basalt-nonfree-kernel-watch-failure.service
+
+[Service]
+Type=oneshot
+TimeoutStartSec=20min
+EnvironmentFile=-%h/.config/basalt-nonfree-kernel-watch.env
+ExecStart=%h/src/basalt-os/scripts/release/nonfree-kernel-watch.sh
