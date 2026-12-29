@@ -3008,3 +3008,25 @@ msgstr "Se continuar falhando, procure notícias em https://basalt-os.org."
 
 msgid "Updates from the other repositories still arrive."
 msgstr "As atualizações dos outros repositórios continuam chegando."
+
+#, c-format
+msgid "The signature of the package list of %s expired on %s, so the repository has not been signed again yet and its updates are not used until it is."
+msgstr "A assinatura da lista de pacotes de %s expirou em %s, então o repositório ainda não foi assinado de novo e as atualizações dele não são usadas até que seja."
+
+msgid "This computer's clock is not kept by a time service yet: if its date is wrong, correct it first."
+msgstr "O relógio deste computador ainda não é mantido por um serviço de hora: se a data estiver errada, corrija primeiro."
+
+#, c-format
+msgid "The repository %s has not answered in time for %d days."
+msgstr "O repositório %s não responde a tempo há %d dias."
+
+#, c-format
+msgid "The repository %s has not answered with its package list for %d days: a server error, a network sign-in page or a certificate for another name answered instead."
+msgstr "O repositório %s não responde com a lista de pacotes há %d dias: em vez dela vieram um erro do servidor, uma página de login da rede ou um certificado de outro nome."
+
+#, c-format
+msgid "The repository definitions on this computer could not be read for %d days."
+msgstr "As definições de repositório deste computador não podem ser lidas há %d dias."
+
+msgid "the software sources"
+msgstr "as fontes de software"

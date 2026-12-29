@@ -15,7 +15,7 @@ ExecStart=/usr/libexec/basalt-assistant/basalt-apply-exec check
 # nothing reports it. Any other repository that could not be checked
 # fails the unit, and the assistant's daemon reports why from the check's
 # own outcome. basalt-updates-check.timer starts it once a day.
-TimeoutStartSec=10min
+TimeoutStartSec=15min
 SuccessExitStatus=75
 StandardOutput=journal
 StandardError=journal

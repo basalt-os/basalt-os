@@ -116,6 +116,8 @@ var forms = []string{
 // values are phrases that appear only as a value inside a title: the
 // causes of internal/report and the update counts of the actions.
 var values = []string{
+	// The update check's "every repository" (internal/report).
+	i18n.M("the software sources"),
 	i18n.M("configuration error"),
 	i18n.M("blocked by SELinux"),
 	i18n.M("port already in use"),
@@ -292,6 +294,11 @@ var sentences = []string{
 	i18n.M("Check for updates again later (Settings, Updates and channels)."),
 	i18n.M("If it keeps failing, look for news at https://basalt-os.org."),
 	i18n.M("Updates from the other repositories still arrive."),
+	i18n.M("The signature of the package list of %s expired on %s, so the repository has not been signed again yet and its updates are not used until it is."),
+	i18n.M("This computer's clock is not kept by a time service yet: if its date is wrong, correct it first."),
+	i18n.M("The repository %s has not answered in time for %d days."),
+	i18n.M("The repository %s has not answered with its package list for %d days: a server error, a network sign-in page or a certificate for another name answered instead."),
+	i18n.M("The repository definitions on this computer could not be read for %d days."),
 }
 
 // A verb of a form: %s, %d, %.0f and the like; %% is a percent sign.

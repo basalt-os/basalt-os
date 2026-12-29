@@ -87,12 +87,39 @@ func MOKCheck(hash string) string {
 // module CA that basalt-security ships (docs/secure-boot.md).
 const ModuleCAName = "basalt-module-ca"
 
-// reSHA512Crypt is a SHA-512 crypt hash with the default rounds, the form
-// mokutil --hash-file reads: the one-time password itself is never stored.
-// reCheckRepo: a repository id update.check runs dnf with (the same rule
-// as internal/updates ValidRepoID): no option, glob or separator.
+// update.check, one repository at a time (internal/updates checkrun.go):
+// reCheckRepo is a repository id it runs dnf with (the same rule as
+// internal/updates ValidRepoID: no option, glob or separator), and dnf
+// gives up on a server that sends nothing after CheckDNFTimeout seconds
+// per try (dnf 5.4 tries a silent server four times: with its default of
+// 30 seconds one repository took 120 s in the lab, six of them more than
+// the unit's limit; with 20, 80 s), CheckDNFRetries retries for other
+// failures.
 var reCheckRepo = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$`)
 
+const (
+	CheckDNFTimeout = 20
+	CheckDNFRetries = 2
+)
+
+// UpdateCheckAllArgv is update.check over every enabled repository at
+// once with skip_if_unavailable=0, leaving out the ids in exclude: the
+// check's fallback when the list of repositories cannot be read.
+func UpdateCheckAllArgv(exclude []string) []string {
+	// "*.": a repository file's own skip_if_unavailable=True wins over the
+	// global option; the glob sets it on every repository.
+	argv := []string{"dnf", "-y", "makecache", "--refresh", "--setopt=*.skip_if_unavailable=0",
+		"--setopt=timeout=" + strconv.Itoa(CheckDNFTimeout), "--setopt=retries=" + strconv.Itoa(CheckDNFRetries)}
+	for _, id := range exclude {
+		if reCheckRepo.MatchString(id) {
+			argv = append(argv, "--disablerepo="+id)
+		}
+	}
+	return argv
+}
+
+// reSHA512Crypt is a SHA-512 crypt hash with the default rounds, the form
+// mokutil --hash-file reads: the one-time password itself is never stored.
 var reSHA512Crypt = regexp.MustCompile(`^\$6\$[./0-9A-Za-z]{8,16}\$[./0-9A-Za-z]{86}$`)
 
 // FallbackPaths are the files desktop.fallback checks (tests move them):
@@ -685,8 +712,11 @@ func (a Action) Commands() ([]runner.Command, error) {
 		// the command instead of being left out with exit status 0 (the
 		// check runs it for each enabled repository, internal/updates
 		// check.go).
+		// timeout and retries bound how long dnf waits on a server that
+		// sends nothing (internal/updates checkrun.go).
 		if r := p["repo"]; r != "" {
-			return []runner.Command{{Argv: []string{"dnf", "-y", "makecache", "--refresh", "--repo=" + r, "--setopt=" + r + ".skip_if_unavailable=0"},
+			return []runner.Command{{Argv: []string{"dnf", "-y", "makecache", "--refresh", "--repo=" + r, "--setopt=" + r + ".skip_if_unavailable=0",
+				"--setopt=timeout=" + strconv.Itoa(CheckDNFTimeout), "--setopt=retries=" + strconv.Itoa(CheckDNFRetries)},
 				Description: "download the newest list of packages of the " + r + " repository (nothing is installed)"}}, nil
 		}
 		return []runner.Command{{Argv: []string{"dnf", "-y", "makecache", "--refresh"},

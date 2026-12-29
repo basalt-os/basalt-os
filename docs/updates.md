@@ -25,7 +25,7 @@ sudo basalt channels remove vscode [--apply]
 
 | Action | Commands | Class at the gate | Snapshot |
 |---|---|---|---|
-| `update.check` | for each enabled repository (`dnf repo list --json`): `dnf -y makecache --refresh --repo=ID --setopt=ID.skip_if_unavailable=0` (-y lets dnf take the repository keys from their gpgkey files; see "When a repository cannot be checked") | Look (C0) | no: nothing is installed |
+| `update.check` | for each enabled repository (`dnf repo list --json`): `dnf -y makecache --refresh --repo=ID --setopt=ID.skip_if_unavailable=0 --setopt=timeout=20 --setopt=retries=2` (-y lets dnf take the repository keys from their gpgkey files; see "When a repository cannot be checked") | Look (C0) | no: nothing is installed |
 | `update.install` | live: `dnf -y upgrade --downloadonly NEVRA...`, `dnf -y upgrade NEVRA...`; offline: `dnf -y upgrade --offline NEVRA...`, then `dnf -y offline reboot` | System change (C2) | before and after (offline: the after one at the next start) |
 | `update.rollback` | `basalt-rollback --yes N` | System change (C2) | works on snapshots |
 | `repo.enable`, `repo.disable` | `dnf config-manager setopt REPO.enabled=1` (or `=0`); for a basalt-nonfree channel not yet defined, first `dnf -y install` and `upgrade basalt-nonfree-release` | System change (C2) | no: one setting |
@@ -105,35 +105,80 @@ repository on its own with `skip_if_unavailable=0` for that run: dnf exits
 classifies dnf's words (`internal/updates/check.go`, tested on outputs of
 dnf 5.4 in `internal/updates/testdata/dnf5`):
 
-| Cause | dnf says | The clock |
+| Cause | dnf says | Said |
 |---|---|---|
-| `signature_expired` | `signature is not alive because: Expired on T` | with a clock no time service keeps (adjtimex), "may be ahead"; with a kept clock, the signature really expired |
-| `signature_not_yet_valid` | `because: Not live until T` | a signature dated after the clock: the clock is behind |
-| `clock` | curl error 60, `certificate has expired` or `certificate is not yet valid` | ahead (expired, clock not kept) or behind |
-| `signature_mismatch` | `Bad PGP signature`, `Signing key not found` | |
-| `unreachable` | curl errors of name resolution, connection, time-outs | |
-| `other` | anything else (its line is kept) | |
+| `signature_expired` | `signature is not alive because: Expired on T` | at once |
+| `signature_not_yet_valid` | `because: Not live until T` (the clock is behind) | at once |
+| `signature_mismatch` | `Bad PGP signature`, `Signing key not found` | at once |
+| `clock` | curl error 60 with `certificate has expired` or `certificate is not yet valid` | after 2 days |
+| `transport` | an HTTP status (`Status code: 503`, 404, 403), `Bad repomd file` (a page instead of the list), another certificate error (another name, self-signed) | after 2 days |
+| `unreachable` | curl errors of name resolution, connection, time-outs | after 7 days |
+| `timeout` | the run did not finish by its deadline, or the check ran out of time | after 7 days |
+| `config` | `Error in configuration file` (dnf refuses every command) | shown at once, told after 2 days |
+| `other` | anything else (its line is kept) | after 2 days |
 
-A repository that worked at a later date than the clock now shows also
-says the clock is behind. The outcome of each repository, with when it
-last worked and since when it fails, is kept in the updates report (field
-`check` of `basalt updates --json`); "up to date" is only said when every
-repository was checked.
+A passing cause is measured from the first failed check of the current
+run of failures, never from the last check that worked (a computer that
+was switched off for a week was not failing), and needs at least two failed
+checks in that time. Network sign-in pages and mirrors being updated last
+minutes or hours, so two days of daily checks is not one; a laptop without
+a connection for a few days is normal, a week is a week of missed security
+updates (also the age after which the Security and Activity app no longer
+trusts an updates list).
 
-A repository that could not be reached is normal on a computer without a
-connection: for less than a week (`OfflineLimit`, the age after which the
-Security and Activity app no longer trusts an updates list either) the
-check exits 75, which `basalt-updates-check.service` treats as success,
-and nothing reports it. Any other cause, or a week without reaching a
-repository, fails the unit; the assistant's daemon then files one report
-about it in plain words (which repositories, why, when they last worked,
-what to do: the date and time, or try again and look for news at
-https://basalt-os.org), never a unit report "stopped: cause unknown", and
-closes it by itself when a check works again. The desktop shows that
-report once as a notification that opens Settings, Updates and channels,
-and withdraws it when it is closed. `basalt-updates-check.timer` runs the
-check once a day, so this does not wait for someone to press Check for
-updates.
+The clock: a signature or a certificate dated after the clock, or a
+repository that worked at a later date than the clock shows, says it is
+behind. "Ahead" needs a clock no time service keeps (adjtimex, as timedated
+decides NTPSynchronized) and dates that support it: a certificate that
+looks expired, or a signature overdue by more than its own lifetime.
+Otherwise an expired signature is reported as expired, with the clock only
+as a second possibility. Right after a start or a resume the check gives
+the time service up to 90 seconds to set the clock first.
+
+Every run is bounded: dnf gives up on a silent server after four tries of
+20 seconds (`--setopt=timeout=20 --setopt=retries=2`; with dnf's default of
+30 seconds one repository took 120 s in the lab), each run is killed with
+its process group at 100 seconds, all of them fit in 9 minutes, and the
+unit's limit is 15 minutes. The check writes "running" before it starts,
+so a check that is killed never leaves the previous "ok" behind (a
+"running" older than 20 minutes reads as "incomplete"), and when the unit
+stops it (SIGTERM) it writes "incomplete" with what it knows. One check
+runs at a time (a lock), and the report is written through a temporary
+file of its own.
+
+When `dnf repo list --json` fails, every repository is checked at once
+with `--setopt=*.skip_if_unavailable=0` (a repository file's own setting
+wins over the global option), leaving out the repository dnf names until a
+run works; a run that names none (a malformed repository file) is a
+failure of every repository, and the report says that the list could not
+be read. Ids the check does not run dnf with are counted, and the outcome
+is never "ok" while some were not checked.
+
+Who is told: only Basalt's and Fedora's repositories fail the unit,
+notify, or are named in the report and in the audit log, which agents can
+read (`basalt_proposal`, `basalt_audit_tail`). A source the person added
+shows on the Updates page only; addresses lose their user, password and
+query string everywhere. A passing cause exits 75, which
+`basalt-updates-check.service` treats as success, and nothing reports it.
+A lasting cause of a system repository fails the unit; the assistant's
+daemon then files one report about it in plain words (which repositories,
+why, when they last worked, what to do), never a unit report "stopped:
+cause unknown". It is closed only when every repository it names was
+checked and worked (a check without a connection leaves it open), so it
+is not filed again after a check without a connection.
+
+The desktop: a basalt-shell that shows this report itself installs
+`/usr/share/basalt-shell/features/update-check`; it shows the report once
+as a notification that opens Settings, Updates and channels and withdraws
+it when the report is closed. Without that file (an older shell, or none)
+basalt-notify shows the report. The two packages ship from different pins,
+so neither requires the other: with an older shell the notification still
+comes from basalt-notify, and its page learns about the check when the
+newer shell arrives. `basalt-updates-check.timer` runs the check once a
+day (an upgrade starts it when it is enabled). It runs on battery and on
+metered connections too: a check that finds nothing new downloads only
+each repository's small index file, and missing security updates costs
+more than that.
 
 ## Offline updates
 

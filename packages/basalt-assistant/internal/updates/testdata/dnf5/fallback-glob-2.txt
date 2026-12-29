@@ -1,0 +1,10 @@
+Updating and loading repositories:
+ Lab good                               100% |   0.0   B/s |   1.5 KiB |  00m00s
+ Lab zz-other                           ???% |   0.0   B/s |   0.0   B |  00m00s
+>>> Status code: 503 for http://127.0.0.1:8503/repodata/repomd.xml (IP: 127.0.0.1) - http://127.0.0.1:8503/repodata/repomd.xml
+>>> Status code: 503 for http://127.0.0.1:8503/repodata/repomd.xml (IP: 127.0.0.1) - http://127.0.0.1:8503/repodata/repomd.xml
+>>> Status code: 503 for http://127.0.0.1:8503/repodata/repomd.xml (IP: 127.0.0.1) - http://127.0.0.1:8503/repodata/repomd.xml
+>>> Status code: 503 for http://127.0.0.1:8503/repodata/repomd.xml (IP: 127.0.0.1) - http://127.0.0.1:8503/repodata/repomd.xml
+>>> Usable URL not found
+Failed to download metadata (baseurl: "http://127.0.0.1:8503/") for repository "zz-other": Usable URL not found
+exit=1

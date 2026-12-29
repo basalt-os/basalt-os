@@ -403,10 +403,16 @@ func (g *Engine) publish(ctx context.Context, p *proposal.Proposal, sevFeatures 
 		nAct = "notify"
 	}
 	if p.Kind == report.UpdatesCheckKind {
-		// The desktop shows one notification for it, with the Updates
-		// page, and withdraws it when a check works again (basalt-shell);
-		// a second one from basalt-notify would only repeat it.
-		nAct = "list only"
+		// It is only filed when people must be told. A shell that shows it
+		// itself (one notification with the Updates page, withdrawn when a
+		// check works again) says so with a file of its package; then a
+		// second one from basalt-notify would only repeat it. Any other
+		// desktop (an older shell, the GNOME fallback without it) gets
+		// basalt-notify's.
+		nAct = "notify"
+		if report.ShellShowsUpdatesCheck() {
+			nAct = "list only"
+		}
 	}
 	sev = g.Decide.Record(sev, fmt.Sprintf("severity %.1f for %s", p.Severity, p.ID))
 	notify = g.Decide.Record(notify, nAct+" "+p.ID)
@@ -686,9 +692,12 @@ func (g *Engine) resolveUnits(ctx context.Context) {
 	chk, haveChk := g.updatesCheckState()
 	for _, p := range ps {
 		if p.Kind == report.UpdatesCheckKind && strings.HasPrefix(p.Key, "updates-check:") {
-			// The check's outcome changed (it worked, or other
-			// repositories or causes): this report no longer says it.
-			if haveChk && report.UpdatesCheckKey(chk) != p.Key {
+			// Closed when every repository it names was checked and
+			// worked, or when another lasting problem replaced it (its
+			// own report is filed). A check that could not reach them (no
+			// connection) or did not finish leaves it open.
+			cur := report.UpdatesCheckKey(chk)
+			if haveChk && (report.UpdatesCheckResolved(chk, report.ReportedRepos(p)) || (cur != "" && cur != p.Key)) {
 				p.Status = proposal.Resolved
 				if g.Store.Save(p) == nil && g.Audit != nil {
 					_, _ = g.Audit.Append("resolve", p.ID+": the check for updates no longer finds this ("+chk.State+"); proposal closed", map[string]any{"proposal": p.ID})

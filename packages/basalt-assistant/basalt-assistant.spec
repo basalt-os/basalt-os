@@ -179,6 +179,12 @@ if [ ! -e %{_sharedstatedir}/basalt-assistant/.updates-check-timer-preset ]; the
   if [ "$1" -gt 1 ]; then systemctl --no-reload preset basalt-updates-check.timer >/dev/null 2>&1 || :; fi
   touch %{_sharedstatedir}/basalt-assistant/.updates-check-timer-preset 2>/dev/null || :
 fi
+# On an upgrade the timer starts now when it is enabled (by the preset
+# above, or still enabled from before), not only at the next start; a
+# timer an administrator disabled stays off.
+if [ "$1" -gt 1 ] && systemctl -q is-enabled basalt-updates-check.timer 2>/dev/null; then
+  systemctl start basalt-updates-check.timer >/dev/null 2>&1 || :
+fi
 
 %preun
 %systemd_preun basalt-assistantd.service basalt-notify.service basalt-audit-rotate.service basalt-audit-rotate.timer basalt-updates-check.timer

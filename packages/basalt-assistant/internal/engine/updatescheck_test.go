@@ -24,6 +24,9 @@ const checkUnit = "basalt-updates-check.service"
 
 func checkEngine(t *testing.T) (*Engine, proposal.Store, string) {
 	dir := t.TempDir()
+	shows := report.ShellShowsUpdatesCheck
+	report.ShellShowsUpdatesCheck = func() bool { return true }
+	t.Cleanup(func() { report.ShellShowsUpdatesCheck = shows })
 	show := "Id=" + checkUnit + "\nLoadState=loaded\nActiveState=failed\nSubState=failed\nResult=exit-code" +
 		"\nExecMainCode=1\nExecMainStatus=1\nNRestarts=0\nFragmentPath=/usr/lib/systemd/system/" + checkUnit + "\n"
 	fake := &runner.Fake{Default: &runner.Result{}, Prefixes: map[string]runner.Result{
@@ -71,7 +74,7 @@ func TestUpdatesCheckReportedFromItsOutcome(t *testing.T) {
 	expired := updates.CheckState{At: "2026-12-29T19:30:00Z", State: updates.CheckFailed, Notice: true,
 		Clock: updates.Clock{Now: "2026-12-29T19:30:00Z", Synced: true},
 		Repos: []updates.RepoCheck{{ID: "basalt", Basalt: true, Cause: updates.CauseSignatureExpired, ExpiredAt: "2026-12-19T19:25:05Z",
-			LastOK: "2026-12-28T10:00:00Z"}, {ID: "fedora", OK: true}}}
+			LastOK: "2026-12-28T10:00:00Z", Lasting: true, FailCount: 1}, {ID: "fedora", Fedora: true, OK: true}}}
 	writeCheck(t, dir, expired)
 	failCheck(g)
 	failCheck(g) // the timer, then Settings: the same outcome
@@ -102,7 +105,7 @@ func TestUpdatesCheckReportedFromItsOutcome(t *testing.T) {
 	}
 	// Another cause: the old report no longer says it.
 	mismatch := expired
-	mismatch.Repos = []updates.RepoCheck{{ID: "basalt", Basalt: true, Cause: updates.CauseSignatureMismatch}, {ID: "fedora", OK: true}}
+	mismatch.Repos = []updates.RepoCheck{{ID: "basalt", Basalt: true, Cause: updates.CauseSignatureMismatch, Lasting: true, FailCount: 1}, {ID: "fedora", Fedora: true, OK: true}}
 	writeCheck(t, dir, mismatch)
 	g.resolveUnits(t.Context())
 	if ps := pendingOf(t, st); len(ps) != 0 {
@@ -139,5 +142,78 @@ func TestUpdatesCheckOfflineQuietAndOldReportClosed(t *testing.T) {
 	g.resolveUnits(t.Context())
 	if p, _ := st.Load("p-0c0c0c"); p.Status != proposal.Resolved {
 		t.Fatalf("old report: %s", p.Status)
+	}
+}
+
+func notifiedFindings(t *testing.T, dir string) int {
+	rs, _ := audit.Tail(dir+"/audit.jsonl", 0)
+	n := 0
+	for _, r := range rs {
+		var d struct {
+			Notify bool `json:"notify"`
+		}
+		_ = json.Unmarshal(r.Data, &d)
+		if r.Type == "finding" && d.Notify {
+			n++
+		}
+	}
+	return n
+}
+
+// An offline run after a signature failure keeps the report open (the
+// repository was not checked), and the next run with the same failure is
+// the same report: no second notification. A source the person added that
+// comes and goes changes nothing. Before, the offline run closed it and
+// the next run filed a new one.
+func TestUpdatesCheckReportSurvivesOfflineAndFlapping(t *testing.T) {
+	g, st, dir := checkEngine(t)
+	expired := updates.RepoCheck{ID: "basalt", Basalt: true, Cause: updates.CauseSignatureExpired, Lasting: true, FailCount: 1}
+	write := func(state string, notice bool, repos ...updates.RepoCheck) {
+		writeCheck(t, dir, updates.CheckState{At: "2026-12-29T19:30:00Z", State: state, Notice: notice, Repos: repos})
+	}
+	write(updates.CheckFailed, true, expired, updates.RepoCheck{ID: "fedora", Fedora: true, OK: true})
+	failCheck(g)
+	first := pendingOf(t, st)
+	if len(first) != 1 {
+		t.Fatalf("%d reports", len(first))
+	}
+	// No connection: basalt not reached.
+	write(updates.CheckOffline, false, updates.RepoCheck{ID: "basalt", Basalt: true, Cause: updates.CauseUnreachable, FailCount: 1},
+		updates.RepoCheck{ID: "fedora", Fedora: true, Cause: updates.CauseUnreachable, FailCount: 1})
+	g.resolveUnits(t.Context())
+	if ps := pendingOf(t, st); len(ps) != 1 || ps[0].ID != first[0].ID {
+		t.Fatalf("an offline run closed the report: %+v", ps)
+	}
+	// Online again, same failure, plus a vendor repository that now fails.
+	write(updates.CheckFailed, true, expired, updates.RepoCheck{ID: "vendor", Cause: updates.CauseSignatureMismatch, Lasting: true, FailCount: 1},
+		updates.RepoCheck{ID: "fedora", Fedora: true, OK: true})
+	g.resolveUnits(t.Context())
+	failCheck(g)
+	ps := pendingOf(t, st)
+	if len(ps) != 1 || ps[0].ID != first[0].ID {
+		t.Fatalf("a new report for the same problem: %+v", ps)
+	}
+	if strings.Contains(ps[0].Title+ps[0].Report+strings.Join(ps[0].Evidence, " "), "vendor") {
+		t.Fatal("a source the person added is in the report")
+	}
+}
+
+// A desktop without basalt-shell's feature file (an older shell, or none)
+// gets basalt-notify's notification; with it, the shell shows it.
+func TestUpdatesCheckNotifiesWithoutTheShellFeature(t *testing.T) {
+	g, st, dir := checkEngine(t)
+	report.ShellShowsUpdatesCheck = func() bool { return false }
+	writeCheck(t, dir, updates.CheckState{At: "2026-12-29T19:30:00Z", State: updates.CheckFailed, Notice: true,
+		Repos: []updates.RepoCheck{{ID: "basalt", Basalt: true, Cause: updates.CauseSignatureExpired, Lasting: true, FailCount: 1}}})
+	failCheck(g)
+	if len(pendingOf(t, st)) != 1 || notifiedFindings(t, dir) != 1 {
+		t.Fatalf("without the shell's feature: %d notified", notifiedFindings(t, dir))
+	}
+	g2, _, dir2 := checkEngine(t)
+	writeCheck(t, dir2, updates.CheckState{At: "2026-12-29T19:30:00Z", State: updates.CheckFailed, Notice: true,
+		Repos: []updates.RepoCheck{{ID: "basalt", Basalt: true, Cause: updates.CauseSignatureExpired, Lasting: true, FailCount: 1}}})
+	failCheck(g2)
+	if notifiedFindings(t, dir2) != 0 {
+		t.Fatal("basalt-notify notified beside the shell")
 	}
 }

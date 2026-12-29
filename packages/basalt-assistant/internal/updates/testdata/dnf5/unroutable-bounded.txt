@@ -1,0 +1,9 @@
+Updating and loading repositories:
+ Lab unroutable                         ???% |   0.0   B/s |   0.0   B |  01m00s
+>>> Curl error (28): Timeout was reached for http://10.255.255.1/repodata/repomd.xml [Connection timed out after 15001 milliseconds] - http://10.255.255.1/repodata/repomd.xml
+>>> Curl error (28): Timeout was reached for http://10.255.255.1/repodata/repomd.xml [Connection timed out after 15000 milliseconds] - http://10.255.255.1/repodata/repomd.xml
+>>> Curl error (28): Timeout was reached for http://10.255.255.1/repodata/repomd.xml [Connection timed out after 15000 milliseconds] - http://10.255.255.1/repodata/repomd.xml
+>>> Curl error (28): Timeout was reached for http://10.255.255.1/repodata/repomd.xml [Connection timed out after 15000 milliseconds] - http://10.255.255.1/repodata/repomd.xml
+>>> Usable URL not found
+Failed to download metadata (baseurl: "http://10.255.255.1/") for repository "unroutable": Usable URL not found
+exit=1
