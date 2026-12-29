@@ -373,6 +373,10 @@ systemctl --user enable --now basalt-nonfree-kernel-watch.timer
 loginctl enable-linger "$USER"
 ```
 
+A proposed option to build and sign the module on the person's own
+machine, next to the prebuilt module, is described in
+[nvidia-local-build.md](nvidia-local-build.md); it is not implemented.
+
 ## Laptops with two GPUs
 
 On a laptop with an integrated GPU (Intel or AMD) and an NVIDIA GPU, the
