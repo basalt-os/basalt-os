@@ -194,6 +194,11 @@ type User struct {
 
 // SSH is the SSH server policy. Basalt OS allows public keys only.
 type SSH struct {
+	// Enabled starts the SSH server (sshd) on the installed system and lets
+	// SSH through the firewall. Unset: on for the server edition, off for
+	// the desktop edition (a laptop needs no listening sshd); see
+	// Plan.SSHServer.
+	Enabled *bool `json:"enabled,omitempty" yaml:"enabled,omitempty"`
 	// PasswordAuth allows password logins over SSH (not recommended).
 	PasswordAuth bool `json:"password_auth,omitempty" yaml:"password_auth,omitempty"`
 }
@@ -394,6 +399,18 @@ func (p *Plan) ApplyDefaults() {
 	if p.Finish == "" {
 		p.Finish = "reboot"
 	}
+}
+
+// SSHServer reports whether the installed system runs the SSH server:
+// ssh.enabled when the plan sets it, else on for every edition but the
+// desktop. It is resolved here rather than in ApplyDefaults so that a plan
+// whose edition changes after it was loaded (the graphical installer)
+// follows the new edition's default.
+func (p Plan) SSHServer() bool {
+	if p.SSH.Enabled != nil {
+		return *p.SSH.Enabled
+	}
+	return p.Edition != "desktop"
 }
 
 // Encrypted reports whether the installation creates an encrypted volume

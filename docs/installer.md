@@ -78,6 +78,7 @@ has one.
 | `lockdown` | `true` | `lockdown=integrity module.sig_enforce=1` on the kernel command line |
 | `accounts.root` | locked | `ssh_keys`, `password` or `password_hash` |
 | `accounts.user` | none | `name`, `password` or `password_hash`, `ssh_keys`, `admin` (wheel, default true), `home_dir` (default `/home/<name>`), `uid` and `gid` (the numbers of the files on an existing /home) |
+| `ssh.enabled` | `true` for a server, `false` for the desktop | the SSH server: on, sshd is enabled and the firewall zone `basalt` lets SSH in; off, sshd is disabled (openssh-server stays installed; its preset would enable it) and `/etc/firewalld/zones/basalt.xml` lets nothing in. The graphical installer has a "Start the SSH server" choice, the review says whether it is on |
 | `ssh.password_auth` | `false` | Basalt OS accepts public keys only; `true` adds a drop-in and a warning |
 | `network.mode` | `dhcp` | `static`: `interface`, `address` (CIDR), `gateway`, `dns` |
 | `repos.basalt.url` | `media` | the repository on the installer image, or an http(s) URL |
@@ -85,7 +86,7 @@ has one.
 | `repos.basalt.installed_tools_url` | `https://obpkg.org/basalt-tools` with the default repository, else `<installed_url>/tools` (a lab or mirror) | the basalt-tools repository of the installed system (`/etc/dnf/vars/basalt_tools_url`) |
 | `repos.basalt.gpg_key` | the media's key | the repository key used during the installation; the preview says whether it is the OpenBasalt release key (fingerprint `3601734842BD4E482D19DE4AE4EED5ECA395B302`) or another one, such as a lab key. The installed system trusts the key that `basalt-release` ships |
 | `repos.fedora.baseurl`, `updates_baseurl` | Fedora's mirrors | for a local mirror |
-| `repos.testing` | `false` | `true` turns on `basalt-testing` (pre-release packages): read at install time from `basalt/testing` on the media when the media carries it, else from `<installed_url>/testing` (or https://obpkg.org/basalt-testing with the default repository), and turned on in the installed system with a dnf repository override. The live desktop's plan sets it, because the desktop shell is pre-release |
+| `repos.testing` | `false` | `true` turns on `basalt-testing` (pre-release packages): read at install time from `basalt/testing` on the media when the media carries it, else from `<installed_url>/testing` (or https://obpkg.org/basalt-testing with the default repository), and turned on in the installed system with a dnf repository override. The live desktop's plan has it off; a development build of the live desktop puts a copy with `testing: true` on the media (docs/versioning.md, Release builds) |
 | `repos.tools` | `true` | the `basalt-tools` repository that `basalt-release` ships stays enabled (metadata only, nothing installed unless chosen, ADR 0005); `false` turns it off with a dnf repository override |
 | `repos.third_party.tui_tools` | `false` | opt-in: the tui-tools repository, a third-party repository signed by a separate key that Basalt OS does not hold. Its packages run as root when they are installed or updated, so the installer adds it only when the plan or the person turns it on (both installers show it unchecked). When it is on, the installer writes the repository with its key; the key's fingerprint is pinned in the installer and checked before it is written. The repository file carries `includepkgs=` with the package names tui-tools publishes (the tools, the `tui-tools` launcher, `tui-tools-all` and `headscale`), so dnf takes nothing else from it: a package signed by that key under another name, a system package for example, is invisible. `basalt-release` ships the same filter as a vendor override (`/usr/share/dnf5/repos.override.d/30-tui-tools-filter.repo`) for systems installed before the installer wrote it. The filter limits names only: a listed package can still declare `Obsoletes`, and its scriptlets run as root |
 | `assistant` | `true` | `basalt-assistant` installed and its daemon enabled |
@@ -590,10 +591,16 @@ the files in `packages/basalt-installer/live/desktop/`.
   owners back before anyone logs in. Only those few files are copied up
   into the overlay, which lives in memory.
 - A plan at `basalt/plans/default.yaml` (from `live/desktop/plans/`, or
-  `LIVE_PLANS`) with `edition: desktop` and `repos.testing: true` makes
-  the installer install the desktop edition: its package set comes with
-  the edition (voice, the consented model downloads and the local model
-  service included), `packages.extra` adds to it.
+  `LIVE_PLANS`) with `edition: desktop` makes the installer install the
+  desktop edition: its package set comes with the edition (voice, the
+  consented model downloads and the local model service included),
+  `packages.extra` adds to it. `repos.testing` is false in a release
+  image and true in a development build (`LIVE_TESTING`, default on for
+  the desktop with `BASALT_STAGE=dev`): then the media carries
+  basalt-testing and the live and installed systems have it on.
+- "Install Basalt OS" is the first icon of the live user's dock (the dock
+  settings written for the live user, ahead of the dock's defaults), as
+  well as an app in the launcher.
 
 ## Building
 
@@ -623,6 +630,18 @@ holds only packages signed with the OpenBasalt release key:
 ```sh
 LIVE_SOURCE=obpkg make live-iso
 LIVE_SOURCE=obpkg make live-desktop-iso
+```
+
+`LIVE_SOURCE=staging` builds from a signed tree that is not published
+yet: `LIVE_STAGING_DIR` is the OUT_DIR of `scripts/release/sign.sh` for
+the basalt channel, checked against its `SIGNED-OK`, and
+`LIVE_STAGING_KEY` the key file dnf checks it with (default the release
+key; for a dry run signed with `--test-key`, the test key and the release
+key in one file). That is how a release candidate is built and tested
+before the channel is promoted:
+
+```sh
+BASALT_STAGE=alpha.1 LIVE_SOURCE=staging LIVE_STAGING_DIR=/tmp/promote-out make live-desktop-iso
 ```
 
 The live menu needs `basalt-grub2-theme` 0.2.0 or later in the

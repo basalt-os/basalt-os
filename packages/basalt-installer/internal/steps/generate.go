@@ -79,8 +79,10 @@ func TUIToolsIncludePkgs() string {
 
 // Services enabled on the installed system (the same list as the kickstart).
 // chronyd: Anaconda adds chrony to every kickstart install by itself; this
-// installer names it (basalt-release's presets enable it too).
-var baseServices = []string{"sshd", "firewalld", "auditd", "chronyd", "basalt-snapshot-boot", "basalt-initial-snapshot",
+// installer names it (basalt-release's presets enable it too). sshd only
+// when the plan runs the SSH server (plan.SSHServer: the server edition by
+// default, not the desktop).
+var baseServices = []string{"firewalld", "auditd", "chronyd", "basalt-snapshot-boot", "basalt-initial-snapshot",
 	"basalt-grub-theme", "basalt-module-keys", "basalt-resolver", "basalt-ledger"}
 var assistantServices = []string{"basalt-assistantd", "basalt-notify", "basalt-audit-rotate.timer"}
 
@@ -505,7 +507,11 @@ func (g *gen) all() error {
 		return err
 	}
 	g.chroot("Use the Basalt boot splash", "plymouth-set-default-theme", SplashTheme(p.Locale)).Optional = true
-	svcs := append([]string{}, baseServices...)
+	var svcs []string
+	if p.SSHServer() {
+		svcs = append(svcs, "sshd")
+	}
+	svcs = append(svcs, baseServices...)
 	if a := p.Assistant; a == nil || *a {
 		svcs = append(svcs, assistantServices...)
 	}
@@ -517,6 +523,9 @@ func (g *gen) all() error {
 		"systemd's own default is graphical.target; Anaconda sets multi-user.target for a server (skipx), and so does this"
 	g.chroot("Enable the Basalt services", append([]string{"systemctl", "enable"}, svcs...)...).Note =
 		"the assistant's daemon only diagnoses and proposes; applying a change always needs a confirmation"
+	if !p.SSHServer() {
+		g.sshOff()
+	}
 	if p.Edition == "desktop" {
 		// Basalt's preset (basalt-release) leaves Bluetooth off, which suits
 		// a server; the desktop's Bluetooth page needs the service.
@@ -810,6 +819,32 @@ func (g *gen) accounts() {
 		g.write("Authorize SSH keys for "+u.Name, g.t(home+"/.ssh/authorized_keys"), 0o600, strings.Join(u.SSHKeys, "\n")+"\n")
 		g.chroot("Give "+u.Name+" its authorized_keys", "chown", u.Name+":"+u.Name, home+"/.ssh/authorized_keys")
 	}
+}
+
+// basaltZoneNoSSH is the firewalld zone "basalt" without the SSH service,
+// for a system without the SSH server. It overrides the zone that
+// basalt-release-server ships in /usr/lib/firewalld/zones (SSH only), the
+// way `firewall-offline-cmd --zone=basalt --remove-service=ssh` would.
+const basaltZoneNoSSH = `<?xml version="1.0" encoding="utf-8"?>
+<!-- Written by the Basalt OS installer: the SSH server is off (plan: ssh.enabled).
+     Nothing is reachable from the network; add services explicitly, e.g.
+     firewall-cmd --permanent --zone=basalt --add-service=ssh -->
+<zone>
+  <short>Basalt</short>
+  <description>Basalt OS default zone. Nothing is allowed in; add services explicitly.</description>
+  <forward/>
+</zone>
+`
+
+// sshOff leaves the SSH server off: openssh-server's install scriptlet
+// enables sshd.service through basalt-release's presets (a server
+// default), so it is disabled again here, and the firewall zone no longer
+// lets SSH in.
+func (g *gen) sshOff() {
+	s := g.chroot("Leave the SSH server off (plan: ssh.enabled; the desktop default)", "systemctl", "disable", "sshd.service")
+	s.Note = "openssh-server stays installed; turn it on with: systemctl enable --now sshd and " +
+		"firewall-cmd --permanent --zone=basalt --add-service=ssh"
+	g.write("Close SSH in the firewall zone basalt", g.t("/etc/firewalld/zones/basalt.xml"), 0o644, basaltZoneNoSSH).Write.Parents = true
 }
 
 func (g *gen) repos() error {

@@ -645,6 +645,12 @@ Item {
                 }
                 Field { mono: true; visible: root.plan && root.plan.accounts.user; label: "Administrator SSH public key (optional)"
                     onTextChanged: if (root.plan && root.plan.accounts.user) root.edit(p => { p.accounts.user.ssh_keys = root.keys(text); }) }
+                // The SSH server: on for a server, off for the desktop unless
+                // the plan says otherwise (plan.SSHServer in the engine).
+                Check { width: parent.width; title: "Start the SSH server"
+                    detail: "Lets other computers log in over the network. Off by default on the desktop"
+                    checked: root.plan && (root.plan.ssh.enabled === true || (root.plan.ssh.enabled === undefined && root.plan.edition !== "desktop"))
+                    onToggled: on => root.edit(p => { p.ssh.enabled = on; }) }
                 Check { width: parent.width; title: "Allow password logins over SSH"; detail: "Not recommended: Basalt OS accepts public keys only"; checked: root.plan && root.plan.ssh.password_auth === true
                     onToggled: on => root.edit(p => { p.ssh.password_auth = on; }) }
             }

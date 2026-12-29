@@ -505,3 +505,80 @@ func TestSplash(t *testing.T) {
 		mustFind(t, list, "plymouth-set-default-theme basalt-pt_BR")
 	}
 }
+
+// The SSH server follows the edition: on for a server, off for the desktop
+// (sshd disabled again after openssh-server's preset enabled it, SSH out
+// of the firewall zone); ssh.enabled wins over both.
+func TestSSHServerFollowsTheEdition(t *testing.T) {
+	cases := []struct {
+		name    string
+		edition string
+		enabled *bool
+		want    bool
+	}{
+		{"server default", "server", nil, true},
+		{"desktop default", "desktop", nil, false},
+		{"desktop with ssh.enabled", "desktop", plan.Bool(true), true},
+		{"server without ssh.enabled", "server", plan.Bool(false), false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			p := basePlan("/dev/vda")
+			p.Edition = c.edition
+			p.SSH.Enabled = c.enabled
+			_, list := generate(t, p, facts("kvm", true))
+			_, svc := mustFind(t, list, "basalt-initial-snapshot basalt-grub-theme")
+			on := slices.Contains(svc.Argv, "sshd")
+			_, disable := find(list, "systemctl disable sshd.service")
+			zone := -1
+			for i, s := range list {
+				if s.Write != nil && s.Write.Path == "/mnt/sysroot/etc/firewalld/zones/basalt.xml" {
+					zone = i
+					if strings.Contains(s.Write.Content, `service name="ssh"`) {
+						t.Fatal("the zone written for a system without sshd lets SSH in")
+					}
+				}
+			}
+			if on != c.want || (disable.Title != "") == c.want || (zone >= 0) == c.want {
+				t.Fatalf("sshd enabled %v, disabled %v, zone written %v; want the SSH server %v",
+					on, disable.Title != "", zone >= 0, c.want)
+			}
+		})
+	}
+}
+
+// TestGoldenDesktopPackages keeps the package set of a desktop install on
+// the standard profile (the largest one) in testdata/. The release
+// closure check (scripts/release/closure-check.sh) installs exactly this
+// list against a repository tree, so a promoted channel is checked against
+// what the installer asks dnf for.
+func TestGoldenDesktopPackages(t *testing.T) {
+	p := basePlan("/dev/vda")
+	p.Edition = "desktop"
+	p.Profile = "standard"
+	r, _ := generate(t, p, facts("kvm", true))
+	install, exclude := Packages(r)
+	var b strings.Builder
+	b.WriteString("# The desktop edition on the standard profile (go test ./internal/steps -update).\n")
+	b.WriteString("# install: what dnf installs; exclude: what it may never install.\n")
+	for _, n := range install {
+		b.WriteString("install " + n + "\n")
+	}
+	for _, n := range exclude {
+		b.WriteString("exclude " + n + "\n")
+	}
+	got := b.String()
+	path := filepath.Join("testdata", "packages-desktop-standard.txt")
+	if *update {
+		if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("%v (run go test ./internal/steps -update)", err)
+	}
+	if got != string(want) {
+		t.Fatalf("desktop package set changed; review and run go test ./internal/steps -update\n%s", got)
+	}
+}
