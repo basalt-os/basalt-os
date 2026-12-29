@@ -1,0 +1,307 @@
+// Offline tests of the renewal Worker's handler (node --test), with
+// throwaway keys and an in-memory bucket. test/workerd.test.js runs the
+// bundled Worker in workerd as well.
+import assert from "node:assert/strict";
+import { before, describe, it } from "node:test";
+import { createHandler, MAX_SIGNATURE_BYTES } from "../src/handler.js";
+import { doubleSignature, fakeBucket, makeKey, signWith } from "./helpers.js";
+
+const NOW = 1_830_000_000;
+const DAY = 86400;
+const SECRET = "test-bearer-secret-0123456789abcdef0123456789";
+const DIR = "basalt-tools/44/x86_64/repodata";
+const ASC = `${DIR}/repomd.xml.asc`;
+const REPOMD = "<?xml version='1.0'?><repomd><revision>1829000000</revision></repomd>\n";
+const OTHERS = {
+  [`${DIR}/repomd.xml`]: REPOMD,
+  [`${DIR}/primary.xml.zst`]: "primary",
+  [`${DIR}/repomd.xml.schedule`]: "schedule",
+  "basalt-tools/44/x86_64/Packages/c/conductor-0.3.0-1.x86_64.rpm": "rpm",
+  "keys/openbasalt-release-key.asc": "published key",
+  "index.html": "install page",
+  "basalt/44/x86_64/repodata/repomd.xml": "<repomd>basalt</repomd>\n",
+};
+
+// Keys with an expiring subkey are made at the real time (OpenPGP.js reads
+// the primary key's expiration at the real time).
+const REAL = Math.floor(Date.now() / 1000);
+let key, otherKey, shortSubKey;
+before(async () => {
+  key = await makeKey();
+  otherKey = await makeKey({ name: "unknown (THROWAWAY)" });
+  // Its signing subkey expires 10 days after it was made.
+  shortSubKey = await makeKey({ name: "short subkey (THROWAWAY)", date: new Date((REAL - DAY) * 1000), subkeyExpiry: 10 * DAY });
+});
+
+function setup({ initial = OTHERS, secret = SECRET, limiter, now = NOW, k = key } = {}) {
+  const fb = fakeBucket(initial);
+  const handle = createHandler({ publicKey: k.armoredPublic, subkeys: [k.subFpr], now: () => now });
+  const env = { BUCKET: fb.bucket, RENEW_BEARER: secret, ...(limiter ? { RENEW_LIMITER: limiter } : {}) };
+  return { ...fb, env, handle };
+}
+
+function put(path, body, { auth = `Bearer ${SECRET}`, length, headers = {} } = {}) {
+  const bytes = typeof body === "string" ? new TextEncoder().encode(body) : body;
+  const h = { "content-type": "application/pgp-signature", ...headers };
+  if (auth !== null) h.authorization = auth;
+  if (length !== null) h["content-length"] = String(length ?? bytes.byteLength);
+  return new Request(`https://renew.example.invalid/${path}`, { method: "PUT", body: bytes, headers: h });
+}
+const get = (path, auth = `Bearer ${SECRET}`) =>
+  new Request(`https://renew.example.invalid/${path}`, { headers: auth ? { authorization: auth } : {} });
+const sign = (which, data, created, lifetime, k = key) => signWith(k, which, new TextEncoder().encode(data), { created, lifetime });
+
+async function expectStatus(res, status, pattern) {
+  const body = await res.text();
+  assert.equal(res.status, status, body);
+  if (pattern) assert.match(body, pattern);
+  return body;
+}
+// Nothing but repomd.xml.asc objects ever changes.
+function assertOnlyAscWritten(s) {
+  for (const c of s.calls.filter((c) => c.startsWith("put "))) assert.match(c, /^put [^ ]+\/repodata\/repomd\.xml\.asc$/);
+  for (const [k, v] of Object.entries(OTHERS)) assert.equal(new TextDecoder().decode(s.store.get(k).bytes), v, k);
+}
+
+describe("accepted", () => {
+  it("a valid signature by the accepted subkey over the stored repomd.xml", async () => {
+    const s = setup();
+    const sig = await sign(0, REPOMD, NOW - DAY);
+    const res = await s.handle(put(ASC, sig), s.env);
+    const body = JSON.parse(await expectStatus(res, 200));
+    assert.equal(body.key, ASC);
+    assert.equal(body.created, NOW - DAY);
+    assert.equal(body.expires, NOW - DAY + 14 * DAY);
+    const o = s.store.get(ASC);
+    assert.equal(new TextDecoder().decode(o.bytes), sig);
+    assert.deepEqual(o.httpMetadata, { contentType: "application/pgp-signature", cacheControl: "public, max-age=60" });
+    assert.match(o.customMetadata.sha256, /^[0-9a-f]{64}$/);
+    assert.equal(o.customMetadata.sha256, body.sha256);
+    assertOnlyAscWritten(s);
+  });
+
+  it("a signature created within the clock skew (30 minutes ahead)", async () => {
+    const s = setup();
+    await expectStatus(await s.handle(put(ASC, await sign(0, REPOMD, NOW + 1800)), s.env), 200);
+  });
+
+  it("a newer signature over the same repomd.xml replaces an older one", async () => {
+    const s = setup({ initial: { ...OTHERS, [ASC]: await sign(0, REPOMD, NOW - 8 * DAY) } });
+    await expectStatus(await s.handle(put(ASC, await sign(0, REPOMD, NOW - DAY)), s.env), 200);
+  });
+
+  it("a stored signature over another repomd.xml sets no lower bound (the publish repair)", async () => {
+    const s = setup({ initial: { ...OTHERS, [ASC]: await sign(0, "<repomd>older</repomd>\n", NOW) } });
+    await expectStatus(await s.handle(put(ASC, await sign(0, REPOMD, NOW - 2 * DAY)), s.env), 200);
+  });
+
+  it("a stored signature by another key, or created in the future, sets no lower bound", async () => {
+    for (const stored of [await sign(0, REPOMD, NOW, undefined, otherKey), await sign(0, REPOMD, NOW + 5 * DAY)]) {
+      const s = setup({ initial: { ...OTHERS, [ASC]: stored } });
+      await expectStatus(await s.handle(put(ASC, await sign(0, REPOMD, NOW - DAY)), s.env), 200);
+    }
+  });
+
+  it("a stored expired signature of the same repomd.xml is replaced by a newer one", async () => {
+    const s = setup({ initial: { ...OTHERS, [ASC]: await sign(0, REPOMD, NOW - 20 * DAY) } });
+    await expectStatus(await s.handle(put(ASC, await sign(0, REPOMD, NOW - DAY)), s.env), 200);
+  });
+
+  it("GET of repomd.xml, its signature and its schedule, with Last-Modified", async () => {
+    const s = setup();
+    for (const name of ["repomd.xml", "repomd.xml.schedule"]) {
+      const res = await s.handle(get(`${DIR}/${name}`), s.env);
+      assert.equal(res.status, 200);
+      assert.ok(res.headers.get("last-modified"));
+      assert.equal(await res.text(), OTHERS[`${DIR}/${name}`]);
+    }
+    await expectStatus(await s.handle(get(ASC), s.env), 404, /no such object/);
+    assert.ok(!s.calls.some((c) => c.startsWith("put ")));
+  });
+});
+
+describe("refused signatures", () => {
+  const cases = [
+    ["another key", () => sign(0, REPOMD, NOW - DAY, undefined, otherKey), 422, /metadata signing subkey/],
+    ["another signing subkey of the release key", () => sign(1, REPOMD, NOW - DAY), 422, /metadata signing subkey/],
+    ["the primary key", () => sign("primary", REPOMD, NOW - DAY), 422, /metadata signing subkey/],
+    ["a signature over other bytes", () => sign(0, REPOMD + " ", NOW - DAY), 422, /does not verify/],
+    ["an expired signature", () => sign(0, REPOMD, NOW - 15 * DAY), 422, /expired/],
+    ["a signature expiring within the hour", () => sign(0, REPOMD, NOW - 14 * DAY + 1800), 422, /expired or about to expire/],
+    ["a signature not valid yet", () => sign(0, REPOMD, NOW + 2 * 3600), 422, /not valid yet/],
+    ["a signature without expiration", () => sign(0, REPOMD, NOW - DAY, 0), 422, /without an expiration/],
+    ["a signature valid for more than 91 days", () => sign(0, REPOMD, NOW - DAY, 120 * DAY), 422, /longer than 91 days/],
+    ["two signatures in one body", () => doubleSignature(key, new TextEncoder().encode(REPOMD), NOW - DAY), 422, /exactly one/],
+    ["a body that is not a signature", async () => "hello", 400, /not an armored/],
+    ["a damaged armored signature", async () => "-----BEGIN PGP SIGNATURE-----\n\nAAAA\n-----END PGP SIGNATURE-----\n", 422, /not a readable/],
+  ];
+  for (const [name, make, status, re] of cases) {
+    it(name, async () => {
+      const s = setup();
+      await expectStatus(await s.handle(put(ASC, await make()), s.env), status, re);
+      assert.ok(!s.store.has(ASC));
+      assertOnlyAscWritten(s);
+    });
+  }
+
+  it("a signature by a subkey that has expired since", async () => {
+    // Made while the subkey was valid, checked 20 days later.
+    const s = setup({ k: shortSubKey, now: REAL + 20 * DAY });
+    const sig = await sign(0, REPOMD, REAL + 5 * DAY, 30 * DAY, shortSubKey);
+    await expectStatus(await s.handle(put(ASC, sig), s.env), 422, /subkey is expired or revoked/);
+  });
+
+  it("a signature that outlives its subkey", async () => {
+    const s = setup({ k: shortSubKey, now: REAL });
+    const sig = await sign(0, REPOMD, REAL - 3600, 14 * DAY, shortSubKey);
+    await expectStatus(await s.handle(put(ASC, sig), s.env), 422, /longer than the metadata signing subkey/);
+    // Within the subkey's life: accepted.
+    const ok = await sign(0, REPOMD, REAL - 3600, 7 * DAY, shortSubKey);
+    await expectStatus(await s.handle(put(ASC, ok), s.env), 200);
+  });
+
+  it("an older or equal signature than the stored one of the same repomd.xml", async () => {
+    const stored = await sign(0, REPOMD, NOW - DAY);
+    for (const created of [NOW - 8 * DAY, NOW - DAY]) {
+      const s = setup({ initial: { ...OTHERS, [ASC]: stored } });
+      await expectStatus(await s.handle(put(ASC, await sign(0, REPOMD, created)), s.env), 409, /not newer/);
+      assert.equal(new TextDecoder().decode(s.store.get(ASC).bytes), stored);
+    }
+  });
+
+  it("no repomd.xml stored for that repository", async () => {
+    const s = setup();
+    await expectStatus(await s.handle(put("basalt-testing/44/x86_64/repodata/repomd.xml.asc", await sign(0, REPOMD, NOW - DAY)), s.env), 409, /no repomd.xml/);
+  });
+
+  it("a signature of another repository's repomd.xml", async () => {
+    const s = setup();
+    const sig = await sign(0, "<repomd>basalt</repomd>\n", NOW - DAY);
+    await expectStatus(await s.handle(put(ASC, sig), s.env), 422, /does not verify/);
+  });
+
+  it("the stored signature changed during the request", async () => {
+    const s = setup({ initial: { ...OTHERS, [ASC]: await sign(0, REPOMD, NOW - 8 * DAY) } });
+    const realPut = s.bucket.put;
+    const sig = await sign(0, REPOMD, NOW - DAY);
+    s.env.BUCKET = {
+      get: (k) => s.bucket.get(k),
+      put: async (k, v, o) => {
+        s.seed(ASC, "changed by someone else");
+        return realPut(k, v, o);
+      },
+    };
+    await expectStatus(await s.handle(put(ASC, sig), s.env), 409, /changed during the request/);
+  });
+});
+
+describe("refused requests", () => {
+  it("other methods", async () => {
+    const s = setup();
+    for (const method of ["DELETE", "POST", "HEAD", "PATCH", "OPTIONS"]) {
+      const res = await s.handle(new Request(`https://renew.example.invalid/${ASC}`, { method, headers: { authorization: `Bearer ${SECRET}` } }), s.env);
+      assert.equal(res.status, 405, method);
+      assert.equal(res.headers.get("allow"), "GET, PUT");
+    }
+    assert.deepEqual(s.calls, []);
+  });
+
+  it("other paths and path tricks", async () => {
+    const s = setup();
+    const sig = await sign(0, REPOMD, NOW - DAY);
+    const paths = [
+      `${DIR}/repomd.xml`,
+      `${DIR}/repomd.xml.schedule`,
+      `${DIR}/primary.xml.zst`,
+      `${DIR}/repomd.xml.asc/`,
+      `${DIR}/repomd.xml.asc?x=1`,
+      `${DIR}/repomd.xml.asc.tmp`,
+      `${DIR}/REPOMD.XML.ASC`,
+      `${DIR}/repomd%2Exml.asc`,
+      `basalt-tools/44/x86_64/repodata%2Frepomd.xml.asc`,
+      `basalt-tools/44/x86_64//repodata/repomd.xml.asc`,
+      `basalt-tools/44/../44/x86_64/repodata/../../../index.html`,
+      `basalt-tools/44/x86_64/%2e%2e/repodata/repomd.xml.asc`,
+      `other/44/x86_64/repodata/repomd.xml.asc`,
+      `basalt-tools/44/riscv64/repodata/repomd.xml.asc`,
+      `basalt-tools/44444/x86_64/repodata/repomd.xml.asc`,
+      `basalt-tools/x/x86_64/repodata/repomd.xml.asc`,
+      `apt/dists/trixie/InRelease`,
+      `keys/openbasalt-release-key.asc`,
+      `index.html`,
+      ``,
+    ];
+    for (const p of paths) {
+      const res = await s.handle(put(p, sig), s.env);
+      assert.equal(res.status, 404, p);
+    }
+    for (const p of [`${DIR}/primary.xml.zst`, `keys/openbasalt-release-key.asc`, `index.html`, `basalt-tools/44/x86_64/Packages/c/conductor-0.3.0-1.x86_64.rpm`]) {
+      assert.equal((await s.handle(get(p), s.env)).status, 404, p);
+    }
+    assert.deepEqual(s.calls, []);
+  });
+
+  it("bad or missing authentication, before any bucket access", async () => {
+    const s = setup();
+    const sig = await sign(0, REPOMD, NOW - DAY);
+    for (const auth of [null, "", "Bearer", "Bearer ", "Bearer wrong", `Basic ${SECRET}`, `Bearer ${SECRET.slice(0, -1)}`, `Bearer ${SECRET}x`, `bearer ${SECRET}`]) {
+      await expectStatus(await s.handle(put(ASC, sig, { auth }), s.env), 401, /unauthorized/);
+      assert.equal((await s.handle(get(`${DIR}/repomd.xml`, auth), s.env)).status, 401);
+    }
+    assert.deepEqual(s.calls, []);
+  });
+
+  it("no bearer secret configured (or a short one)", async () => {
+    for (const secret of [null, "", "short"]) {
+      const s = setup({ secret });
+      await expectStatus(await s.handle(put(ASC, await sign(0, REPOMD, NOW - DAY), { auth: `Bearer ${secret}` }), s.env), 503, /not configured/);
+      assert.deepEqual(s.calls, []);
+    }
+  });
+
+  it("oversize or unsized bodies", async () => {
+    const s = setup();
+    const big = new Uint8Array(MAX_SIGNATURE_BYTES + 1).fill(65);
+    await expectStatus(await s.handle(put(ASC, big), s.env), 413);
+    await expectStatus(await s.handle(put(ASC, "x".repeat(10), { length: 99999999 }), s.env), 413);
+    await expectStatus(await s.handle(put(ASC, "x".repeat(10), { length: "12abc" }), s.env), 413);
+    await expectStatus(await s.handle(put(ASC, "x", { length: null }), s.env), 411);
+    assert.deepEqual(s.calls, []);
+  });
+
+  it("a body longer than its Content-Length says is cut off at the limit", async () => {
+    const s = setup();
+    const big = new Uint8Array(MAX_SIGNATURE_BYTES * 4).fill(65);
+    // A Request that claims a small length but streams more.
+    const stream = new Response(big).body;
+    const req = new Request(`https://renew.example.invalid/${ASC}`, {
+      method: "PUT",
+      body: stream,
+      duplex: "half",
+      headers: { authorization: `Bearer ${SECRET}`, "content-length": "100" },
+    });
+    await expectStatus(await s.handle(req, s.env), 413);
+  });
+
+  it("rate limited", async () => {
+    const s = setup({ limiter: { limit: async () => ({ success: false }) } });
+    await expectStatus(await s.handle(put(ASC, await sign(0, REPOMD, NOW - DAY)), s.env), 429);
+    assert.deepEqual(s.calls, []);
+  });
+});
+
+describe("embedded key", () => {
+  it("refuses a subkey list that names a fingerprint not in the key", async () => {
+    const handle = createHandler({ publicKey: key.armoredPublic, subkeys: [otherKey.subFpr], now: () => NOW });
+    const s = setup();
+    await assert.rejects(handle(put(ASC, await sign(0, REPOMD, NOW - DAY)), s.env), /not a subkey of the release key/);
+  });
+
+  it("the committed release key module lists signing subkeys of the release key", async () => {
+    const { METADATA_SUBKEYS, RELEASE_PUBLIC_KEY } = await import("../src/release-key.js");
+    const handle = createHandler({ publicKey: RELEASE_PUBLIC_KEY, subkeys: METADATA_SUBKEYS, now: () => NOW });
+    const s = setup();
+    // A throwaway key's signature is refused by the real embedded key.
+    await expectStatus(await handle(put(ASC, await sign(0, REPOMD, NOW - DAY)), s.env), 422, /metadata signing subkey/);
+  });
+});
