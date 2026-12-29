@@ -112,6 +112,10 @@ scripts/release/tests/metadata-expiry-test.sh || fail=1
 python3 -m py_compile scripts/release/tests/fake-s3.py && rm -rf scripts/release/tests/__pycache__ || fail=1
 scripts/release/tests/upload-test.sh || fail=1
 
+step "Image release: signed SHA256SUMS (throwaway keys), verify-iso.sh, the image upload against the fake S3 endpoint"
+shellcheck -x -S warning scripts/release/tests/iso-release-test.sh || fail=1
+scripts/release/tests/iso-release-test.sh || fail=1
+
 step "AppStream: the metadata of the packages validates, the catalog step builds a catalog dnf reads"
 shellcheck -x -S warning scripts/release/tests/appstream-test.sh || fail=1
 scripts/release/tests/appstream-test.sh || fail=1

@@ -412,6 +412,79 @@ the signed `repomd.xml` and every RPM against the signed primary metadata.
 `LIVE_SOURCE=obpkg` image builds use it, so an image holds only packages
 signed with the release key (see docs/installer.md).
 
+## Promoting packages
+
+Packages reach the official channel after basalt-testing. A promotion
+copies the published, signed RPMs of basalt-testing into the basalt
+channel as they are (no rebuild, no new package signature), with their
+source RPMs, together with any new build:
+
+```sh
+OB_REPO=basalt scripts/release/merge-published.sh /tmp/promote-in
+OB_FROM=basalt-testing OB_REPO=basalt scripts/release/promote.sh /tmp/promote-in obpkg/promote/44.0-alpha.1.list
+OB_REPO=basalt scripts/release/sign.sh --op /tmp/promote-in /tmp/promote-out
+scripts/release/closure-check.sh /tmp/promote-out/basalt
+OB_REPO=basalt scripts/release/client-test.sh /tmp/promote-out packages/basalt-release/RPM-GPG-KEY-basalt basalt-release basalt-desktop basalt-installer-gui
+scripts/release/upload.sh /tmp/promote-out
+```
+
+- `/tmp/promote-in` starts with the new builds (unsigned, with their
+  `SHA256SUMS`), or with an empty `SHA256SUMS` when nothing is rebuilt.
+- `promote.sh` reads the list (`<name> <version>-<release> <arch>` per
+  line), mirrors basalt-testing with `mirror-published.sh` (binary and
+  source trees, every file checked against the signed metadata) and adds
+  each listed RPM and its source RPM to the input and to `PUBLISHED`, so
+  `sign.sh` checks their signature by the packages subkey and indexes
+  them in basalt.
+- `closure-check.sh TREE` resolves, in a Fedora container, the live
+  desktop image's packages and an installed desktop's packages (the
+  installer's list in
+  `packages/basalt-installer/internal/steps/testdata/packages-desktop-standard.txt`)
+  against Fedora and TREE alone, basalt-testing off, with the metadata
+  signature checked. It fails when anything the desktop needs is missing
+  from TREE, before anything is uploaded. With `--testing TESTING_TREE`
+  (a mirror of basalt-testing) it prints the packages that only
+  basalt-testing provides: the list for the next promotion.
+
+## Installation images
+
+Images are built from signed trees only (docs/versioning.md, Release
+builds), then their checksums are signed with the releases subkey of the
+release key (`2F99675812FB851DCF037753FF36A935DF30DC8F`, the subkey that
+signs nothing but image checksums) and uploaded:
+
+```sh
+scripts/release/sign-iso.sh --op build/live /tmp/iso-out
+scripts/release/verify-iso.sh /tmp/iso-out/iso/testing/44.0-alpha.1
+scripts/release/upload.sh /tmp/iso-out
+scripts/release/verify-iso.sh https://obpkg.org/iso/testing/44.0-alpha.1/
+```
+
+- `sign-iso.sh` (modes `--op`, `--key-file`, `--test-key`, like
+  `sign.sh`) takes the images of one release version from the build
+  directory, refuses development images and test variants (a `LIVE_NAME`
+  suffix), writes `SHA256SUMS` and `SHA256SUMS.asc` (a detached signature
+  that does not expire) and lays them out as served:
+  `iso/testing/<version>/` for alpha, beta and release candidate images,
+  `iso/<version>/` for an official release. The secret export must hold
+  the releases subkey; an export without it (the packages subkey alone,
+  for example) is refused before anything is signed, and the key files are
+  shredded when the script exits. The signature is checked with the
+  public key alone before `SIGNED-OK` is written.
+- `upload.sh` uploads the images first (`Cache-Control: public,
+  max-age=2592000, immutable`), then `SHA256SUMS.asc` and `SHA256SUMS`
+  (`max-age=60`). A published release directory never changes: a file
+  that is already there with other content stops the upload before
+  anything is sent, identical files are skipped (an interrupted upload is
+  run again), and a tree signed with a test key never goes to the obpkg
+  bucket.
+- `verify-iso.sh` is what a person runs on a download, or the owner on the
+  published directory (only the sums and their signature unless an image
+  name is given). docs/versioning.md has the same check by hand.
+- `scripts/release/tests/iso-release-test.sh` (`make iso-release-test`,
+  part of `make ci-lint`) runs these steps with throwaway keys and the fake
+  S3 endpoint.
+
 ## Later publishes
 
 The metadata from `sign.sh` lists only the packages of its input. A later
