@@ -100,8 +100,8 @@ func TestRunCheckBlackHole(t *testing.T) {
 		t.Fatalf("outcome: %+v", st)
 	}
 	for _, r := range st.Repos {
-		if r.Cause != CauseTimeout {
-			t.Fatalf("%s: cause %s", r.ID, r.Cause)
+		if r.Cause != CauseTimeout || r.Detail != "the repository did not answer in time" {
+			t.Fatalf("%s: cause %s, detail %q (dnf's banner is no reason)", r.ID, r.Cause, r.Detail)
 		}
 	}
 	// 9 minutes of budget, 100 s per repository: five ran, the sixth was

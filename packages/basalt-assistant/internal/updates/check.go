@@ -357,10 +357,15 @@ func failureDetail(out string) string {
 	}
 	if best == "" {
 		for i := len(lines) - 1; i >= 0; i-- {
-			if l := strings.TrimSpace(lines[i]); l != "" && !strings.HasPrefix(l, "exit=") {
-				best = l
-				break
+			// dnf's banner and its progress lines say nothing.
+			raw := lines[i]
+			l := strings.TrimSpace(raw)
+			if l == "" || strings.HasPrefix(l, "exit=") || strings.HasPrefix(raw, " ") || l == "Updating and loading repositories:" ||
+				l == "Repositories loaded." {
+				continue
 			}
+			best = l
+			break
 		}
 	}
 	return clip(best, 400)
@@ -404,8 +409,8 @@ func Evaluate(attempts []Attempt, prev CheckState, now time.Time, synced bool) C
 		}
 		if a.TimedOut {
 			fails[i] = Failure{Cause: CauseTimeout, Detail: "the repository did not answer in time"}
-			if strings.TrimSpace(a.Out) != "" {
-				fails[i].Detail += ": " + failureDetail(a.Out)
+			if d := failureDetail(a.Out); d != "" {
+				fails[i].Detail += ": " + d
 			}
 		} else {
 			fails[i] = ParseFailure(a.Out)
