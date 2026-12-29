@@ -172,6 +172,13 @@ done
 %post
 %tmpfiles_create %{name}.conf
 %systemd_post basalt-assistantd.service basalt-notify.service basalt-audit-rotate.timer basalt-updates-check.timer
+# The daily update check came with 0.14: an upgrade from an older version
+# applies its preset once (a later "systemctl disable" by an administrator
+# stays as it is).
+if [ ! -e %{_sharedstatedir}/basalt-assistant/.updates-check-timer-preset ]; then
+  if [ "$1" -gt 1 ]; then systemctl --no-reload preset basalt-updates-check.timer >/dev/null 2>&1 || :; fi
+  touch %{_sharedstatedir}/basalt-assistant/.updates-check-timer-preset 2>/dev/null || :
+fi
 
 %preun
 %systemd_preun basalt-assistantd.service basalt-notify.service basalt-audit-rotate.service basalt-audit-rotate.timer basalt-updates-check.timer

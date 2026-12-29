@@ -264,9 +264,12 @@ func clipOut(s string, n int) string {
 
 func (a *app) writeUpdates(r updates.Report) {
 	say := func(f string, args ...any) { fmt.Fprintf(a.out, f+"\n", args...) }
-	if r.Checked == "" {
+	switch {
+	case r.Checked == "":
 		say("Never checked for updates here: sudo basalt updates check")
-	} else {
+	case r.Check != nil && r.Check.State != updates.CheckOK && r.Check.State != updates.CheckNever:
+		say("Last successful check: %s", r.Checked)
+	default:
 		say("Last check: %s", r.Checked)
 	}
 	if r.Running != nil {
