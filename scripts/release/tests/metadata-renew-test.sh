@@ -167,8 +167,12 @@ sign_at "$obj/$R/repomd.xml.asc" "$t0" 14
 cp "$obj/$R/repomd.xml.asc" "$tmp/sig0.asc"
 schedule() { # schedule SIGNER OUT [T0] [FIRST] [SCHEDULE_DAYS]: from T0 (default: the T0 above)
   FPR="$1" PASSFILE="$shm/pass" T0="${3:-$t0}" FIRST="${4:-$tmp/sig0.asc}" VALID_DAYS=14 SCHEDULE_DAYS="${5:-28}" \
-    RECIPIENT="$tmp/renewal.asc" LABEL=basalt-tools/44/x86_64 "$rel/sign-schedule.sh" "$obj/$R/repomd.xml" "$2"
+    RECIPIENT="$tmp/renewal.asc" LABEL=basalt-tools/44/x86_64 "$rel/sign-schedule.sh" "$obj/$R/repomd.xml" "$2" \
+    2> >(tee -a "$tmp/stderr.log" >&2)
 }
+# Every run's stderr (or combined output) is kept here: no write error may
+# show in it, so a real error is never lost among harmless ones.
+: >"$tmp/stderr.log"
 
 # --- 1. sign-schedule.sh --------------------------------------------------------
 rep="$(schedule "$fpr" "$obj/$R/repomd.xml.schedule")"
@@ -206,6 +210,7 @@ renew() { # renew [VAR=VALUE...]: metadata-renew.sh through the S3 API, output i
     OB_R2_ACCESS_KEY_ID_FILE="$tmp/key_id" OB_R2_SECRET_ACCESS_KEY_FILE="$tmp/secret" \
     OB_METADATA_PINS="$tmp/pins" OB_RELEASE_PUBKEY="$tmp/release.asc" OB_SIGNING_SUBKEY="$fpr" \
     OB_RENEW_KEY_FILE="$shm/renewal-secret.asc" OB_RENEW_UPLOAD=s3 "$@" "$rel/metadata-renew.sh" 2>&1)" || rc=$?
+  printf '%s\n' "$out" >>"$tmp/stderr.log"
 }
 created() { gpg --batch --status-fd 1 --verify "$obj/$R/repomd.xml.asc" "$obj/$R/repomd.xml" 2>/dev/null | awk '/^\[GNUPG:\] VALIDSIG / {print $5; exit}'; }
 puts() { grep -c '^PUT ' "$tmp/s3/requests" || true; }
@@ -373,6 +378,7 @@ report() {
   rc=0
   out="$(env OB_PUBLIC_URL="$public" OB_R2_BUCKET=testbucket OB_METADATA_PINS="$tmp/pins" OB_RELEASE_PUBKEY="$tmp/release.asc" \
     OB_SIGNING_SUBKEY="$fpr" "$rel/metadata-renew.sh" 2>&1)" || rc=$?
+  printf '%s\n' "$out" >>"$tmp/stderr.log"
 }
 : >"$tmp/s3/requests"
 report
@@ -386,6 +392,7 @@ eq "the renewal key without bucket credentials is refused" 1 "$rc"
 rc=0
 out="$(env OB_PUBLIC_URL="$public" OB_R2_BUCKET=testbucket OB_METADATA_PINS="$tmp/pins" OB_RELEASE_PUBKEY="$tmp/release.asc" \
   OB_SIGNING_SUBKEY="$fpr" OB_RENEW_KEY_FILE="$shm/renewal-secret.asc" OB_RENEW_NOW=$((t0 + 22 * day)) "$rel/metadata-renew.sh" --dry-run 2>&1)" || rc=$?
+printf '%s\n' "$out" >>"$tmp/stderr.log"
 has "dry run (key, no bucket) plans a signature" "plan basalt-tools/44/x86_64: would publish" "$out"
 rc=0
 OB_R2_BUCKET=obpkg OB_RENEW_NOW=1 OB_METADATA_PINS="$tmp/pins" "$rel/metadata-renew.sh" >/dev/null 2>&1 || rc=$?
@@ -398,6 +405,7 @@ wcase() { # wcase NAME PATTERN VAR=VALUE...: metadata-renew.sh must fail and pri
   rc=0
   out="$(env OB_PUBLIC_URL="$public" OB_METADATA_PINS="$tmp/pins" OB_RELEASE_PUBKEY="$tmp/release.asc" OB_SIGNING_SUBKEY="$fpr" \
     OB_RENEW_KEY_FILE="$shm/renewal-secret.asc" "$@" "$rel/metadata-renew.sh" 2>&1)" || rc=$?
+  printf '%s\n' "$out" >>"$tmp/stderr.log"
   eq "$name: refused" 1 "$rc"
   has "$name: says why" "$pat" "$out"
 }
@@ -659,6 +667,11 @@ eq "pins: the new repomd.xml with its revision, the source pin and the other rep
   "$(printf '%064d' 1)  basalt-testing/44/source/repodata/repomd.xml  2|$(sha "$d/basalt-testing/44/x86_64/repodata/repomd.xml" | cut -d' ' -f1)  basalt-testing/44/x86_64/repodata/repomd.xml  1797000000|$(sha "$obj/$R/repomd.xml" | cut -d' ' -f1)  $R/repomd.xml  $rev0" \
   "$(grep -v '^#' "$tmp/pins2" | tr '\n' '|' | sed 's/|$//')"
 has "pins: a kept source pin is named" "basalt-testing/44/source/repodata/repomd.xml stays pinned" "$out"
+
+wait
+hasnt "no run of sign-schedule.sh or metadata-renew.sh printed a write error" "Broken pipe" "$(cat "$tmp/stderr.log")"
+grep -q 'plan basalt-tools/44/x86_64' "$tmp/stderr.log" && pass=$((pass + 1)) ||
+  { echo "FAIL the stderr log holds the runs' output" >&2; fails=$((fails + 1)); }
 
 printf 'metadata-renew-test: %d passed, %d failed\n' "$pass" "$fails" >&2
 [[ $fails == 0 ]]

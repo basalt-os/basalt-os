@@ -49,9 +49,12 @@ count=$((SCHEDULE_DAYS / STEP_DAYS))
 # planned_ok SIG CREATED EXPIRES: a good signature of repomd.xml by FPR with
 # exactly these times (VALIDSIG <fpr> <date> <created> <expires>).
 planned_ok() {
-  local st vfpr vcreated vexp
+  local st vfpr vcreated vexp valid
   st="$(gpg --batch --status-fd 1 --verify "$1" "$repomd" 2>/dev/null || true)"
-  read -r vfpr vcreated vexp < <(awk '/^\[GNUPG:\] VALIDSIG / {print $3, $5, $6; exit}' <<<"$st"; echo) || true
+  # Read from a variable, not a process substitution: read stops at the
+  # first line and a writer behind it would hit a closed pipe.
+  valid="$(awk '/^\[GNUPG:\] VALIDSIG / {print $3, $5, $6; exit}' <<<"$st")" || valid=""
+  read -r vfpr vcreated vexp <<<"$valid" || true
   [[ "${vfpr:-}" == "${FPR^^}" && "${vcreated:-}" == "$2" && "${vexp:-}" == "$3" ]]
 }
 
