@@ -44,8 +44,9 @@ Additional drivers (and `basalt drivers`) installs the NVIDIA driver for
 Turing and newer GPUs from the opt-in `basalt-nonfree` repository, with
 kernel modules built and signed for every Basalt OS kernel, so Secure Boot
 stays on ([docs/nvidia.md](docs/nvidia.md)). A live
-image lets you try it without installing (see "The live desktop image" in
-[docs/installer.md](docs/installer.md)).
+image lets you try it without installing (see
+[docs/install-guide.md](docs/install-guide.md), and "The live desktop
+image" in [docs/installer.md](docs/installer.md)).
 
 How it works and why: [docs/design.md](docs/design.md),
 [docs/secure-boot.md](docs/secure-boot.md) and, for the system assistant
@@ -67,10 +68,17 @@ follow).
 Basalt OS is young, and what you notice now shapes it. We would love to
 hear what broke, what confused you and what you wish it did.
 
-- Try it: a live ISO you can boot without installing is coming soon. Today
-  you can build the installer ISO from this repository (see Build) and
-  install it in a virtual machine (see Lab and [docs/lab.md](docs/lab.md)).
-  It is pre-alpha, so use a virtual machine or a spare computer.
+- Try it: download the live desktop image, 44.0-alpha.1, from
+  [basalt-os.org/download](https://basalt-os.org/download/). You can boot
+  it without installing anything, and install from it. Read the
+  [release notes](docs/releases/44.0-alpha.1.md), the
+  [install guide](docs/install-guide.md), the
+  [hardware notes](docs/hardware.md) and the
+  [known issues](docs/known-issues.md) first, and
+  [verify the download](docs/verify-download.md). It is pre-alpha, so use
+  a virtual machine or a spare computer, and back up first. You can also
+  build the installer ISO from this repository (see Build) and install it
+  in a virtual machine (see Lab and [docs/lab.md](docs/lab.md)).
 - Tell us, three ways: the form at
   [basalt-os.org](https://basalt-os.org/#feedback), an e-mail to
   feedback@basalt-os.org, or from inside the system with `basalt
