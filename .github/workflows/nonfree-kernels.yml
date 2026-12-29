@@ -1,0 +1,80 @@
+# Which Fedora kernels are waiting for their signed NVIDIA module? The
+# basalt-nonfree channels ship the NVIDIA kernel modules prebuilt and
+# signed for each Fedora kernel, and kmod-nvidia-open holds a newer kernel
+# back on machines with the driver until its module is published
+# (docs/nvidia.md, Kernel module alert). This job reads Fedora's
+# repositories and the published channels at https://obpkg.org with the
+# public release key (scripts/release/nonfree-kernel-check.sh) and keeps
+# one GitHub issue per waiting kernel (scripts/release/nonfree-kernel-issues.sh):
+# - a kernel of Fedora's updates without its module fails the run and
+#   opens or updates the issue "Kernel K is waiting for its signed NVIDIA
+#   module", with the commands to build, sign and publish it;
+# - a kernel of updates-testing without its module is a warning
+#   annotation and the issue "Build the NVIDIA module ahead of time for
+#   kernel K (updates-testing)"; the run passes;
+# - a channel that is not published is reported and skipped;
+# - a channel that cannot be read or verified fails the run.
+# The workflow closes an issue once its kernel no longer waits. No
+# secrets: the job token may only write issues. The job summary has the
+# report. scripts/release/nonfree-kernel-watch.sh runs the same check
+# outside GitHub.
+name: Nonfree kernels
+
+on:
+  schedule:
+    - cron: "37 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nonfree-kernels
+  cancel-in-progress: false
+
+jobs:
+  kernels:
+    name: NVIDIA modules for Fedora's kernels
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compare Fedora's kernels with the published modules
+        id: check
+        run: |
+          rc=0
+          scripts/release/nonfree-kernel-check.sh --json >"$RUNNER_TEMP/kernels.json" || rc=$?
+          echo "rc=$rc" >>"$GITHUB_OUTPUT"
+          {
+            echo '```json'
+            cat "$RUNNER_TEMP/kernels.json"
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
+      - name: Open, update or close the kernel issues
+        if: always() && steps.check.outputs.rc != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if [[ -s "$RUNNER_TEMP/kernels.json" ]]; then
+            scripts/release/nonfree-kernel-issues.sh "$RUNNER_TEMP/kernels.json"
+          else
+            echo "::error title=NVIDIA kernel modules::the check gave no report"
+            exit 1
+          fi
+      - name: Result
+        if: always() && steps.check.outputs.rc != ''
+        env:
+          RC: ${{ steps.check.outputs.rc }}
+        run: |
+          case "$RC" in
+            0) echo "every Fedora kernel has its NVIDIA module" ;;
+            3) echo "::warning title=NVIDIA kernel modules::an updates-testing kernel has no module yet: build it ahead of time (see the issue)" ;;
+            2) echo "::error title=NVIDIA kernel modules::a kernel of Fedora's updates is waiting for its signed module (see the issue)"; exit 1 ;;
+            *) echo "::error title=NVIDIA kernel modules::the check could not read or verify every channel (exit $RC)"; exit 1 ;;
+          esac

@@ -7,7 +7,7 @@
 #                                   has the tools (what CI does)
 #
 # Checks: `make lint` (shell and Python syntax, ShellCheck, ksvalidator),
-# the basalt-nvidia tests, the basalt-dev tests (scripts/dev/tests),
+# the basalt-nvidia tests, the NVIDIA kernel module alert tests, the basalt-dev tests (scripts/dev/tests),
 # ShellCheck on the CI scripts, the basalt-llm model selection tests, the upload.sh tests
 # (a local fake S3 endpoint), the repository metadata expiry and renewal tests, the AppStream metadata
 # and catalog tests, rpmlint on every package spec (filters in
@@ -175,6 +175,10 @@ shellcheck -x -S warning packages/nvidia/check-identical.sh packages/nvidia/basa
   packages/nvidia/basalt-nvidia/99-zz-basalt-nvidia.install packages/nvidia/basalt-nvidia/basalt-nvidia-run \
   packages/nvidia/tests/basalt-nvidia-test.sh scripts/lab/nvidia-test.sh scripts/release/nonfree-kernels.sh || fail=1
 packages/nvidia/tests/basalt-nvidia-test.sh || fail=1
+
+step "NVIDIA kernel module alert: nonfree-kernel-check.sh against fake signed channels, the issue logic with a stub gh"
+shellcheck -x -S warning scripts/release/tests/nonfree-kernel-check-test.sh || fail=1
+scripts/release/tests/nonfree-kernel-check-test.sh || fail=1
 
 step "Python syntax: evaluation suite tools, ledger and gate lab fixtures"
 python3 -m py_compile eval/tools/*.py && rm -rf eval/tools/__pycache__ || fail=1

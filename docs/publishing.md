@@ -169,11 +169,13 @@ docs/nvidia.md, Installing).
 New Fedora kernels need their modules quickly: a new install takes the
 newest kernel of Fedora's updates, and `basalt drivers` offers the driver
 only when the channel has the module for the running kernel.
-`scripts/release/nonfree-kernels.sh` (no secrets; meant to run on a
-schedule, like metadata-expiry.sh) fails when, in a
-published channel, the newest kernel of Fedora's fedora and updates
-repositories has no module or `kmod-nvidia-open` does not follow it, and
-warns about an updates-testing kernel without a module. Build with
+`scripts/release/nonfree-kernel-check.sh` (no secrets) fails when, in a
+published channel, a kernel of Fedora's updates repository has no module
+or `kmod-nvidia-open` does not follow the newest stable kernel, and
+reports an updates-testing kernel without a module (exit 3). The
+scheduled workflow `.github/workflows/nonfree-kernels.yml` runs it every
+day and keeps one issue per waiting kernel with the commands below
+(docs/nvidia.md, Kernel module alert). Build with
 `NONFREE_TESTING_KERNELS=1`, so the module is ready before the kernel
 reaches updates. A build lists the kernels it builds in `KERNELS`; a module
 already published for one of them is kept byte-identical by
@@ -193,7 +195,7 @@ OB_REPO=basalt-nonfree-testing scripts/release/merge-published.sh /tmp/follower-
 OB_REPO=basalt-nonfree-testing scripts/release/sign.sh --op /tmp/follower-in /tmp/follower-out
 OB_REPO=basalt-nonfree-testing CLIENT_TEST_DEPS_URL=https://obpkg.org/basalt scripts/release/client-test.sh /tmp/follower-out packages/basalt-release/RPM-GPG-KEY-basalt nvidia-driver-compute
 scripts/release/upload.sh /tmp/follower-out
-scripts/release/nonfree-kernels.sh
+scripts/release/nonfree-kernel-check.sh
 ```
 
 It refuses a kernel without a published module and an updates-testing
@@ -494,7 +496,10 @@ loginctl enable-linger "$USER"
 
 A disabled workflow is enabled again with
 `gh workflow enable metadata-renew.yml --repo basalt-os/basalt-os` (and the
-same for `metadata-expiry.yml`). No commits are made just to keep the
+same for `metadata-expiry.yml` and `nonfree-kernels.yml`). The NVIDIA
+kernel module check has its own watch outside GitHub,
+`scripts/release/nonfree-kernel-watch.sh`, with the same hook convention
+(docs/nvidia.md, Kernel module alert). No commits are made just to keep the
 repository active.
 
 ### What to do, and how often
