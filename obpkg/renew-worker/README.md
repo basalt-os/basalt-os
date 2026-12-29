@@ -29,15 +29,20 @@ What it accepts, on its own route (`renew.obpkg.org` in `wrangler.toml`):
     91 days after its creation and not after the subkey's, by a subkey
     that is neither expired nor revoked now;
   - is newer than the stored `repomd.xml.asc` when that one is a good
-    signature of the same `repomd.xml` (expired or not): its creation
-    time must be later and its expiration no earlier, so an older entry
-    of a schedule cannot replace a newer one and a write never shortens
-    what clients accept;
+    signature of the same `repomd.xml` (expired or not): at least a day
+    old (`SETTLE_SECONDS`, the same as `OB_RENEW_DELAY_HOURS` in
+    `metadata-renew.sh`), created later and expiring no earlier, so an
+    older entry of a schedule cannot replace a newer one, a write never
+    shortens what clients accept, and no entry goes out before clients
+    with a late clock accept it; a stored signature without expiration
+    is never replaced here (the owner's upload replaces it);
   - is exactly one armor block, without armor headers or anything after
     it, holding one signature packet and nothing else;
 
   and, if `repomd.xml` did not change since its bytes were checked (its
-  metadata is read again right before the write), the verified signature
+  metadata is read again right before the write), with a write that is
+  conditional on the stored signature not having changed (or, with none
+  stored, on there still being none), the verified signature
   packet is armored again and written with `Content-Type:
   application/pgp-signature`, `Cache-Control: public, max-age=60` and the
   `sha256` metadata, as `metadata-renew.sh` writes it through the S3 API.
@@ -69,6 +74,9 @@ made over the stored `repomd.xml` and that is valid now.
   `embed-key.sh --check`;
 - `wrangler.toml`: name, R2 binding, route, rate limit; no account ID,
   token or secret;
+- `probe/entry.js` and `wrangler.probe.toml`: a one-time check of the R2
+  write conditions on a scratch bucket (never `obpkg`), run by the owner
+  with `wrangler dev --remote` and by the workerd test; never deployed;
 - `test/handler.test.js` (`npm test`): the rules, with throwaway keys and
   an in-memory bucket; `test/workerd.test.js` (`npm run test:workerd`):
   the bundled Worker in workerd with a local R2 bucket; `test/local-server.js`:

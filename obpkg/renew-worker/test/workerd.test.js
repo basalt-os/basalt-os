@@ -98,10 +98,11 @@ describe("workerd: throwaway key compiled in", () => {
     assert.equal(o.customMetadata.sha256, (await res.json()).sha256);
   });
 
-  it("refuses an older one, another subkey, other bytes", async () => {
+  it("refuses an older one, one less than a day old, another subkey, other bytes", async () => {
     const data = new TextEncoder().encode(REPOMD);
     for (const [sig, status] of [
       [await signWith(key, 0, data, { created: now() - 3 * DAY }), 409],
+      [await signWith(key, 0, data, { created: now() - 3600 }), 409],
       [await signWith(key, 1, data, { created: now() - 60 }), 422],
       [await signWith(key, 0, new TextEncoder().encode("other"), { created: now() - 60 }), 422],
     ]) {
@@ -111,15 +112,18 @@ describe("workerd: throwaway key compiled in", () => {
   });
 
   it("refuses data after the signature, and stores the signature armored again", async () => {
+    // Another repository, with no signature stored yet (create only).
+    const dir2 = "basalt-testing/44/x86_64/repodata";
+    await bucket.put(`${dir2}/repomd.xml`, REPOMD);
     const data = new TextEncoder().encode(REPOMD);
     const sig = await signWith(key, 0, data, { created: now() - DAY / 2 });
-    let res = await put(mf, ASC, sig + "trailing data\n");
+    let res = await put(mf, `${dir2}/repomd.xml.asc`, sig + "trailing data\n");
     assert.equal(res.status, 422, await res.text());
     // CRLF line ends and a trailing blank line: accepted, stored canonical.
-    res = await put(mf, ASC, sig.replace(/\n/g, "\r\n") + "\r\n");
+    res = await put(mf, `${dir2}/repomd.xml.asc`, sig.replace(/\n/g, "\r\n") + "\r\n");
     const body = await res.json();
     assert.equal(res.status, 200, JSON.stringify(body));
-    const o = await bucket.get(ASC);
+    const o = await bucket.get(`${dir2}/repomd.xml.asc`);
     assert.equal(await o.text(), sig);
     assert.equal(o.customMetadata.sha256, body.sha256);
   });
@@ -174,6 +178,22 @@ describe("workerd: an RSA 4096 key, the release key's algorithm", () => {
       assert.equal(res.status, 422, await res.text());
       res = await put(mf, ASC, await signWith(key, 0, data, { created: now() - DAY }));
       assert.equal(res.status, 200, await res.text());
+    } finally {
+      await mf.dispose();
+    }
+  });
+});
+
+describe("workerd: the R2 conditions the Worker relies on (probe/entry.js)", () => {
+  it("create only when missing, refused when present or on another etag", async () => {
+    const script = await bundle(resolve(here, "../probe/entry.js"));
+    const mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script, compatibilityDate: "2026-12-01", r2Buckets: ["PROBE"] }));
+    try {
+      await mf.ready;
+      const res = await mf.dispatchFetch("https://probe.example.invalid/");
+      const body = await res.json();
+      assert.equal(res.status, 200, JSON.stringify(body));
+      assert.deepEqual(body, { createdWhenMissing: true, refusedWhenPresent: true, refusedOnOtherEtag: true, writtenOnSameEtag: true, removed: true, ok: true });
     } finally {
       await mf.dispose();
     }

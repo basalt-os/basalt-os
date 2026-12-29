@@ -28,7 +28,7 @@ const toSeconds = (d) => Math.floor(d.getTime() / 1000);
 const BEGIN = "-----BEGIN PGP SIGNATURE-----";
 const END = "-----END PGP SIGNATURE-----";
 
-function sameBytes(a, b) {
+export function sameBytes(a, b) {
   if (a.byteLength !== b.byteLength) return false;
   for (let i = 0; i < a.byteLength; i++) if (a[i] !== b[i]) return false;
   return true;
@@ -38,7 +38,7 @@ function sameBytes(a, b) {
 // header format (gpg writes the old one, OpenPGP.js the new one); null for
 // a stream that is not a sequence of complete packets with definite
 // lengths (partial or indeterminate lengths are not used for signatures).
-function splitPackets(bytes) {
+export function splitPackets(bytes) {
   const out = [];
   let i = 0;
   while (i < bytes.length) {
@@ -104,7 +104,11 @@ export async function loadVerifier({ publicKey, subkeys }) {
     const packets = signature.packets;
     if (packets.length !== 1) throw new SignatureError("exactly one signature expected");
     if (strict) {
-      // Packets OpenPGP.js skips while reading (marker, padding) are refused here.
+      // Packets OpenPGP.js skips while reading (marker, padding) are refused
+      // here. The armor checksum (CRC24) is not checked (OpenPGP.js ignores
+      // it, as RFC 9580 allows): it guards only against transport damage,
+      // the signature itself is verified below, and what is stored is
+      // armored again with a checksum of its own.
       let raw;
       try {
         raw = (await unarmor(armoredSignature)).data;

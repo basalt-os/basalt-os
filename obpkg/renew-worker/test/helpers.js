@@ -68,7 +68,8 @@ export async function doubleSignature(key, data, created) {
 const enc = new TextEncoder();
 const toBytes = (v) => (typeof v === "string" ? enc.encode(v) : new Uint8Array(v));
 
-// An R2 bucket in memory: get, head, put (with onlyIf.etagMatches) and
+// An R2 bucket in memory: get, head, put (with onlyIf.etagMatches or
+// etagDoesNotMatch) and
 // nothing else; any other method throws, so a test fails if the Worker
 // tries one. hooks.afterGet(key, seed) runs after each get, so a test can
 // make something else write in the middle of a request.
@@ -119,6 +120,8 @@ export function fakeBucket(initial = {}, hooks = {}) {
       calls.push(`put ${key}`);
       const cur = store.get(key);
       if (opts.onlyIf?.etagMatches && (!cur || cur.etag !== opts.onlyIf.etagMatches)) return null;
+      // etagDoesNotMatch "*": create only, as R2 documents for If-None-Match.
+      if (opts.onlyIf?.etagDoesNotMatch && cur && (opts.onlyIf.etagDoesNotMatch === "*" || cur.etag === opts.onlyIf.etagDoesNotMatch)) return null;
       put(key, value, opts);
       return { key };
     },

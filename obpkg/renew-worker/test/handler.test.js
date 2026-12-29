@@ -6,6 +6,7 @@ import { before, describe, it } from "node:test";
 import { createHash } from "node:crypto";
 import { readSignature } from "openpgp";
 import { createHandler, MAX_SIGNATURE_BYTES } from "../src/handler.js";
+import { sameBytes, splitPackets } from "../src/verify.js";
 import { doubleSignature, fakeBucket, makeKey, oldFormat, signWith, withMarker } from "./helpers.js";
 
 const NOW = 1_830_000_000;
@@ -97,12 +98,52 @@ describe("accepted", () => {
     assert.equal(new TextDecoder().decode(s.store.get(ASC).bytes), (await openpgpRead(sig)).armor());
   });
 
-  it("the next schedule entry: created later and expiring later than the stored one", async () => {
-    const s = setup({ initial: { ...OTHERS, [ASC]: await sign(0, REPOMD, NOW - 8 * DAY) } });
+  it("weekly schedule entries as the daily run publishes them, 25 hours after their creation", async () => {
+    // Entries every 7 days, each valid 14; the run publishes entry k once it
+    // is a day old, replacing entry k-1.
+    const T0 = NOW - 30 * DAY;
+    let stored = await sign(0, REPOMD, T0);
+    for (let k = 1; k <= 4; k++) {
+      const at = T0 + 7 * k * DAY + 25 * 3600;
+      const s = setup({ initial: { ...OTHERS, [ASC]: stored }, now: at });
+      const entry = await sign(0, REPOMD, T0 + 7 * k * DAY);
+      await expectStatus(await s.handle(put(ASC, entry), s.env), 200);
+      stored = entry;
+    }
+  });
+
+  it("a wrong armor checksum is ignored; the stored form has a correct one", async () => {
+    const s = setup();
+    const sig = await sign(0, REPOMD, NOW - DAY);
+    const lines = sig.split("\n");
+    const crc = lines.findIndex((l) => /^=[A-Za-z0-9+/]{4}$/.test(l));
+    assert.ok(crc > 0, "the test signature has a checksum line");
+    lines[crc] = lines[crc] === "=AAAA" ? "=BBBB" : "=AAAA";
+    await expectStatus(await s.handle(put(ASC, lines.join("\n")), s.env), 200);
+    assert.equal(new TextDecoder().decode(s.store.get(ASC).bytes), sig);
+  });
+
+  it("a first signature, with none stored: valid now within the skew", async () => {
+    const s = setup();
+    await expectStatus(await s.handle(put(ASC, await sign(0, REPOMD, NOW - 60)), s.env), 200);
+  });
+
+  it("the repair after a publish: entry 000 of the new repomd.xml, a minute old", async () => {
+    const s = setup({ initial: { ...OTHERS, [ASC]: await sign(0, "<repomd>older</repomd>\n", NOW - 8 * DAY) } });
+    await expectStatus(await s.handle(put(ASC, await sign(0, REPOMD, NOW - 60)), s.env), 200);
+  });
+
+  it("the handover from a 90 day signature to the schedule, once an entry outlasts it", async () => {
+    // 90 day signature made 80 days ago (ends in 10 days); an entry a day
+    // old that ends in 13 days replaces it.
+    const s = setup({ initial: { ...OTHERS, [ASC]: await sign(0, REPOMD, NOW - 80 * DAY, 90 * DAY) } });
+    await expectStatus(await s.handle(put(ASC, await sign(0, REPOMD, NOW - 25 * 3600)), s.env), 200);
+  });
+
+  it("missing signature: written only if still missing (create only)", async () => {
+    const s = setup();
     await expectStatus(await s.handle(put(ASC, await sign(0, REPOMD, NOW - DAY)), s.env), 200);
-    // and again a week later
-    const s2 = setup({ initial: { ...OTHERS, [ASC]: await sign(0, REPOMD, NOW - DAY) } });
-    await expectStatus(await s2.handle(put(ASC, await sign(0, REPOMD, NOW + 60)), s2.env), 200);
+    assert.ok(s.store.has(ASC));
   });
 
   it("stores the verified signature armored again, and reports its checksum", async () => {
@@ -128,7 +169,7 @@ describe("accepted", () => {
   it("a stored signature by another key, or created in the future, sets no lower bound", async () => {
     for (const stored of [await sign(0, REPOMD, NOW, undefined, otherKey), await sign(0, REPOMD, NOW + 5 * DAY)]) {
       const s = setup({ initial: { ...OTHERS, [ASC]: stored } });
-      await expectStatus(await s.handle(put(ASC, await sign(0, REPOMD, NOW - DAY)), s.env), 200);
+      await expectStatus(await s.handle(put(ASC, await sign(0, REPOMD, NOW - 3600)), s.env), 200);
     }
   });
 
@@ -216,7 +257,36 @@ describe("refused signatures", () => {
   it("a stored signature of the same repomd.xml without expiration", async () => {
     const stored = await sign(0, REPOMD, NOW - 10 * DAY, 0);
     const s = setup({ initial: { ...OTHERS, [ASC]: stored } });
-    await expectStatus(await s.handle(put(ASC, await sign(0, REPOMD, NOW - DAY)), s.env), 409, /expires before the stored signature/);
+    await expectStatus(await s.handle(put(ASC, await sign(0, REPOMD, NOW - DAY)), s.env), 409, /never expires; only the owner's upload path/);
+  });
+
+  it("an entry less than a day old while a good signature of the same repomd.xml is stored", async () => {
+    // Published early, it would be refused by clients whose clock runs late,
+    // and the monotonic rule would keep the run from putting the older one back.
+    for (const created of [NOW - 23 * 3600, NOW - 60, NOW + 240]) {
+      const stored = await sign(0, REPOMD, NOW - 8 * DAY);
+      const s = setup({ initial: { ...OTHERS, [ASC]: stored } });
+      await expectStatus(await s.handle(put(ASC, await sign(0, REPOMD, created)), s.env), 409, /less than a day old/);
+      assert.equal(new TextDecoder().decode(s.store.get(ASC).bytes), stored);
+    }
+    // The same while the stored one has expired (runs were missed).
+    const s = setup({ initial: { ...OTHERS, [ASC]: await sign(0, REPOMD, NOW - 20 * DAY) } });
+    await expectStatus(await s.handle(put(ASC, await sign(0, REPOMD, NOW - 3600)), s.env), 409, /less than a day old/);
+  });
+
+  it("a signature created while none was stored, between the read and the write", async () => {
+    const other = await sign(0, REPOMD, NOW - 2 * DAY);
+    const s = setup({ hooks: { afterGet: (k, seed) => k === ASC && seed(ASC, other) } });
+    await expectStatus(await s.handle(put(ASC, await sign(0, REPOMD, NOW - DAY)), s.env), 409, /changed during the request/);
+    assert.equal(new TextDecoder().decode(s.store.get(ASC).bytes), other);
+  });
+
+  it("a stored signature with two packets, or over the size limit, sets no bound", async () => {
+    // Only a write outside the Worker can leave one; the Worker replaces it.
+    for (const stored of [await doubleSignature(key, new TextEncoder().encode(REPOMD), NOW - 2 * 3600), "x".repeat(MAX_SIGNATURE_BYTES + 1)]) {
+      const s = setup({ initial: { ...OTHERS, [ASC]: stored } });
+      await expectStatus(await s.handle(put(ASC, await sign(0, REPOMD, NOW - 3600)), s.env), 200);
+    }
   });
 
   it("a publish that writes a new repomd.xml and its signature during the request", async () => {
@@ -371,6 +441,35 @@ describe("refused requests", () => {
     const s = setup({ limiter: { limit: async () => ({ success: false }) } });
     await expectStatus(await s.handle(put(ASC, await sign(0, REPOMD, NOW - DAY)), s.env), 429);
     assert.deepEqual(s.calls, []);
+  });
+});
+
+describe("packet helpers", () => {
+  it("sameBytes", () => {
+    const a = new Uint8Array([1, 2, 3]);
+    assert.equal(sameBytes(a, new Uint8Array([1, 2, 3])), true);
+    assert.equal(sameBytes(a, new Uint8Array([1, 2, 4])), false);
+    assert.equal(sameBytes(a, new Uint8Array([1, 2])), false);
+    assert.equal(sameBytes(a, new Uint8Array([1, 2, 3, 0])), false);
+    assert.equal(sameBytes(new Uint8Array(0), new Uint8Array(0)), true);
+    assert.equal(sameBytes(a.subarray(1), new Uint8Array([2, 3])), true);
+  });
+
+  it("splitPackets: both header formats, and refusals", () => {
+    const body = new Uint8Array(300).fill(7);
+    // new format, two-octet length (300 = 192 + 108: 0xc0 + (108 >> 8), 108 & 0xff)
+    const nf = new Uint8Array([0xc2, 0xc0, 108, ...body]);
+    assert.deepEqual(splitPackets(nf).map((p) => [p.tag, p.body.length]), [[2, 300]]);
+    // old format, two-octet length
+    const of = new Uint8Array([0x89, 0x01, 0x2c, ...body]);
+    assert.deepEqual(splitPackets(of).map((p) => [p.tag, p.body.length]), [[2, 300]]);
+    // marker packet then a signature packet
+    assert.deepEqual(splitPackets(new Uint8Array([0xa8, 3, 0x50, 0x47, 0x50, 0xc2, 1, 9])).map((p) => p.tag), [10, 2]);
+    assert.equal(splitPackets(new Uint8Array([0x89, 0x01])), null); // truncated length
+    assert.equal(splitPackets(new Uint8Array([0xc2, 5, 1, 2])), null); // truncated body
+    assert.equal(splitPackets(new Uint8Array([0x8b, 1, 2])), null); // old format, indeterminate length
+    assert.equal(splitPackets(new Uint8Array([0xc2, 0xe0, 1])), null); // new format, partial length
+    assert.equal(splitPackets(new Uint8Array([0x42, 1, 2])), null); // no packet tag bit
   });
 });
 

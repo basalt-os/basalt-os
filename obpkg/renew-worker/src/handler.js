@@ -41,6 +41,14 @@ const MAX_REPOMD_BYTES = 1 << 20;
 export const CLOCK_SKEW_SECONDS = 300;
 // A signature must still be valid this long after it is written.
 export const MIN_REMAINING_SECONDS = 3600;
+// How old a signature must be before it replaces a good stored signature
+// of the same repomd.xml: the default OB_RENEW_DELAY_HOURS of
+// metadata-renew.sh (24 hours), which waits that long after an entry's
+// creation time so that clients whose clock runs up to a day late accept
+// it too. The two must agree (metadata-renew.sh refuses a shorter delay in
+// Worker mode). Without a good stored signature of this index (a first
+// publish, the repair after a publish) only CLOCK_SKEW_SECONDS applies.
+export const SETTLE_SECONDS = 24 * 3600;
 // Longest validity of a metadata signature (renew-sign.sh allows 90 days).
 export const MAX_LIFETIME_SECONDS = 91 * 86400;
 const MIN_BEARER_LENGTH = 32;
@@ -153,15 +161,21 @@ export function createHandler({ publicKey, subkeys, now = () => Math.floor(Date.
     if (sig.expires <= t + MIN_REMAINING_SECONDS) return fail(422, "signature expired or about to expire");
 
     // Monotonic: when the stored signature is a good one of this same
-    // repomd.xml (expired or not), the new one must be created later and
-    // must not expire earlier, so a write never shortens what clients
-    // accept (a stored signature without expiration is never replaced
-    // here). A stored signature over another repomd.xml, by another key,
-    // or created in the future (which clients refuse) sets no bound.
+    // repomd.xml (expired or not), the new one must be at least
+    // SETTLE_SECONDS old, created later and not expire earlier, so a write
+    // never shortens what clients accept and never runs ahead of clients
+    // with a late clock (a stored signature without expiration is never
+    // replaced here). A stored signature over another repomd.xml, by
+    // another key, created in the future (which clients refuse), with more
+    // than one packet or larger than MAX_SIGNATURE_BYTES sets no bound:
+    // the Worker never stores such an object (it stores one packet,
+    // armored again), so only a write outside it (the owner's upload.sh)
+    // can leave one.
     const stored = await env.BUCKET.get(key);
-    let onlyIf;
+    // The write is conditional: on the stored signature not having changed,
+    // or, with none stored, on there still being none (create only).
+    const onlyIf = stored ? { etagMatches: stored.etag } : { etagDoesNotMatch: "*" };
     if (stored) {
-      onlyIf = { etagMatches: stored.etag };
       if (stored.size <= MAX_SIGNATURE_BYTES) {
         const storedText = await stored.text();
         let prev = null;
@@ -171,10 +185,14 @@ export function createHandler({ publicKey, subkeys, now = () => Math.floor(Date.
           if (!(e instanceof SignatureError)) throw e;
         }
         if (prev && prev.created <= t + CLOCK_SKEW_SECONDS) {
-          if (sig.created <= prev.created) return fail(409, "signature not newer than the stored signature of this repomd.xml");
-          if (!prev.expires || sig.expires < prev.expires) {
-            return fail(409, "signature expires before the stored signature of this repomd.xml");
+          if (!prev.expires) {
+            return fail(409, "the stored signature of this repomd.xml never expires; only the owner's upload path (renew-sign.sh and upload.sh) replaces it");
           }
+          if (sig.created > t - SETTLE_SECONDS) {
+            return fail(409, "signature less than a day old; a good signature of this repomd.xml is stored, and the renewal run publishes the next one a day after its creation time");
+          }
+          if (sig.created <= prev.created) return fail(409, "signature not newer than the stored signature of this repomd.xml");
+          if (sig.expires < prev.expires) return fail(409, "signature expires before the stored signature of this repomd.xml");
         }
       } else {
         await stored.body?.cancel?.();
@@ -186,9 +204,8 @@ export function createHandler({ publicKey, subkeys, now = () => Math.floor(Date.
     // against them must not land next to another index. A publish that
     // writes repomd.xml after this point also writes its own signature
     // after it (upload.sh), which replaces this one; one that already wrote
-    // its signature makes the conditional write below fail. (With no
-    // signature stored at all there is no etag to condition on; the
-    // renewal run reads repomd.xml again after its write and reports it.)
+    // its signature makes the conditional write below fail, and so does one
+    // that created the first signature while none was stored.
     const current = await env.BUCKET.head(`${dir}/repomd.xml`);
     if (!current || current.etag !== repomdObj.etag) {
       return fail(409, "repomd.xml changed during the request; try again");
@@ -200,9 +217,11 @@ export function createHandler({ publicKey, subkeys, now = () => Math.floor(Date.
     const written = await env.BUCKET.put(key, canonical, {
       httpMetadata: UPLOAD_HTTP_METADATA,
       customMetadata: { sha256 },
-      ...(onlyIf ? { onlyIf } : {}),
+      onlyIf,
     });
-    if (written === null) return fail(409, "the stored signature changed during the request; try again");
+    // R2 answers null when the condition fails; anything but an object is
+    // taken as not written (fail closed).
+    if (!written || typeof written !== "object") return fail(409, "the stored signature changed during the request; try again");
     return reply(200, { key, sha256, created: sig.created, expires: sig.expires });
   }
 

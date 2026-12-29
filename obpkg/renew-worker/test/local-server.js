@@ -67,9 +67,11 @@ const bucket = {
   },
   async put(k, value, opts = {}) {
     const bytes = Buffer.from(value);
-    if (opts.onlyIf?.etagMatches) {
+    if (opts.onlyIf?.etagMatches || opts.onlyIf?.etagDoesNotMatch) {
       const cur = await this.get(k);
-      if (!cur || cur.etag !== opts.onlyIf.etagMatches) return null;
+      if (opts.onlyIf.etagMatches && (!cur || cur.etag !== opts.onlyIf.etagMatches)) return null;
+      const not = opts.onlyIf.etagDoesNotMatch;
+      if (not && cur && (not === "*" || cur.etag === not)) return null;
     }
     mkdirSync(dirname(objPath(k)), { recursive: true });
     mkdirSync(dirname(metaPath(k)), { recursive: true });
