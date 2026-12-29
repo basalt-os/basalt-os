@@ -55,21 +55,95 @@ The environment `obpkg-renew` holds the secrets at the level of this
 repository, and only the main branch may use it. Do not add required
 reviewers to it: the workflow runs every day on its own.
 
-## 2. The bucket token for the workflow (no release key)
+## 2. The renewal Worker (no release key)
 
-In the Cloudflare dashboard, R2, Manage API tokens: create a token with
-Object Read and Write, applied to the `obpkg` bucket only, used by nothing
-else. Know what it allows: it can overwrite or delete any object in the
-bucket, which breaks downloads until the next publish, and it can put back
-an older `repomd.xml` with a signature published with it, which clients
-accept until that signature expires: 14 days for a signature from a
-schedule, up to 90 days for one made without a schedule, and with no end
-for one made before metadata expiry existed. dnf itself does not refuse
-an older revision; the pins only stop the renewal scripts from renewing
-it. It cannot make clients accept anything the
-release key did not sign. It is the first bucket write credential kept
-outside the release signer; docs/publishing.md describes a narrower write
-path that would replace it.
+The workflow publishes through the renewal Worker (`obpkg/renew-worker`),
+a Cloudflare Worker bound to the `obpkg` bucket that writes nothing but a
+`repomd.xml.asc` that the release key made over the stored `repomd.xml`,
+valid now and newer than the stored one (docs/publishing.md, A narrow
+write path for the renewal workflow). The workflow then holds no
+credential that can write anything else in the bucket. This is the
+recommended way; a bucket token (2b) is the fallback.
+
+You deploy it from your own machine, with your own Cloudflare login, from
+a checkout of this repository with Node.js 22.19 or newer and `openssl`.
+CI never deploys it, and no account ID, token or secret goes into the
+repository. The route is `renew.obpkg.org` (in
+`obpkg/renew-worker/wrangler.toml`); if you change it, use the same URL
+below.
+
+Install, test, log in and deploy:
+
+```sh
+cd obpkg/renew-worker
+npm ci
+npm test
+npm run test:workerd
+npx wrangler login
+npm run check
+npm run deploy
+```
+
+`npm run check` must list the bindings `env.BUCKET (obpkg)` and
+`env.RENEW_LIMITER`. If your login has more than one account, wrangler
+asks which one: choose the one with the obpkg.org zone and the `obpkg`
+bucket. The deploy creates the custom domain `renew.obpkg.org` and its
+certificate.
+
+The bearer secret: made on a tmpfs, put into the Worker and into the
+workflow's environment, and not kept anywhere else (`gh` and `wrangler`
+read it from standard input):
+
+```sh
+umask 077
+openssl rand -base64 48 | tr -d '\n=' >/dev/shm/renew-bearer
+npx wrangler secret put RENEW_BEARER </dev/shm/renew-bearer
+gh secret set OB_RENEW_WORKER_TOKEN --env obpkg-renew --repo basalt-os/basalt-os </dev/shm/renew-bearer
+gh variable set OB_RENEW_WORKER_URL --env obpkg-renew --repo basalt-os/basalt-os --body https://renew.obpkg.org
+curl -sS -o /dev/null -w '%{http_code}\n' https://renew.obpkg.org/basalt/44/x86_64/repodata/repomd.xml
+curl -sS -o /dev/null -w '%{http_code}\n' -H @<(printf 'Authorization: Bearer %s\n' "$(cat /dev/shm/renew-bearer)") https://renew.obpkg.org/basalt/44/x86_64/repodata/repomd.xml
+shred -u /dev/shm/renew-bearer
+cd ../..
+```
+
+The first `curl` must print `401` (no secret), the second `200`. Then
+nothing else is needed in Cloudflare: no R2 token for the workflow.
+
+What each credential allows if it leaks:
+
+- The bearer secret (`OB_RENEW_WORKER_TOKEN`, and `RENEW_BEARER` in the
+  Worker): read `repomd.xml`, its signature and its schedule, which are
+  public anyway, and publish as `repomd.xml.asc` a signature that the
+  release key already made over the stored `repomd.xml`, that is valid
+  now and newer than the published one. Alone it has no such signature
+  to send: the published ones are not newer. Together with the renewal
+  key it can publish each schedule signature from its creation time on,
+  up to a day before the workflow would (the workflow waits a day for
+  clients whose clock runs late); clients with a clock up to a day late
+  then refuse the metadata as not yet valid until their clock reaches
+  that time. It cannot write, overwrite or delete any other object.
+- The renewal key (`OB_RENEW_KEY`): decrypts the schedules (step 1).
+- Your Cloudflare login on your machine: the whole account. It is never
+  in CI; `npx wrangler logout` ends it on that machine.
+
+To rotate the bearer secret (for example after it may have leaked), run
+the same lines again from `umask 077` to `shred`, outside the daily run at
+05:41 UTC; a run between the two `secret` commands fails with HTTP 401
+and the next one works.
+
+## 2b. Fallback: a bucket token for the workflow (no release key)
+
+Use this only when the Worker cannot be used. In the Cloudflare
+dashboard, R2, Manage API tokens: create a token with Object Read and
+Write, applied to the `obpkg` bucket only, used by nothing else. Know what
+it allows: it can overwrite or delete any object in the bucket, which
+breaks downloads until the next publish, and it can put back an older
+`repomd.xml` with a signature published with it, which clients accept
+until that signature expires: 14 days for a signature from a schedule, up
+to 90 days for one made without a schedule, and with no end for one made
+before metadata expiry existed. dnf itself does not refuse an older
+revision; the pins only stop the renewal scripts from renewing it. It
+cannot make clients accept anything the release key did not sign.
 
 Store its S3 credentials and the account's S3 endpoint
 (`https://<account id>.r2.cloudflarestorage.com`); `gh` asks for each
@@ -80,6 +154,20 @@ gh secret set OB_R2_RENEW_ACCESS_KEY_ID --env obpkg-renew --repo basalt-os/basal
 gh secret set OB_R2_RENEW_SECRET_ACCESS_KEY --env obpkg-renew --repo basalt-os/basalt-os
 gh secret set OB_R2_ENDPOINT --env obpkg-renew --repo basalt-os/basalt-os
 ```
+
+The workflow uses the Worker when `OB_RENEW_WORKER_URL` and
+`OB_RENEW_WORKER_TOKEN` are set, and the token only when they are not. To
+fall back from a deployed Worker, set the token as above and delete the
+variable (the run then warns that it renews with the bucket token):
+
+```sh
+gh variable delete OB_RENEW_WORKER_URL --env obpkg-renew --repo basalt-os/basalt-os
+```
+
+Run by hand, `metadata-renew.sh` picks the same way (`OB_RENEW_UPLOAD`,
+default `auto`: the Worker when `OB_RENEW_WORKER_URL` is set, else the S3
+API when `OB_R2_ACCESS_KEY_ID_FILE` is set); `OB_RENEW_UPLOAD=s3` forces
+the token.
 
 ## 3. Sign every repository again: the one step with the release key
 
@@ -120,6 +208,20 @@ gh run watch --repo basalt-os/basalt-os "$(gh run list --workflow metadata-renew
 The first run publishes nothing (the signatures from step 3 are the
 newest) and lists, for each repository, until when it is valid and until
 when it can be renewed.
+Its log says `bucket access: the renewal Worker at https://renew.obpkg.org`.
+
+If a bucket token for the workflow was made before the Worker existed,
+remove it now: delete the three secrets, then the token itself in the
+Cloudflare dashboard (R2, Manage API tokens), so no copy of it can be used:
+
+```sh
+gh secret delete OB_R2_RENEW_ACCESS_KEY_ID --env obpkg-renew --repo basalt-os/basalt-os
+gh secret delete OB_R2_RENEW_SECRET_ACCESS_KEY --env obpkg-renew --repo basalt-os/basalt-os
+gh secret delete OB_R2_ENDPOINT --env obpkg-renew --repo basalt-os/basalt-os
+```
+
+While they are set next to the Worker's, the run notes that they are not
+used.
 
 ## 5. The watch outside GitHub (no key, no secret)
 
@@ -140,6 +242,43 @@ an alert command in `OB_WATCH_HOOK`.
   `gh workflow enable metadata-renew.yml --repo basalt-os/basalt-os` (and
   `metadata-expiry.yml`).
 - A new renewal key (lost or exposed): steps 1, 3 and 4.
+- A new bearer secret for the renewal Worker: the rotation in step 2.
+- A change of the release key's packages signing subkey (the current
+  subkeys expire on 2028-10-03), see below.
+
+## The Worker's embedded key, when the signing subkey changes
+
+The Worker accepts signatures only from the subkeys listed in
+`obpkg/renew-worker/src/release-key.js`, next to a copy of
+`packages/basalt-release/RPM-GPG-KEY-basalt`. The lint fails when the two
+differ, so a new key file in a basalt-release update also needs this
+step. When the key ceremony adds a new packages signing subkey (or
+extends the current one), and before the first publish signed with it:
+
+```sh
+obpkg/renew-worker/embed-key.sh 302461D26520E077D07FFCA9AA27C62C36CCFC4B <new subkey fingerprint>
+git add obpkg/renew-worker/src/release-key.js packages/basalt-release/RPM-GPG-KEY-basalt
+git commit -m "renew-worker: accept the new packages signing subkey"
+cd obpkg/renew-worker
+npm test
+npm run deploy
+cd ../..
+```
+
+With both fingerprints the Worker accepts the schedules of either subkey
+while the change is under way. When nothing signed by the old subkey is
+published any more (its last schedule ended, or it expired), list only the
+new one and deploy again:
+
+```sh
+obpkg/renew-worker/embed-key.sh <new subkey fingerprint>
+cd obpkg/renew-worker
+npm run deploy
+cd ../..
+```
+
+The scripts' default `OB_SIGNING_SUBKEY` changes in the same change of
+subkey. A subkey that expired is refused by the Worker, as by clients.
 
 ## Renewing every repository for 90 days, without the workflow
 

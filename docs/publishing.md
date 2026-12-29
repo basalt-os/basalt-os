@@ -371,8 +371,9 @@ well as after it expires, so each signature of a schedule is good only
 for its own two weeks, whoever holds it. Every day the workflow
 `.github/workflows/metadata-renew.yml` runs `metadata-renew.sh`, which:
 
-- reads `repomd.xml`, its signature and its schedule through the bucket's
-  S3 API, not through the CDN, and only for a `repomd.xml` pinned in
+- reads `repomd.xml`, its signature and its schedule from the bucket
+  through the renewal Worker (or, as a fallback, the bucket's S3 API),
+  not through the CDN, and only for a `repomd.xml` pinned in
   `obpkg/metadata-pins`;
 - leaves alone a `repomd.xml` written in the last hour, since a publish
   may be under way;
@@ -401,20 +402,30 @@ What the workflow's secrets allow, and what they do not:
 - The renewal key decrypts the schedules: with it someone can publish a
   signature that the release key already made for that exact
   `repomd.xml`, only within that signature's two weeks.
-- The bucket token is the first credential with write access to the
-  obpkg bucket that is kept outside the release signer. It has Object Read
-  and Write on the whole bucket: with it someone can overwrite or delete
-  any object (packages, repository metadata, the APT tree), which breaks
-  downloads until the next publish, and can put back an older
-  `repomd.xml` together with a signature that was published with it,
-  which clients accept until that signature expires: 14 days for a
-  signature from a schedule, up to 90 days for one made without a
-  schedule, and with no end for a signature made before metadata expiry
-  existed (see Metadata validity).
-- With both, someone can keep clients on the current metadata, or on an
-  earlier one whose schedule they kept a copy of, until that schedule
-  ends: up to 196 days (182 + 14) after it was signed. The same freeze
-  that a long signature validity allows, never an installed package.
+- The renewal Worker's bearer secret lets someone publish, as
+  `repomd.xml.asc`, only a signature that the release key already made
+  over the `repomd.xml` stored in the bucket, valid now and newer than the
+  published one (see A narrow write path for the renewal workflow). It
+  writes no other object, and alone it has no such signature to send.
+- With the renewal key and the bearer secret, someone can publish each
+  signature of the current schedule from its creation time on, up to a
+  day earlier than the workflow does, so clients whose clock runs up to a
+  day late refuse the metadata as not yet valid for that time; and keep
+  clients on the current metadata until its schedule ends, up to 196
+  days (182 + 14) after it was signed. The same freeze that a long
+  signature validity allows, never an installed package, and never an
+  earlier `repomd.xml`: the Worker only signs off on the stored one.
+- In the fallback mode the workflow holds a bucket token instead of the
+  bearer secret. It has Object Read and Write on the whole bucket: with
+  it someone can overwrite or delete any object (packages, repository
+  metadata, the APT tree), which breaks downloads until the next publish,
+  and can put back an older `repomd.xml` together with a signature that
+  was published with it, which clients accept until that signature
+  expires: 14 days for a signature from a schedule, up to 90 days for one
+  made without a schedule, and with no end for a signature made before
+  metadata expiry existed (see Metadata validity). With the renewal key
+  as well, also an earlier `repomd.xml` whose schedule they kept a copy
+  of, until that schedule ends.
 - A renewal key that was exposed is not undone by making a new one: the
   schedules already published stay readable to whoever copied them, and
   their signatures stay valid until each expires, up to 196 days after
@@ -522,28 +533,58 @@ uploads; `scripts/release/tests/renewal-client-test.sh` (on a build host
 with podman) runs real dnf clients configured by basalt-release's
 repository files against them, with their clocks moved forward.
 
-### Optional: a narrow write path for the workflow
+### A narrow write path for the renewal workflow
 
-Not built; a possible next step, for the owner to decide. Instead of a
-token that can write the whole bucket, the workflow would send its
-signature to a small Cloudflare Worker on its own route (for example
-`renew.obpkg.org`), bound to the bucket (an R2 binding), that accepts one
-thing only: a `PUT` of `<repo>/<releasever>/<arch or source>/repodata/repomd.xml.asc`.
-At write time it would read the stored `repomd.xml` through the binding,
-verify the body as a detached signature over it with the public release
-key (an OpenPGP library compiled into the Worker, for example
-OpenPGP.js), require that the signature is by the packages subkey, is
-valid now (created no later than now, expires later than now) and is
-newer than the stored one, and only then write it. The workflow would
-need no bucket token at all, only a secret that authenticates it to the
-Worker; that secret, stolen, could only publish a valid release signature
-of the current `repomd.xml`, which the schedule already allows.
+The workflow publishes through a small Cloudflare Worker,
+`obpkg/renew-worker`, on its own route (`renew.obpkg.org`) and bound to
+the bucket (an R2 binding), instead of a token that can write the whole
+bucket. It is the recommended setup (metadata-renewal-setup.md, step 2);
+the bucket token stays available as a fallback (`OB_RENEW_UPLOAD=s3`,
+step 2b), and `metadata-renew.sh` picks the Worker when
+`OB_RENEW_WORKER_URL` is set.
 
-It would take: the Worker (a few hundred lines with tests), its route and
-R2 binding in the Cloudflare account, a secret for the workflow, a change
-of `put_signature` in `metadata-renew.sh`, and dropping the bucket token
-from the `obpkg-renew` environment. The pins and the checks before and
-after the write stay as they are.
+The Worker accepts a `GET` of `repomd.xml`, `repomd.xml.asc` and
+`repomd.xml.schedule` (public objects, served from the bucket without the
+CDN cache) and a `PUT` of
+`<repo>/<releasever>/<arch or source>/repodata/repomd.xml.asc`, for the
+repositories of `PIN_PATH_RE` in `scripts/release/pins.sh`, and nothing
+else: no other object, method, list or delete. For a `PUT` it reads the
+stored `repomd.xml` through the binding and writes the body only when it
+is a detached signature over exactly those bytes that:
+
+- is made by the release key's packages subkey, checked against the
+  release public key compiled into the Worker at deploy time
+  (`src/release-key.js`, generated from
+  `packages/basalt-release/RPM-GPG-KEY-basalt` by `embed-key.sh`, checked
+  by the lint); the primary key, other subkeys and any key the caller
+  sends are not accepted;
+- is valid now: created at most an hour ahead of the Worker's clock, not
+  expired and not expiring within the hour, with an expiration no later
+  than the subkey's and at most 91 days after its creation, by a subkey
+  that is valid now;
+- is newer than the stored signature when that one is a good signature
+  of the same `repomd.xml`, expired or not: a later creation time, so an
+  older entry of a schedule cannot replace a newer one. A stored
+  signature over another `repomd.xml` (after a publish), by another key,
+  or created in the future sets no such bound.
+
+It writes the signature with the content type, cache control and
+`sha256` metadata that the S3 upload sets, and `metadata-renew.sh` reads
+it back as before. The caller authenticates with a bearer secret (a
+Worker secret, compared in constant time); that is enough because the
+signature checks are the control: a leaked bearer secret can only publish
+a signature the release key already made over the stored index, valid
+now. Requests are refused before any bucket access when the method, the
+path or the secret is wrong or the body is larger than 8 KiB, and a rate
+limit per client address (120 a minute) bounds the rest.
+
+The pins and the checks before and after each write in
+`metadata-renew.sh` stay as they are. The APT tree (`InRelease`,
+`Release.gpg`) is not renewed by this workflow, so the Worker has no path
+for it. CI never deploys the Worker; it holds no Cloudflare credential.
+`obpkg/renew-worker` has offline tests of these rules, a test of the
+bundled Worker in workerd, and `renewal-client-test.sh` runs the renewal
+through a local instance with real dnf clients.
 
 ## Client test
 
