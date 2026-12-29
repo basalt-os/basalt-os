@@ -1,0 +1,15 @@
+# One-time probe of the R2 conditions the renewal Worker relies on
+# (probe/entry.js, docs/metadata-renewal-setup.md, step 2). Run only with
+# npx wrangler dev --remote --config wrangler.probe.toml, never deployed.
+# Bound to a scratch bucket made for it and removed afterwards, never to
+# the obpkg bucket. No account ID, token or secret here.
+name = "obpkg-renew-probe"
+main = "probe/entry.js"
+compatibility_date = "2026-12-01"
+workers_dev = false
+preview_urls = false
+
+[[r2_buckets]]
+binding = "PROBE"
+bucket_name = "obpkg-renew-probe"
+preview_bucket_name = "obpkg-renew-probe"

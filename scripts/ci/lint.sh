@@ -9,11 +9,14 @@
 # Checks: `make lint` (shell and Python syntax, ShellCheck, ksvalidator),
 # the basalt-nvidia tests, the basalt-dev tests (scripts/dev/tests),
 # ShellCheck on the CI scripts, the basalt-llm model selection tests, the upload.sh tests
-# (a local fake S3 endpoint), the repository metadata expiry tests, the AppStream metadata
+# (a local fake S3 endpoint), the repository metadata expiry and renewal tests, the AppStream metadata
 # and catalog tests, rpmlint on every package spec (filters in
 # scripts/ci/rpmlint.toml), ksvalidator on the kickstart for this Fedora
 # release, actionlint on the workflows, the security controls catalog
-# (scripts/ci/security-controls-check.sh, docs/security/).
+# (scripts/ci/security-controls-check.sh, docs/security/), the renewal
+# Worker (obpkg/renew-worker: its embedded key matches the release key,
+# and its offline tests, which need node and npm; skipped without them
+# except in CI).
 source "$(dirname "$0")/../lib.sh"
 
 # actionlint, pinned by version and SHA-256 of the release archive.
@@ -40,9 +43,10 @@ if [[ "${1:-}" == --container ]]; then
   fi
   in_fedora "${sandbox[@]}" -v "$REPO_ROOT:/src:ro" -w /src \
     -e FEDORA_RELEASE="$FEDORA_RELEASE" -e ACTIONLINT_VERSION="$ACTIONLINT_VERSION" -e ACTIONLINT_SHA256="$ACTIONLINT_SHA256" \
+    -e CI="${CI:-}" \
     "$FEDORA_IMAGE" bash -euc '
       dnf -q -y install make ShellCheck rpmlint pykickstart python3 python3-pyyaml tar gzip git zsh fish openssl libxml2 awscli2 bc createrepo_c gnupg2 util-linux-core \
-        appstream-compose cpio rpm-build >/dev/null 2>&1 ||
+        appstream-compose cpio rpm-build nodejs npm >/dev/null 2>&1 ||
         { echo "dnf install failed" >&2; exit 1; }
       tmp=$(mktemp -d)
       url="https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
@@ -115,6 +119,27 @@ scripts/release/tests/upload-test.sh || fail=1
 step "Image release: signed SHA256SUMS (throwaway keys), verify-iso.sh, the image upload against the fake S3 endpoint"
 shellcheck -x -S warning scripts/release/tests/iso-release-test.sh || fail=1
 scripts/release/tests/iso-release-test.sh || fail=1
+
+step "Repository metadata renewal: signature schedules, metadata-renew.sh and renewal uploads against a local fake S3 endpoint"
+shellcheck -x -S warning scripts/release/tests/metadata-renew-test.sh || fail=1
+scripts/release/tests/metadata-renew-test.sh || fail=1
+
+step "Renewal Worker: ShellCheck, the embedded release key, the offline tests (obpkg/renew-worker)"
+shellcheck -x -S warning obpkg/renew-worker/embed-key.sh || fail=1
+obpkg/renew-worker/embed-key.sh --check || fail=1
+if command -v npm >/dev/null; then
+  # In a copy, with the runtime dependency only (OpenPGP.js, from the lockfile).
+  wtmp="$(mktemp -d)"
+  cp -a obpkg/renew-worker/. "$wtmp/"
+  rm -rf "$wtmp/node_modules"
+  (cd "$wtmp" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund >/dev/null && npm test) || fail=1
+  rm -rf "$wtmp"
+elif [[ -n "${CI:-}" ]]; then
+  echo "npm is not installed, and CI must run the renewal Worker tests" >&2
+  fail=1
+else
+  log "npm not installed, renewal Worker tests not run"
+fi
 
 step "AppStream: the metadata of the packages validates, the catalog step builds a catalog dnf reads"
 shellcheck -x -S warning scripts/release/tests/appstream-test.sh || fail=1

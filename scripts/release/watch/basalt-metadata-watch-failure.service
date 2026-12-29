@@ -1,0 +1,10 @@
+# Started by basalt-metadata-watch.service when it fails: sends the hook a
+# short report, unless the watch already did (metadata-watch.sh exit 3).
+[Unit]
+Description=Basalt OS repository metadata watch: report a failed run
+
+[Service]
+Type=oneshot
+TimeoutStartSec=5min
+EnvironmentFile=-%h/.config/basalt-metadata-watch.env
+ExecStart=%h/src/basalt-os/scripts/release/metadata-watch.sh --on-failure

@@ -227,8 +227,9 @@ $ sed -n 's/^metadata expires: //p' OUT_DIR/SIGNED-OK
 ```
 
 Expected: every published repository line starts with "ok" and names an
-expiration less than 90 days away, and the last run of the scheduled
-"Metadata expiry" workflow passed. A "WARN" line (a signature that never
+expiration less than 90 days away, and the last runs of the scheduled
+"Metadata expiry" and "Metadata renewal" workflows passed; the renewal
+run lists, for each pinned repository, until when it can be renewed. A "WARN" line (a signature that never
 expires, made before this control) means that repository still has to be
 signed again. A signed tree's SIGNED-OK names when
 its metadata expires; upload.sh refuses a tree without that line. In a

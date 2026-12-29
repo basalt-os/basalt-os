@@ -7,10 +7,13 @@ Serves ListObjectsV2 (paged by FAKE_S3_PAGE_SIZE keys, default 1000),
 HeadObject, GetObject and PutObject on 127.0.0.1 at a free port, written to
 PORT_FILE once it listens. Objects live in STATE_DIR/objects/<key>, their
 ETag (MD5, or a multipart-style value from STATE_DIR/etags) and headers in
-STATE_DIR/meta/<key>.json. Every request is appended to STATE_DIR/requests
+STATE_DIR/meta/<key>.json; Last-Modified is the object file's mtime. A GET
+of a key that also exists under STATE_DIR/fail answers 500. Every request
+is appended to STATE_DIR/requests
 ("METHOD key"), so a test can check what was sent and in which order.
 Signatures are not checked: this is a local test double, not a server.
 """
+import email.utils
 import hashlib
 import json
 import os
@@ -86,6 +89,8 @@ class Handler(BaseHTTPRequestHandler):
         m = read_meta(key)
         h = {"ETag": '"%s"' % m["etag"], "Content-Type": "application/octet-stream"}
         h.update(m.get("headers", {}))
+        # The file's mtime, so a test can age an object with touch -d.
+        h["Last-Modified"] = email.utils.formatdate(os.path.getmtime(obj_path(key)), usegmt=True)
         return h
 
     def do_GET(self):
@@ -117,6 +122,10 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(200, body, {"Content-Type": "application/xml"})
             return
         self.record("GET", key)
+        # A test makes a key fail with a file of the same name under STATE_DIR/fail.
+        if os.path.isfile(os.path.join(STATE, "fail", key)):
+            self.reply(500, b"<Error><Code>InternalError</Code></Error>", {"Content-Type": "application/xml"})
+            return
         if not os.path.isfile(obj_path(key)):
             self.not_found()
             return

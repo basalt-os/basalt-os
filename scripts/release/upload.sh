@@ -48,6 +48,15 @@
 # RPM repository metadata expires (sign.sh, OB_METADATA_VALID_DAYS): a tree
 # whose "metadata expires:" line in SIGNED-OK is missing, or leaves fewer
 # than OB_METADATA_MIN_DAYS days (default 7), is refused; sign it again.
+# A tree with a signature schedule (repomd.xml.schedule, sign.sh with the
+# renewal key) uploads it with repomd.xml, as metadata (max-age=60).
+# After an RPM repository is published to the obpkg bucket, its lines in
+# obpkg/metadata-pins (OB_METADATA_PINS) are set to the new repomd.xml
+# files: commit that change, metadata-renew.sh renews only pinned files.
+# A renewal tree (renew-sign.sh, "repo: renewal" in SIGNED-OK) holds
+# repomd.xml, repomd.xml.asc and repomd.xml.schedule of one or more
+# repositories: only the schedules and then the signatures are uploaded,
+# and only while the published repomd.xml is still the one in the tree.
 #
 # Later publishes must start from the whole published package set (the
 # metadata built by sign.sh lists only the packages in its input).
@@ -70,7 +79,7 @@ if [[ ( "$mode" == test-key || "$mode" == test-run ) && "$OB_R2_BUCKET" == obpkg
 fi
 repo="$(awk '/^repo: / {print $2}' "$tree/SIGNED-OK")"
 repo="${repo:-basalt}"
-case "$repo" in basalt | basalt-tools | basalt-testing | basalt-nonfree | basalt-nonfree-testing | apt | iso) ;; *) die "unknown repository \"$repo\" in SIGNED-OK" ;; esac
+case "$repo" in basalt | basalt-tools | basalt-testing | basalt-nonfree | basalt-nonfree-testing | apt | iso | renewal) ;; *) die "unknown repository \"$repo\" in SIGNED-OK" ;; esac
 if [[ "$repo" != apt && "$repo" != iso ]]; then
   : "${OB_METADATA_MIN_DAYS:=7}"
   [[ "$OB_METADATA_MIN_DAYS" =~ ^[0-9]{1,2}$ ]] || die "OB_METADATA_MIN_DAYS must be 0 to 99"
@@ -81,10 +90,20 @@ if [[ "$repo" != apt && "$repo" != iso ]]; then
     die "the metadata of this tree expires in $left day(s) (under $OB_METADATA_MIN_DAYS): sign it again"
   log "metadata valid until $(date -u -d "@$expires" +%Y-%m-%dT%H:%M:%SZ) ($left days)"
 fi
+if [[ "$repo" == renewal ]]; then
+  # Every file of the tree, under one or more repositories.
+  listed="$(grep -E '^[0-9a-f]{64}  [a-z-]+/' "$tree/SIGNED-OK")"
+  (cd "$tree" && sha256sum -c --quiet <<<"$listed") || die "the tree changed after it was verified"
+  [[ "$(awk '{print $2}' <<<"$listed" | sort)" == "$(cd "$tree" && find . -mindepth 2 -type f -printf '%P\n' | sort)" ]] ||
+    die "files in $tree and SIGNED-OK differ"
+  awk '{print $2}' <<<"$listed" | grep -qvE '^(basalt|basalt-tools|basalt-testing|basalt-nonfree|basalt-nonfree-testing)/[0-9]+/(x86_64|aarch64|source)/repodata/repomd\.xml(\.asc|\.schedule)?$' &&
+    die "a renewal tree holds only repomd.xml, repomd.xml.asc and repomd.xml.schedule"
+else
 listed="$(grep -E "^[0-9a-f]{64}  $repo/" "$tree/SIGNED-OK")"
 (cd "$tree" && sha256sum -c --quiet <<<"$listed") || die "the tree changed after it was verified"
 [[ "$(awk '{print $2}' <<<"$listed" | sort)" == "$(cd "$tree" && find "$repo" -type f | sort)" ]] ||
   die "files in $tree/$repo and SIGNED-OK differ"
+fi
 
 # 2. Upload plan.
 if [[ "$repo" == iso ]]; then
@@ -99,6 +118,12 @@ if [[ "$repo" == iso ]]; then
   [[ ${#plan[@]} -gt 0 ]] || die "no images in $tree/$rel"
   plan+=("$rel/SHA256SUMS.asc" "$rel/SHA256SUMS")
   [[ ${#plan[@]} -eq $(cd "$tree" && find iso -type f | wc -l) ]] || die "unexpected files in $tree/$rel"
+elif [[ "$repo" == renewal ]]; then
+  mapfile -t repos < <(cd "$tree" && find . -mindepth 2 -type f -path '*/repodata/repomd.xml' -printf '%h\n' | sed 's|^\./||; s|/repodata$||' | sort)
+  [[ ${#repos[@]} -gt 0 ]] || die "no repositories in $tree"
+  plan=()
+  for r in "${repos[@]}"; do [[ -f "$tree/$r/repodata/repomd.xml.schedule" ]] && plan+=("$r/repodata/repomd.xml.schedule"); done
+  for r in "${repos[@]}"; do plan+=("$r/repodata/repomd.xml.asc"); done
 elif [[ "$repo" == apt ]]; then
   # Suites in this tree (sign-apt.sh signs one suite per run).
   mapfile -t repos < <(cd "$tree" && find apt/dists -mindepth 2 -maxdepth 2 -name InRelease -printf '%h\n' | sort)
@@ -118,7 +143,10 @@ for r in "${repos[@]}"; do [[ "$r" != */source ]] && mapfile -t -O "${#plan[@]}"
 for r in "${repos[@]}"; do
   mapfile -t -O "${#plan[@]}" plan < <(cd "$tree" && find "$r/repodata" -type f ! -name 'repomd.xml*' | sort)
 done
-for r in "${repos[@]}"; do plan+=("$r/repodata/repomd.xml" "$r/repodata/repomd.xml.asc"); done
+for r in "${repos[@]}"; do
+  [[ -f "$tree/$r/repodata/repomd.xml.schedule" ]] && plan+=("$r/repodata/repomd.xml.schedule")
+  plan+=("$r/repodata/repomd.xml" "$r/repodata/repomd.xml.asc")
+done
 fi
 
 content_type() {
@@ -143,7 +171,7 @@ content_type() {
 # Mutable metadata: replaced on every publish.
 is_metadata() {
   case "$1" in
-    */repomd.xml | */repomd.xml.asc) return 0 ;;
+    */repomd.xml | */repomd.xml.asc | */repomd.xml.schedule) return 0 ;;
     apt/dists/*/by-hash/*) return 1 ;;
     apt/dists/*) return 0 ;;
     *) return 1 ;;
@@ -153,7 +181,7 @@ cache_control() {
   case "$1" in
     iso/*/SHA256SUMS | iso/*/SHA256SUMS.asc) echo "public, max-age=60" ;;
     */by-hash/*) echo "public, max-age=2592000, immutable" ;;
-    */repomd.xml | */repomd.xml.asc | apt/dists/*) echo "public, max-age=60" ;;
+    */repomd.xml | */repomd.xml.asc | */repomd.xml.schedule | apt/dists/*) echo "public, max-age=60" ;;
     *) echo "public, max-age=2592000, immutable" ;;
   esac
 }
@@ -199,7 +227,10 @@ s3api() { aws --endpoint-url "$endpoint" s3api "$@"; }
 # script published is the MD5 of the content; an object with another ETag form
 # (multipart) is proved by its sha256 metadata or by downloading it.
 log "listing published objects in $OB_R2_BUCKET"
-if [[ "$repo" == apt ]]; then prefixes=(apt/); elif [[ "$repo" == iso ]]; then prefixes=("${repos[0]}/"); else prefixes=(); for r in "${repos[@]}"; do prefixes+=("$r/"); done; fi
+if [[ "$repo" == apt ]]; then prefixes=(apt/); elif [[ "$repo" == iso ]]; then prefixes=("${repos[0]}/"); elif [[ "$repo" == renewal ]]; then
+  prefixes=()
+  for r in "${repos[@]}"; do prefixes+=("$r/repodata/"); done
+else prefixes=(); for r in "${repos[@]}"; do prefixes+=("$r/"); done; fi
 declare -A remote_etag=() remote_size=()
 i=0
 for p in "${prefixes[@]}"; do
@@ -242,6 +273,17 @@ same_object() {
   rm -f "$tmpf"
   return 1
 }
+
+# A renewal signs the published repomd.xml again: it must still be the one
+# renew-sign.sh signed, or the new signature would not match it.
+if [[ "$repo" == renewal ]]; then
+  for r in "${repos[@]}"; do
+    k="$r/repodata/repomd.xml"
+    [[ -n "${remote_etag[$k]+x}" ]] || die "$k is not published; a renewal only signs published metadata again"
+    same_object "$k" "${remote_etag[$k]}" "${remote_size[$k]}" ||
+      die "$k changed since renew-sign.sh read it (a publish in between?); sign again"
+  done
+fi
 
 immutable=() metadata=() last=()
 for k in "${plan[@]}"; do
@@ -346,6 +388,7 @@ elif [[ "$OB_R2_BUCKET" == obpkg && "$repo" == apt ]]; then
 elif [[ "$OB_R2_BUCKET" == obpkg ]]; then
   for r in "${repos[@]}"; do
     for f in repomd.xml repomd.xml.asc; do
+      [[ -f "$tree/$r/repodata/$f" ]] || continue
       got="$(curl -fsSL --proto '=https' -H 'Cache-Control: no-cache' "$OB_PUBLIC_URL/$r/repodata/$f?v=$(date +%s)" | sha256sum | cut -d' ' -f1)"
       [[ "$got" == "$(sha256sum "$tree/$r/repodata/$f" | cut -d' ' -f1)" ]] &&
         log "public: $OB_PUBLIC_URL/$r/repodata/$f matches" ||
@@ -353,4 +396,35 @@ elif [[ "$OB_R2_BUCKET" == obpkg ]]; then
     done
   done
 fi
-log "published ${#todo[@]} objects to $OB_R2_BUCKET ($OB_PUBLIC_URL/$repo/)"
+# 7. Pins: the repomd.xml files metadata-renew.sh may renew from now on.
+if [[ "$repo" != apt && "$repo" != iso && "$repo" != renewal ]] && [[ "$OB_R2_BUCKET" == obpkg || -n "${OB_METADATA_PINS:-}" ]]; then
+  # shellcheck source=scripts/release/pins.sh
+  source "$(dirname "$0")/pins.sh"
+  pins="${OB_METADATA_PINS:-$REPO_ROOT/obpkg/metadata-pins}"
+  new_pins="$(mktemp)"
+  if [[ -f "$pins" ]]; then
+    while IFS= read -r line || [[ -n "$line" ]]; do
+      pin_parse "$line" || continue
+      # Only the repomd.xml files of this tree change; a subdirectory the
+      # tree does not have (a publish without source RPMs) keeps its pin.
+      if printf '%s\n' "${repos[@]}" | sed 's|$|/repodata/repomd.xml|' | grep -qxF "$pin_path"; then
+        continue
+      fi
+      [[ "$pin_path" == "$repo/"* ]] &&
+        log "WARNING: $pin_path stays pinned: this tree does not publish it, so the older one stays in the bucket and is renewed from its own schedule if it has one"
+      printf '%s %s %s\n' "$pin_sum" "$pin_path" "$pin_rev" >>"$new_pins"
+    done <"$pins"
+  fi
+  for r in "${repos[@]}"; do
+    printf '%s %s %s\n' "$(sha256sum "$tree/$r/repodata/repomd.xml" | cut -d' ' -f1)" "$r/repodata/repomd.xml" \
+      "$(repomd_revision "$tree/$r/repodata/repomd.xml")" >>"$new_pins"
+  done
+  pins_write "$pins" <"$new_pins"
+  rm -f "$new_pins"
+  log "updated $pins for $repo: commit it, the renewal workflow renews only pinned metadata"
+fi
+if [[ "$repo" == renewal ]]; then
+  log "published ${#todo[@]} objects to $OB_R2_BUCKET (renewed: ${repos[*]})"
+else
+  log "published ${#todo[@]} objects to $OB_R2_BUCKET ($OB_PUBLIC_URL/$repo/)"
+fi
