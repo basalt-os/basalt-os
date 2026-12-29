@@ -107,12 +107,24 @@ gpg --no-default-keyring --keyring ./basalt.kbx --verify SHA256SUMS.asc SHA256SU
 sha256sum --ignore-missing -c SHA256SUMS
 ```
 
-The second command must list both fingerprints above; the fourth must
-say "Good signature" (gpg also prints a warning that the key is not
-certified with a trusted signature, which is expected for a key you have
-not signed yourself); the last must say "OK" for the image.
+The second command must list both fingerprints above. The fourth must
+say "Good signature" and, in its "using RSA key" line, name
+`2F99675812FB851DCF037753FF36A935DF30DC8F`: a good signature by another
+subkey of the same key is not a signature of image checksums (gpg also
+prints a warning that the key is not certified with a trusted signature,
+which is expected for a key you have not signed yourself). The last must
+say "OK" for the image.
 `scripts/release/verify-iso.sh DIR` does the same and also checks that the
-signature was made by that subkey.
+signature was made by that subkey, and that every image listed carries
+the version the directory is named after.
+
+The releases subkey expires on 2028-10-03, like the packages subkey.
+After that date gpg reports the signature as made by an expired key and
+`verify-iso.sh` refuses every published image, older ones included, so the
+subkey's expiry must be extended (and the extended public key published at
+https://obpkg.org/keys/openbasalt-release-key.asc and shipped in
+`basalt-release`) well before then; docs/key-ceremony.md describes the
+ceremony.
 
 ## Package channels
 

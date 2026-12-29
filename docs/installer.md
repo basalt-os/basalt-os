@@ -78,7 +78,7 @@ has one.
 | `lockdown` | `true` | `lockdown=integrity module.sig_enforce=1` on the kernel command line |
 | `accounts.root` | locked | `ssh_keys`, `password` or `password_hash` |
 | `accounts.user` | none | `name`, `password` or `password_hash`, `ssh_keys`, `admin` (wheel, default true), `home_dir` (default `/home/<name>`), `uid` and `gid` (the numbers of the files on an existing /home) |
-| `ssh.enabled` | `true` for a server, `false` for the desktop | the SSH server: on, sshd is enabled and the firewall zone `basalt` lets SSH in; off, sshd is disabled (openssh-server stays installed; its preset would enable it) and `/etc/firewalld/zones/basalt.xml` lets nothing in. The graphical installer has a "Start the SSH server" choice, the review says whether it is on |
+| `ssh.enabled` | `true` for a server, `false` for the desktop | the SSH server: on, sshd is enabled and the firewall zone `basalt` lets SSH in; off, sshd is disabled (openssh-server stays installed; its preset would enable it) and `/etc/firewalld/zones/basalt.xml` lets nothing in. That file shadows the zone `basalt-release-server` ships in `/usr/lib/firewalld/zones`, so a later change to the shipped zone does not reach such a system; firewall-cmd changes it as usual. The graphical installer has a "Start the SSH server" choice, the review says whether it is on |
 | `ssh.password_auth` | `false` | Basalt OS accepts public keys only; `true` adds a drop-in and a warning |
 | `network.mode` | `dhcp` | `static`: `interface`, `address` (CIDR), `gateway`, `dns` |
 | `repos.basalt.url` | `media` | the repository on the installer image, or an http(s) URL |

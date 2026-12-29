@@ -30,6 +30,19 @@ Fedora kernels only trust a MOK CA without it.
 Validity: PK, KEK and db 10 years; module CA 10 years; module signing
 certificates 2 years, rotated by a package update.
 
+The repository key's primary key is valid until 2036-10-01; its signing
+subkeys (packages `302461D26520E077D07FFCA9AA27C62C36CCFC4B`, releases
+`2F99675812FB851DCF037753FF36A935DF30DC8F`, knowledge) until 2028-10-03.
+An expired subkey makes every signature it ever made fail to verify:
+dnf refuses the packages and the repository metadata, and
+`scripts/release/verify-iso.sh` refuses every published image, old ones
+included. Before that date, in a ceremony with the offline primary key,
+extend the subkeys' expiry (`gpg --quick-set-expire <primary> <period>
+<subkey fingerprints>`), publish the new public key at
+https://obpkg.org/keys/openbasalt-release-key.asc and ship it in
+`basalt-release`, early enough for installed systems to update to it
+while the old expiry still holds.
+
 ## Material and roles
 
 - An air-gapped machine: no network hardware enabled, booted from a
