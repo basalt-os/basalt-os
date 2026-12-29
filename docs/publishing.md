@@ -411,12 +411,17 @@ What the workflow's secrets allow, and what they do not:
   published signature is a good one of the stored `repomd.xml`, and
   otherwise they can only put back a signature of that same index that
   clients accept.
-- With the renewal key and the bearer secret, someone can publish each
-  signature of the current schedule up to five minutes before its
-  creation time and up to a day earlier than the workflow does, so
-  clients refuse the metadata as not yet valid for at most those five
-  minutes, or, with a clock that runs late, until their clock reaches
-  that creation time; and keep
+- With the renewal key and the bearer secret, someone can publish the
+  current schedule's signatures no earlier than the workflow does while
+  a good signature of the `repomd.xml` is stored (the Worker then takes
+  one only a day after its creation time, as the workflow waits a day for
+  clients whose clock runs late). Where none is stored (a first publish,
+  right after a publish, or after someone else removed it) the Worker
+  takes one from five minutes before its creation time, so clients refuse
+  the metadata for at most those minutes, or, with a late clock, until it
+  reaches that creation time. A stored object the Worker would never
+  write (more than one packet, or over 8 KiB, which only a write outside
+  the Worker can leave) counts as none. And someone can keep
   clients on the current metadata until its schedule ends, up to 196
   days (182 + 14) after it was signed. The same freeze that a long
   signature validity allows, never an installed package, and never an
@@ -573,13 +578,18 @@ is a detached signature over exactly those bytes that:
   subkey's and at most 91 days after its creation, by a subkey that is
   valid now;
 - is newer than the stored signature when that one is a good signature
-  of the same `repomd.xml`, expired or not: a later creation time and an
-  expiration no earlier, so an older entry of a schedule cannot replace a
-  newer one and a write never shortens what clients accept (a stored
-  signature without expiration is not replaced through the Worker). A
-  stored signature over another `repomd.xml` (after a publish), by
-  another key, or created more than five minutes in the future sets no
-  such bound;
+  of the same `repomd.xml`, expired or not: at least a day old (the
+  Worker's `SETTLE_SECONDS`, which must agree with `metadata-renew.sh`'s
+  `OB_RENEW_DELAY_HOURS`; the script refuses a shorter delay in Worker
+  mode), a later creation time and an expiration no earlier, so an older
+  entry of a schedule cannot replace a newer one, a write never shortens
+  what clients accept, and no entry is published before clients with a
+  late clock accept it (a stored signature without expiration is not
+  replaced through the Worker: the owner's upload replaces it). A stored
+  signature over another `repomd.xml` (after a publish), by another key,
+  created more than five minutes in the future, with more than one packet
+  or over 8 KiB sets no such bound; the Worker never stores the last two,
+  only a write outside it can;
 - is exactly one armored signature: one armor block without armor
   headers or anything after it, holding one signature packet and no other
   packet.
@@ -590,7 +600,11 @@ writes `repomd.xml` before its signature (`upload.sh`), so a signature of
 the earlier index never lands next to the new one; a publish whose
 signature was written in between makes the conditional write fail, and
 one that writes `repomd.xml` after that check also writes its signature
-after it. It stores only the verified signature packet, armored again,
+after it. The write is conditional in every case: on the stored signature
+being unchanged, or, when none is stored, on there still being none
+(create only), so two writes at once never both land. The setup checks
+these R2 conditions once on the real bucket service
+(metadata-renewal-setup.md, step 2). It stores only the verified signature packet, armored again,
 with the content type, cache control and `sha256` metadata that the S3
 upload sets, and answers with that `sha256`; `metadata-renew.sh` reads
 the object back and checks it is the one reported, with the same

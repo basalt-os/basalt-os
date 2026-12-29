@@ -93,6 +93,37 @@ asks which one: choose the one with the obpkg.org zone and the `obpkg`
 bucket. The deploy creates the custom domain `renew.obpkg.org` and its
 certificate.
 
+Then check once, on the real R2, the write conditions the Worker relies
+on: a write that creates an object only if it does not exist yet (used
+when no signature is stored), and one that replaces it only if it did not
+change. The probe (`probe/entry.js`) runs against a scratch bucket made
+for it, never the `obpkg` bucket, with `wrangler dev --remote` (on
+Cloudflare, not deployed):
+
+```sh
+npx wrangler r2 bucket create obpkg-renew-probe
+npx wrangler dev --remote --config wrangler.probe.toml
+```
+
+In a second terminal:
+
+```sh
+curl -sS http://localhost:8787/
+```
+
+It must print `"ok":true` (with `createdWhenMissing`,
+`refusedWhenPresent`, `refusedOnOtherEtag`, `writtenOnSameEtag` and
+`removed` all true). Stop `wrangler dev` with Ctrl+C, then remove the
+scratch bucket:
+
+```sh
+npx wrangler r2 bucket delete obpkg-renew-probe
+```
+
+If it does not print `"ok":true`, do not set the bearer secret below:
+the workflow keeps reporting only, and the Worker's conditions need a
+look before it is used.
+
 The bearer secret: made on a tmpfs, put into the Worker and into the
 workflow's environment, and not kept anywhere else (`gh` and `wrangler`
 read it from standard input):
@@ -147,14 +178,21 @@ What each credential allows if it leaks:
   stored `repomd.xml` (missing, by another key, over another index). As
   the published signature is the newest one, a replay is refused; where
   the stored signature is not a good one, a replay can only put back a
-  signature of that same `repomd.xml` that clients accept. Together with
-  the renewal key it can publish each schedule signature up to five
-  minutes before its creation time, and up to a day before the workflow
-  would (the workflow waits a day for clients whose clock runs late):
-  clients refuse a signature created after their own time, so a client
-  whose clock is right refuses the metadata for at most those five
-  minutes, and one whose clock runs late until its clock reaches that
-  creation time. It cannot write, overwrite or delete any other object.
+  signature of that same `repomd.xml` that clients accept. A stored
+  object that the Worker would never write (more than one packet, or
+  larger than 8 KiB; only a write outside the Worker, such as your own
+  `upload.sh`, can leave one) also counts as not a good one. Together
+  with the renewal key it can publish the schedule's signatures no
+  earlier than the workflow does: while a good signature of the
+  `repomd.xml` is stored, the Worker takes a new one only once it is a
+  day old, as the workflow waits a day so that clients whose clock runs
+  late accept it. Only where no good signature is stored (a first
+  publish, right after a publish, or after someone else removed it) does
+  it take one from five minutes before its creation time; clients refuse
+  a signature created after their own time, so those with a correct
+  clock refuse the metadata for at most those five minutes, and those
+  with a late clock until their clock reaches that creation time. It
+  cannot write, overwrite or delete any other object.
 - The renewal key (`OB_RENEW_KEY`): decrypts the schedules (step 1).
 - Your Cloudflare login on your machine: the whole account. It is never
   in CI; `npx wrangler logout` ends it on that machine.
@@ -272,6 +310,22 @@ accept. The schedule takes over once its entries outlast it; to switch
 sooner, sign again with the renewal key (step 3: `renew-sign.sh` and
 `upload.sh`, your own path with the bucket credentials, which writes the
 new signature directly).
+
+When the run fails with a refusal from the Worker:
+
+- "the stored signature of this repomd.xml never expires": a signature
+  made before metadata expiry existed is published. The Worker never
+  replaces it (that would be a shorter validity), also after its subkey
+  expired. Sign again with step 3 (`renew-sign.sh`, then `upload.sh`):
+  your own upload replaces it, and the workflow renews from then on.
+- "signature less than a day old": the run was started with
+  `OB_RENEW_DELAY_HOURS` under 24, which `metadata-renew.sh` refuses in
+  Worker mode; the Worker takes an entry a day after its creation time
+  while a good signature of the same `repomd.xml` is stored. The next
+  daily run publishes it.
+- "repomd.xml changed during the request" or "the stored signature
+  changed during the request": a publish ran at the same time. Commit
+  `obpkg/metadata-pins` from that publish; the next run renews it.
 
 ## 5. The watch outside GitHub (no key, no secret)
 
