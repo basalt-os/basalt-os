@@ -1,0 +1,11 @@
+# Twice a day, and at the next boot when a run was missed.
+[Unit]
+Description=Basalt OS repository metadata watch, twice a day
+
+[Timer]
+OnCalendar=*-*-* 08,20:30:00 UTC
+Persistent=true
+RandomizedDelaySec=15m
+
+[Install]
+WantedBy=timers.target

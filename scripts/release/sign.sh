@@ -49,63 +49,63 @@
 # checksum), so software centers list them (docs/appstream.md). The
 # verification reads it back through dnf.
 # Metadata validity: each repomd.xml.asc carries a signature expiration
-# time, OB_METADATA_VALID_DAYS after signing (default 30, 7 to 90). dnf
-# refuses metadata whose signature has expired, so a frozen or replayed
-# older repository works for at most that long; the repository must be
-# signed again before then, with new packages or without
+# time, OB_METADATA_VALID_DAYS after signing (7 to 90; default 14 with a
+# schedule, 30 without). dnf refuses metadata whose signature has expired,
+# so a frozen or replayed older repository works for at most that long
 # (docs/publishing.md, Metadata validity). The verification below checks
 # the expiration and SIGNED-OK records it for upload.sh.
+# Metadata renewal: with the public renewal key OB_RENEWAL_PUBKEY (default
+# obpkg/metadata-renewal-key.asc, used when the file exists; in a
+# --test-key dry run only when set), each repodata/ also gets
+# repomd.xml.schedule: signatures of the same repomd.xml for the next
+# OB_SCHEDULE_DAYS days (default 182, 0 for none, at most 366), one every
+# 7 days, made now with this key and encrypted to the renewal key
+# (sign-schedule.sh). The scheduled workflow metadata-renew.yml publishes
+# them one at a time; nobody signs again until packages change or the
+# schedule runs out.
 # With --test-key and a PUBLISHED list, the tree mixes two keys (the test key
 # and the release key of the published RPMs): client tests then need both,
 # for example cat OUT_DIR.test-pubkey.asc packages/basalt-release/RPM-GPG-KEY-basalt.
 source "$(dirname "$0")/../lib.sh"
+# shellcheck source=scripts/release/signing-key.sh
+source "$(dirname "$0")/signing-key.sh"
 
 : "${OB_SIGNING_SUBKEY:=302461D26520E077D07FFCA9AA27C62C36CCFC4B}"
 : "${OB_RELEASE_PUBKEY:=$REPO_ROOT/packages/basalt-release/RPM-GPG-KEY-basalt}"
 : "${OB_PUBKEY_URL:=https://obpkg.org/keys/openbasalt-release-key.asc}"
-: "${OP_ACCOUNT:=my.1password.com}"
-: "${OB_OP_VAULT:=OpenBasalt}"
-: "${SIGN_PODMAN:=podman}"
-# The signer image's tools; the tag carries a digest of this list, so a
-# change to it builds a new image instead of reusing an older one.
-SIGNER_PKGS="rpm-sign createrepo_c gnupg2 coreutils appstream-compose python3 cpio"
-SIGNER_IMAGE="localhost/basalt-signer:$FEDORA_RELEASE-$(printf '%s' "$SIGNER_PKGS" | sha256sum | cut -c1-8)"
 : "${OB_REPO:=basalt}"
-: "${OB_METADATA_VALID_DAYS:=30}"
-[[ "$OB_METADATA_VALID_DAYS" =~ ^[1-9][0-9]?$ ]] && (( OB_METADATA_VALID_DAYS >= 7 && OB_METADATA_VALID_DAYS <= 90 )) ||
-  die "OB_METADATA_VALID_DAYS must be 7 to 90"
 case "$OB_REPO" in basalt | basalt-tools | basalt-testing | basalt-nonfree | basalt-nonfree-testing) ;; *) die "OB_REPO must be basalt, basalt-tools, basalt-testing, basalt-nonfree or basalt-nonfree-testing" ;; esac
-export OP_ACCOUNT
 
 mode="${1:-}"
-case "$mode" in --op | --key-file | --test-key) shift ;; *) sed -n '2,41p' "$0"; exit 2 ;; esac
+case "$mode" in --op | --key-file | --test-key) shift ;; *) sed -n '2,68p' "$0"; exit 2 ;; esac
+# The schedule (Metadata renewal above) and the validity that goes with it.
+renewal_pubkey="" renewal_fpr=""
+if [[ -n "${OB_RENEWAL_PUBKEY:-}" ]]; then
+  renewal_pubkey="$OB_RENEWAL_PUBKEY"
+elif [[ "$mode" != --test-key && -f "$REPO_ROOT/obpkg/metadata-renewal-key.asc" ]]; then
+  renewal_pubkey="$REPO_ROOT/obpkg/metadata-renewal-key.asc"
+fi
+: "${OB_SCHEDULE_DAYS:=182}"
+[[ "$OB_SCHEDULE_DAYS" =~ ^[0-9]{1,3}$ ]] && (( OB_SCHEDULE_DAYS <= 366 )) || die "OB_SCHEDULE_DAYS must be 0 to 366"
+(( OB_SCHEDULE_DAYS > 0 )) || renewal_pubkey=""
+if [[ -n "$renewal_pubkey" ]]; then
+  : "${OB_METADATA_VALID_DAYS:=14}"
+  renewal_fpr="$(renewal_key_fpr "$renewal_pubkey")" || exit 1
+else
+  : "${OB_METADATA_VALID_DAYS:=30}"
+  [[ "$mode" == --test-key ]] || log "no renewal key (obpkg/metadata-renewal-key.asc): no signature schedule; sign this repository again before its metadata expires"
+fi
+[[ "$OB_METADATA_VALID_DAYS" =~ ^[1-9][0-9]?$ ]] && (( OB_METADATA_VALID_DAYS >= 7 && OB_METADATA_VALID_DAYS <= 90 )) ||
+  die "OB_METADATA_VALID_DAYS must be 7 to 90"
+[[ -z "$renewal_pubkey" ]] || (( OB_METADATA_VALID_DAYS >= 10 )) ||
+  die "with a signature schedule OB_METADATA_VALID_DAYS must be 10 or more (one signature every 7 days, overlapping)"
 in="${1:?IN_DIR}"
 out="${2:?OUT_DIR}"
 in="$(cd "$in" && pwd)" || die "no $in"
 
 # Secret work directory on a tmpfs, removed (files shredded) on exit.
-base="${XDG_RUNTIME_DIR:-/dev/shm}"
-[[ "$(stat -f -c %T "$base")" == tmpfs ]] || base=/dev/shm
-[[ "$(stat -f -c %T "$base")" == tmpfs ]] || die "no tmpfs for the key material"
-umask 077
-secret="$(mktemp -d "$base/basalt-sign.XXXXXX")"
-key_file="" pass_file=""
-cleanup() {
-  local f
-  for f in "$secret"/* "$key_file" "$pass_file"; do
-    [[ -n "$f" && -f "$f" ]] && shred -u "$f" 2>/dev/null
-  done
-  rm -rf "$secret"
-}
-trap cleanup EXIT
-
-on_tmpfs() { [[ "$(stat -f -c %T "$1")" == tmpfs ]]; }
-check_secret_file() {
-  local f="$1"
-  [[ -f "$f" && ! -L "$f" ]] || die "$f: not a regular file"
-  on_tmpfs "$f" || die "$f: not on a tmpfs"
-  [[ "$(stat -c '%a %u' "$f")" == "600 $(id -u)" ]] || die "$f: must be mode 0600 and owned by $(id -un)"
-}
+signing_key_init
+cleanup() { signing_key_cleanup; }
 
 # 1. Input: every RPM listed in SHA256SUMS, checksums good, nothing signed yet.
 [[ -f "$in/SHA256SUMS" ]] || die "$in/SHA256SUMS missing (scripts/release/build.sh)"
@@ -149,64 +149,20 @@ if [[ "$mode" != --test-key ]]; then
 fi
 
 # 3. Signer image: Fedora with the tools, built while no secret exists yet.
-if ! $SIGN_PODMAN image exists "$SIGNER_IMAGE"; then
-  log "building $SIGNER_IMAGE"
-  printf 'FROM %s\nRUN dnf -q -y install %s && dnf clean all\n' "$FEDORA_IMAGE" "$SIGNER_PKGS" |
-    $SIGN_PODMAN build -q -t "$SIGNER_IMAGE" -f - >/dev/null 2>&1 || die "cannot build $SIGNER_IMAGE (packages: $SIGNER_PKGS)"
-fi
-signer() {
-  $SIGN_PODMAN run --rm -i --network none --security-opt label=disable --tmpfs /gnupg:rw,mode=0700,size=32m \
-    -e GNUPGHOME=/gnupg "$@"
-}
+signer_image
 
 # 4. Key material into the tmpfs.
 case "$mode" in
-  --op)
-    command -v op >/dev/null || die "op (1Password CLI) not installed"
-    [[ "${OB_OP_PASSPHRASE_REF:-}" == op://* ]] || die "set OB_OP_PASSPHRASE_REF to an op:// reference"
-    [[ "${OB_OP_KEY_REF:-}" == op://* || -n "${OB_OP_KEY_DOCUMENT:-}" ]] ||
-      die "set OB_OP_KEY_REF (op:// reference) or OB_OP_KEY_DOCUMENT (document item in vault $OB_OP_VAULT)"
-    log "reading the signing subkey and its passphrase from 1Password ($OP_ACCOUNT); approve the request"
-    if [[ "${OB_OP_KEY_REF:-}" == op://* ]]; then
-      op read --no-newline --out-file "$secret/key.asc" "$OB_OP_KEY_REF" >/dev/null || die "op read of the key failed"
-    else
-      op document get "$OB_OP_KEY_DOCUMENT" --vault "$OB_OP_VAULT" --out-file "$secret/key.asc" >/dev/null ||
-        die "op document get of the key failed"
-    fi
-    op read --no-newline --out-file "$secret/passphrase" "$OB_OP_PASSPHRASE_REF" >/dev/null || die "op read of the passphrase failed"
-    chmod 600 "$secret/key.asc" "$secret/passphrase"
-    ;;
-  --key-file)
-    key_file="${OB_SIGNING_KEY_FILE:?set OB_SIGNING_KEY_FILE}"
-    pass_file="${OB_SIGNING_PASSPHRASE_FILE:?set OB_SIGNING_PASSPHRASE_FILE}"
-    check_secret_file "$key_file"
-    check_secret_file "$pass_file"
-    cp "$key_file" "$secret/key.asc"
-    cp "$pass_file" "$secret/passphrase"
-    ;;
+  --op | --key-file) signing_key_read "$mode" ;;
   --test-key)
-    # Same shape as the release key: certify-only primary, signing subkey,
-    # export of the subkey only. Made in a network-less container; the
-    # primary key never leaves it.
-    log "generating a throwaway test key (dry run only)"
-    head -c 24 /dev/urandom | base64 >"$secret/passphrase"
-    signer -v "$secret:/secret" "$SIGNER_IMAGE" bash -euc '
-      gpg --batch --pinentry-mode loopback --passphrase-file /secret/passphrase \
-        --quick-generate-key "Basalt OS dry run (THROWAWAY, never published) <dry-run@invalid>" rsa4096 cert 1d >/dev/null 2>&1
-      fpr=$(gpg --batch --with-colons --list-keys 2>/dev/null | awk -F: "/^fpr:/ {print \$10; exit}")
-      gpg --batch --pinentry-mode loopback --passphrase-file /secret/passphrase \
-        --quick-add-key "$fpr" rsa4096 sign 1d >/dev/null 2>&1
-      sub=$(gpg --batch --with-colons --list-keys 2>/dev/null | awk -F: "/^fpr:/ {n++} n==2 && /^fpr:/ {print \$10; exit}")
-      gpg --batch --pinentry-mode loopback --passphrase-file /secret/passphrase --armor \
-        --export-secret-subkeys "$sub!" >/secret/key.asc 2>/dev/null
-      gpg --batch --armor --export "$fpr" >/secret/pub.asc 2>/dev/null
-      echo "$sub" >/secret/subkey'
-    OB_SIGNING_SUBKEY="$(cat "$secret/subkey")"
+    # The throwaway key lives as long as the last signature of the schedule.
+    test_days=1
+    [[ -n "$renewal_pubkey" ]] && test_days=$((OB_SCHEDULE_DAYS + OB_METADATA_VALID_DAYS + 2))
+    signing_key_test "$test_days"
     pubkey="$secret/pub.asc"
     ;;
 esac
-grep -q 'BEGIN PGP PRIVATE KEY BLOCK' "$secret/key.asc" || die "the key material is not an armored secret key export"
-[[ -s "$secret/passphrase" ]] || die "empty passphrase"
+signing_key_check
 fpr="${OB_SIGNING_SUBKEY^^}"
 
 # 5. Repository tree.
@@ -227,15 +183,23 @@ out="$(cd "$out" && pwd)"
 presigned_list="$(mktemp)"
 printf '%s\n' "${presigned[@]}" | grep -v '^$' >"$presigned_list" || true
 chmod 644 "$presigned_list"
-trap 'cleanup; rm -f "$presigned_list"' EXIT
+# What sign-schedule.sh reports (one "schedule: N LAST" line per repodata/).
+sched_info="$(mktemp)"
+chmod 600 "$sched_info"  # rootless podman: the container root is the caller
+trap 'cleanup; rm -f "$presigned_list" "$sched_info"' EXIT
+sched_days=0
+[[ -n "$renewal_pubkey" ]] && sched_days="$OB_SCHEDULE_DAYS"
 
 # 6. Sign: import the subkey into the container's tmpfs keyring, sign every
 # RPM with exactly that subkey, index, add the AppStream catalog to the
-# binary tree, sign repomd.xml.
+# binary tree, sign repomd.xml and, with a renewal key, make the schedule
+# of later signatures of it (sign-schedule.sh).
 log "signing $((${#rpms[@]} - ${#presigned[@]})) packages with subkey $fpr (${#presigned[@]} published ones kept as they are)"
 signer -v "$secret:/secret:ro" -v "$out/$OB_REPO:/repo/basalt" -v "$presigned_list:/presigned.list:ro" -e FPR="$fpr" -e REL="$FEDORA_RELEASE" -e ARCH="$ARCH" \
   -v "$REPO_ROOT/scripts/release/appstream-catalog.sh:/appstream-catalog.sh:ro" -e ORIGIN="$OB_REPO" \
-  -e VALID_DAYS="$OB_METADATA_VALID_DAYS" \
+  -e VALID_DAYS="$OB_METADATA_VALID_DAYS" -e SCHEDULE_DAYS="$sched_days" \
+  -v "$REPO_ROOT/scripts/release/sign-schedule.sh:/sign-schedule.sh:ro" -v "${renewal_pubkey:-/dev/null}:/renewal.asc:ro" \
+  -v "$sched_info:/schedule.info" \
   "$SIGNER_IMAGE" bash -euc '
   shopt -s nullglob
   gpg --batch --quiet --import /secret/key.asc 2>/dev/null || { echo "key import failed" >&2; exit 1; }
@@ -274,6 +238,15 @@ signer -v "$secret:/secret:ro" -v "$out/$OB_REPO:/repo/basalt" -v "$presigned_li
     # The signature expires: dnf refuses the metadata after VALID_DAYS days.
     gpg $gpgopts --local-user "$FPR!" --default-sig-expire "${VALID_DAYS}d" \
       --detach-sign --armor -o "$d/repodata/repomd.xml.asc" "$d/repodata/repomd.xml"
+    # Later signatures of the same repomd.xml, from the creation time of this one.
+    if [ "$SCHEDULE_DAYS" != 0 ]; then
+      t0=$(gpg --batch --status-fd 1 --verify "$d/repodata/repomd.xml.asc" "$d/repodata/repomd.xml" 2>/dev/null |
+        awk "/^\[GNUPG:\] VALIDSIG / {print \$5; exit}")
+      FPR="$FPR" PASSFILE=/secret/passphrase T0="$t0" FIRST="$d/repodata/repomd.xml.asc" VALID_DAYS="$VALID_DAYS" SCHEDULE_DAYS="$SCHEDULE_DAYS" \
+        RECIPIENT=/renewal.asc LABEL="$ORIGIN/$REL/$(basename "$d")" TMPDIR=/gnupg \
+        bash /sign-schedule.sh "$d/repodata/repomd.xml" "$d/repodata/repomd.xml.schedule" >>/schedule.info ||
+        { echo "signature schedule failed" >&2; exit 1; }
+    fi
   done
   gpgconf --kill gpg-agent 2>/dev/null || true'
 
@@ -293,7 +266,7 @@ verify() {
   local key="$1"
   signer -v "$out/$OB_REPO:/repo/basalt:ro" -v "$key:/pub/key.asc:ro" -v "$OB_RELEASE_PUBKEY:/pub/release.asc:ro" \
     -v "$presigned_list:/presigned.list:ro" -e FPR="$fpr" -e RFPR="$release_subkey" -e REL="$FEDORA_RELEASE" -e ARCH="$ARCH" \
-    -e PKG="$verify_pkg" -e VALID_DAYS="$OB_METADATA_VALID_DAYS" "$SIGNER_IMAGE" bash -euc '
+    -e PKG="$verify_pkg" -e VALID_DAYS="$OB_METADATA_VALID_DAYS" -e RENEWAL_IDS="$renewal_ids" "$SIGNER_IMAGE" bash -euc '
     shopt -s nullglob
     db=$(mktemp -d)
     rpmkeys --dbpath "$db" --import /pub/key.asc
@@ -326,6 +299,14 @@ verify() {
         echo "metadata signature without the expected expiration: $d" >&2; bad=1; continue
       fi
       echo "$exp" >>/tmp/expires
+      # The signature schedule: present with a renewal key (absent without),
+      # encrypted to one of its encryption subkeys.
+      if [ -n "$RENEWAL_IDS" ]; then
+        pk=$(gpg --batch --list-packets "$d/repodata/repomd.xml.schedule" 2>&1 | sed -n "s/.*pubkey enc packet: .* keyid \([0-9A-Fa-f]*\).*/\1/p" | tr a-f A-F)
+        grep -qxF "${pk:-none}" <<<"$RENEWAL_IDS" || { echo "no schedule encrypted to the renewal key: $d" >&2; bad=1; }
+      elif [ -e "$d/repodata/repomd.xml.schedule" ]; then
+        echo "a schedule without a renewal key: $d" >&2; bad=1
+      fi
     done
     [ -s /tmp/expires ] && echo "expires: $(sort -n /tmp/expires | head -1)"
     # dnf end to end: package and metadata signatures checked, offline.
@@ -367,10 +348,20 @@ else
   [[ -n "$first" ]] || die "no binary RPM in $in"
   verify_pkg="$(rpm -qp --qf '%{NAME}' "$in/$first" 2>/dev/null)" || die "cannot read the name of $first"
 fi
+renewal_ids=""
+[[ -n "$renewal_pubkey" ]] && renewal_ids="$(renewal_key_ids "$renewal_pubkey" | tr a-f A-F)"
 verify_out="$(verify "$pubkey")" || die "verification failed; do not publish $out"
 grep -v '^expires: ' <<<"$verify_out" >&2 || true
 meta_expires="$(sed -n 's/^expires: \([0-9]*\)$/\1/p' <<<"$verify_out")"
 [[ "$meta_expires" =~ ^[0-9]+$ ]] || die "the verification did not report when the metadata expires"
+
+sched_n=0 sched_last=0
+if [[ -n "$renewal_pubkey" ]]; then
+  # One line per repodata/; the earliest end counts.
+  [[ "$(wc -l <"$sched_info")" -ge 1 ]] || die "sign-schedule.sh reported nothing"
+  read -r sched_n sched_last < <(awk '$1 == "schedule:" {print $2, $3}' "$sched_info" | sort -k2,2n | head -1)
+  [[ "$sched_n" =~ ^[0-9]+$ && "$sched_last" =~ ^[0-9]+$ ]] || die "cannot read the schedule report"
+fi
 
 # 9. Marker for upload.sh: what was verified, with which key.
 {
@@ -380,8 +371,16 @@ meta_expires="$(sed -n 's/^expires: \([0-9]*\)$/\1/p' <<<"$verify_out")"
   echo "repo: $OB_REPO"
   echo "published kept: ${#presigned[@]}"
   echo "metadata expires: $(date -u -d "@$meta_expires" +%Y-%m-%dT%H:%M:%SZ) ($meta_expires)"
+  if [[ -n "$renewal_pubkey" ]]; then
+    echo "renewal key: $renewal_fpr"
+    echo "metadata schedule: $sched_n signatures, renewable until $(date -u -d "@$sched_last" +%Y-%m-%dT%H:%M:%SZ) ($sched_last)"
+  fi
   [[ -f "$in/BUILD-INFO.txt" ]] && sed 's/^/build: /' "$in/BUILD-INFO.txt"
   (cd "$out" && find "$OB_REPO" -type f | sort | xargs -d '\n' sha256sum)
 } >"$out/SIGNED-OK"
-log "repository metadata valid until $(date -u -d "@$meta_expires" +%Y-%m-%dT%H:%M:%SZ): sign it again before then"
+if [[ -n "$renewal_pubkey" ]]; then
+  log "repository metadata valid until $(date -u -d "@$meta_expires" +%Y-%m-%dT%H:%M:%SZ), renewable by metadata-renew.yml until $(date -u -d "@$sched_last" +%Y-%m-%dT%H:%M:%SZ) ($sched_n signatures)"
+else
+  log "repository metadata valid until $(date -u -d "@$meta_expires" +%Y-%m-%dT%H:%M:%SZ): sign it again before then"
+fi
 log "signed repository: $out/$OB_REPO/$FEDORA_RELEASE ($(find "$bin" -name '*.rpm' | wc -l) binary, $( [[ -d "$src" ]] && find "$src" -name '*.rpm' | wc -l || echo 0) source)"
