@@ -1,0 +1,9 @@
+Updating and loading repositories:
+ Basalt OS 44 - x86_64                  100% | 548.6 KiB/s |   2.2 KiB |  00m00s
+>>> repomd.xml GPG signature verification error: Bad PGP signature: Verifying a signature using certificate 1A86F608272BBF76222A4EC94F5D948CDD625742 (updlab test key <updlab@example.invalid>):
+  Signature 3f07 created at Mon Jan 18 19:25:06 2027 invalid: signature is not alive
+      because: Not live until 2027-01-18T19:20:06Z
+Failed to download metadata (baseurl: "http://127.0.0.1:8088/") for repository "basalt": repomd.xml GPG signature verification error: Bad PGP signature: Verifying a signature using certificate 1A86F608272BBF76222A4EC94F5D948CDD625742 (updlab test key <updlab@example.invalid>):
+  Signature 3f07 created at Mon Jan 18 19:25:06 2027 invalid: signature is not alive
+      because: Not live until 2027-01-18T19:20:06Z
+exit=1

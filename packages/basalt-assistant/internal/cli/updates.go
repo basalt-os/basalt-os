@@ -96,33 +96,40 @@ func (a *app) updates(ctx context.Context) error {
 		if !a.root {
 			return errors.New("checking for updates refreshes the system's package lists: run it with sudo (or from Settings)")
 		}
-		chk := action.Action{Kind: action.UpdateCheck, Params: map[string]string{}}
-		cmds, _ := chk.Commands()
 		start := time.Now()
-		res := runner.Exec{}.Run(ctx, cmds[0])
-		// A repository whose metadata signature does not verify is skipped
-		// and dnf still exits 0: that is a failed check, not "no updates".
-		ok := res.OK() && !updates.MetadataNotVerified(res.Out)
+		st, out := a.checkRepositories(ctx, s)
+		ok := st.State == updates.CheckOK
 		checked := time.Time{}
 		if ok {
 			checked = time.Now()
 		}
-		updates.Refresh(ctx, s, checked)
+		updates.RefreshChecked(ctx, s, checked, &st)
 		r := updates.Build(ctx, s)
-		_, _ = a.audit.Append("check", fmt.Sprintf("update.check: %d updates available (%d security)", r.Counts["total"], r.Counts["security"]),
-			map[string]any{"action": action.UpdateCheck, "ok": ok, "seconds": int(time.Since(start).Seconds()), "updates": r.Counts["total"],
-				"security": r.Counts["security"], "output": clipOut(res.Out, 2000)})
-		if !ok {
-			r.Errors = append(r.Errors, "dnf makecache: "+clipOut(res.Out, 500))
+		failed := []string{}
+		for _, f := range st.Failed() {
+			failed = append(failed, f.ID+": "+f.Cause)
 		}
+		_, _ = a.audit.Append("check", fmt.Sprintf("update.check: %d updates available (%d security); %s", r.Counts["total"], r.Counts["security"], st.Summary()),
+			map[string]any{"action": action.UpdateCheck, "ok": ok, "state": st.State, "failed": failed, "clock_synced": st.Clock.Synced,
+				"clock_suspect": st.Clock.Suspect, "seconds": int(time.Since(start).Seconds()), "updates": r.Counts["total"],
+				"security": r.Counts["security"], "output": clipOut(out, 2000)})
 		if a.o.json {
-			return a.printJSON(r)
+			if err := a.printJSON(r); err != nil {
+				return err
+			}
+		} else {
+			a.writeUpdates(r)
 		}
-		a.writeUpdates(r)
-		if !ok {
-			return errors.New("the package lists could not be refreshed; the list above is from the last successful check")
+		switch st.State {
+		case updates.CheckOK:
+			return nil
+		case updates.CheckOffline:
+			// Not reached for a short while: normal for a computer
+			// without a connection; the unit treats it as success
+			// (SuccessExitStatus=75) so that nothing reports it.
+			return exitError{code: exitOffline, err: errors.New("the repositories could not be reached (no connection?); the list above is from the last successful check")}
 		}
-		return nil
+		return errors.New(st.Summary() + "; the list above is from the last successful check")
 	case "install":
 		scope := "all"
 		if a.o.security {
@@ -180,6 +187,60 @@ func (a *app) updates(ctx context.Context) error {
 	return fmt.Errorf("unknown: basalt updates %s (basalt help)", sub)
 }
 
+// exitOffline: `basalt updates check` could not reach the repositories,
+// for less than updates.OfflineLimit (EX_TEMPFAIL).
+const exitOffline = 75
+
+// exitError carries an exit status other than 1.
+type exitError struct {
+	code int
+	err  error
+}
+
+func (e exitError) Error() string { return e.err.Error() }
+func (e exitError) Unwrap() error { return e.err }
+
+// checkRepositories is update.check: each enabled repository is loaded on
+// its own (internal/updates check.go says why), with the action's own
+// command for it. Without a list of the enabled repositories (an older
+// dnf), one run over all of them, as before, whose skipped repositories
+// are only seen in its words.
+func (a *app) checkRepositories(ctx context.Context, s updates.Sys) (updates.CheckState, string) {
+	prev := updates.CheckState{}
+	if c := updates.ReadCache(s).Check; c != nil {
+		prev = *c
+	}
+	ex := runner.Exec{Timeout: 5 * time.Minute}
+	var all strings.Builder
+	list := ex.Run(ctx, runner.Command{Argv: []string{"dnf", "repo", "list", "--json"}})
+	repos, err := updates.ParseRepoList(list.Out)
+	if err != nil || !list.OK() || len(repos) == 0 {
+		chk := action.Action{Kind: action.UpdateCheck, Params: map[string]string{}}
+		cmds, _ := chk.Commands()
+		res := ex.Run(ctx, cmds[0])
+		ok := res.OK() && !updates.MetadataNotVerified(res.Out)
+		at := []updates.Attempt{{Repo: updates.Repo{ID: "all", Name: "every enabled repository"}, OK: ok, Out: res.Out}}
+		return updates.Evaluate(at, prev, time.Now(), clockSynced()), res.Out
+	}
+	var at []updates.Attempt
+	for _, r := range repos {
+		chk := action.Action{Kind: action.UpdateCheck, Params: map[string]string{"repo": r.ID}}
+		if err := chk.Validate(); err != nil {
+			continue
+		}
+		cmds, err := chk.Commands()
+		if err != nil || len(cmds) == 0 {
+			continue
+		}
+		res := ex.Run(ctx, cmds[0])
+		at = append(at, updates.Attempt{Repo: r, OK: res.OK(), Out: res.Out})
+		if !res.OK() {
+			fmt.Fprintf(&all, "== %s (exit %d)\n%s\n", r.ID, res.Code, strings.TrimSpace(res.Out))
+		}
+	}
+	return updates.Evaluate(at, prev, time.Now(), clockSynced()), all.String()
+}
+
 // storeAndPresent stores a proposal (root) and prints it, or its stored
 // reference with --json (the desktop's read helper asks for that).
 func (a *app) storeAndPresent(ctx context.Context, p *proposal.Proposal) error {
@@ -211,8 +272,17 @@ func (a *app) writeUpdates(r updates.Report) {
 	if r.Running != nil {
 		say("Installing now (%s): step %d of %d, %s", r.Running.Proposal, r.Running.Step, r.Running.Steps, r.Running.What)
 	}
+	chk := r.Check
+	notOK := chk != nil && (chk.State == updates.CheckFailed || chk.State == updates.CheckOffline)
+	if notOK {
+		a.writeCheckState(*chk)
+	}
 	if len(r.Updates) == 0 {
-		say("No updates are waiting.")
+		if notOK {
+			say("No updates were found in the repositories that could be checked.")
+		} else {
+			say("No updates are waiting.")
+		}
 	} else {
 		say("%d updates, %s to download: %d security, %d Basalt OS, %d apps, %d system.", r.Counts["total"], humanSize(r.Download),
 			r.Counts["security"], r.Counts["basalt"], r.Counts["apps"], r.Counts["system"])
@@ -247,6 +317,39 @@ func (a *app) writeUpdates(r updates.Report) {
 	for _, e := range r.Errors {
 		say("Note: %s", e)
 	}
+}
+
+// writeCheckState says which repositories the last check could not
+// check, why, since when, and what to do.
+func (a *app) writeCheckState(c updates.CheckState) {
+	say := func(f string, args ...any) { fmt.Fprintf(a.out, f+"\n", args...) }
+	f := c.Failed()
+	if c.State == updates.CheckOffline {
+		say("The last check could not reach %s (no connection?). That is fine for a while; the list below is from the last check that worked.", repoList(f))
+	} else {
+		say("The system may not be up to date: the last check (%s) could not check %s.", c.At, repoList(f))
+	}
+	for _, r := range f {
+		since := "never worked on this computer"
+		if r.LastOK != "" {
+			since = "last worked " + r.LastOK
+		}
+		say("  %s: %s (%s).", r.ID, updates.CauseText(r), since)
+	}
+	switch {
+	case c.Clock.Suspect == updates.ClockBehind || c.Clock.Suspect == updates.ClockAhead:
+		say("This computer's clock says %s and is probably %s: set the date and time (Settings, Date and time, or timedatectl), then check again.", c.Clock.Now, c.Clock.Suspect)
+	case c.State == updates.CheckFailed:
+		say("Check again later (sudo basalt updates check, or Check for updates in Settings). If it keeps failing, look for news at https://basalt-os.org.")
+	}
+}
+
+func repoList(rs []updates.RepoCheck) string {
+	var ids []string
+	for _, r := range rs {
+		ids = append(ids, r.ID)
+	}
+	return strings.Join(ids, ", ")
 }
 
 func orNew(s string) string {

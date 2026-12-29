@@ -114,6 +114,9 @@ type Report struct {
 	Core            []string `json:"core,omitempty"`
 	// Scheduled: an update prepared to install at the next start.
 	Scheduled string `json:"scheduled,omitempty"`
+	// Check: how the last check went, per repository (check.go). An
+	// empty list of updates is "up to date" only when Check.State is ok.
+	Check *CheckState `json:"check,omitempty"`
 }
 
 // Cache is what the last check found, kept by root in the assistant's
@@ -129,6 +132,9 @@ type Cache struct {
 	// The restart state when it was written, valid for that boot only.
 	BootID  string   `json:"boot_id"`
 	Restart []string `json:"restart,omitempty"`
+	// Check: the last check's outcome per repository (only the check
+	// writes it; every other refresh keeps it).
+	Check *CheckState `json:"check,omitempty"`
 }
 
 // Sys is what the report reads; tests feed fixtures.
@@ -547,10 +553,19 @@ func ReadCache(s Sys) Cache {
 // the Cache. Root only: the check, an apply and the start after an
 // offline update call it, never the desktop.
 func Refresh(ctx context.Context, s Sys, checked time.Time) Cache {
+	return RefreshChecked(ctx, s, checked, nil)
+}
+
+// RefreshChecked is Refresh that also records the check's outcome per
+// repository (nil keeps the one recorded).
+func RefreshChecked(ctx context.Context, s Sys, checked time.Time, chk *CheckState) Cache {
 	old := ReadCache(s)
 	us, errs := Query(ctx, s, true)
 	c := Cache{Checked: old.Checked, Updates: us, Errors: errs, Kernel: strings.TrimSpace(s.R.Read(ctx, "uname", "-r").Out),
-		Restart: restartReasons(ctx, s)}
+		Restart: restartReasons(ctx, s), Check: old.Check}
+	if chk != nil {
+		c.Check = chk
+	}
 	if !checked.IsZero() {
 		c.Checked = checked.UTC().Format(time.RFC3339)
 	}
@@ -577,7 +592,7 @@ func Build(ctx context.Context, s Sys) Report {
 	r := Progress(ctx, s)
 	r.CacheOnly = true
 	r.AutoNote = "automatic security updates come with the approval gate's schedules (docs/gate.md); until then they are installed from here"
-	r.Updates, r.Errors, r.Kernel = c.Updates, c.Errors, c.Kernel
+	r.Updates, r.Errors, r.Kernel, r.Check = c.Updates, c.Errors, c.Kernel, c.Check
 	if r.Updates == nil {
 		r.Updates = []Update{}
 	}

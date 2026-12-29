@@ -137,6 +137,7 @@ install -Dpm 0644 dist/basalt-gate-exec@.service %{buildroot}%{_unitdir}/basalt-
 install -Dpm 0755 bin/basalt-apply-exec %{buildroot}%{_libexecdir}/basalt-assistant/basalt-apply-exec
 install -Dpm 0644 dist/basalt-apply@.service %{buildroot}%{_unitdir}/basalt-apply@.service
 install -Dpm 0644 dist/basalt-updates-check.service %{buildroot}%{_unitdir}/basalt-updates-check.service
+install -Dpm 0644 dist/basalt-updates-check.timer %{buildroot}%{_unitdir}/basalt-updates-check.timer
 install -Dpm 0644 dist/basalt-offline-finish.service %{buildroot}%{_unitdir}/basalt-offline-finish.service
 install -d %{buildroot}%{_unitdir}/multi-user.target.wants
 ln -s ../basalt-offline-finish.service %{buildroot}%{_unitdir}/multi-user.target.wants/basalt-offline-finish.service
@@ -170,14 +171,14 @@ done
 
 %post
 %tmpfiles_create %{name}.conf
-%systemd_post basalt-assistantd.service basalt-notify.service basalt-audit-rotate.timer
+%systemd_post basalt-assistantd.service basalt-notify.service basalt-audit-rotate.timer basalt-updates-check.timer
 
 %preun
-%systemd_preun basalt-assistantd.service basalt-notify.service basalt-audit-rotate.service basalt-audit-rotate.timer
+%systemd_preun basalt-assistantd.service basalt-notify.service basalt-audit-rotate.service basalt-audit-rotate.timer basalt-updates-check.timer
 
 %postun
 %systemd_postun_with_restart basalt-assistantd.service basalt-notify.service
-%systemd_postun basalt-audit-rotate.service basalt-audit-rotate.timer
+%systemd_postun basalt-audit-rotate.service basalt-audit-rotate.timer basalt-updates-check.timer
 
 %pre selinux
 %selinux_relabel_pre -s %{selinuxtype}
@@ -217,6 +218,7 @@ fi
 %{_libexecdir}/basalt-assistant/basalt-apply-exec
 %{_unitdir}/basalt-apply@.service
 %{_unitdir}/basalt-updates-check.service
+%{_unitdir}/basalt-updates-check.timer
 %{_unitdir}/basalt-offline-finish.service
 %{_unitdir}/multi-user.target.wants/basalt-offline-finish.service
 %{_unitdir}/basalt-offline-reboot.service

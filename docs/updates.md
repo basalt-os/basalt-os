@@ -25,7 +25,7 @@ sudo basalt channels remove vscode [--apply]
 
 | Action | Commands | Class at the gate | Snapshot |
 |---|---|---|---|
-| `update.check` | `dnf -y makecache --refresh` (-y lets dnf take the repository keys from their gpgkey files; a repository whose metadata does not verify fails the check) | Look (C0) | no: nothing is installed |
+| `update.check` | for each enabled repository (`dnf repo list --json`): `dnf -y makecache --refresh --repo=ID --setopt=ID.skip_if_unavailable=0` (-y lets dnf take the repository keys from their gpgkey files; see "When a repository cannot be checked") | Look (C0) | no: nothing is installed |
 | `update.install` | live: `dnf -y upgrade --downloadonly NEVRA...`, `dnf -y upgrade NEVRA...`; offline: `dnf -y upgrade --offline NEVRA...`, then `dnf -y offline reboot` | System change (C2) | before and after (offline: the after one at the next start) |
 | `update.rollback` | `basalt-rollback --yes N` | System change (C2) | works on snapshots |
 | `repo.enable`, `repo.disable` | `dnf config-manager setopt REPO.enabled=1` (or `=0`); for a basalt-nonfree channel not yet defined, first `dnf -y install` and `upgrade basalt-nonfree-release` | System change (C2) | no: one setting |
@@ -94,6 +94,46 @@ read helper only asks `basalt drivers --json --cached` (and `drivers
 install` or `rollback` with `--cached`), so no rpm or dnf runs in the
 desktop's domain. A test of the assistant runs every request the read
 helper allows against a runner that refuses rpm and dnf.
+
+## When a repository cannot be checked
+
+The Basalt repositories ship with `skip_if_unavailable=True`, so a single
+`dnf makecache` that cannot verify or reach one of them prints an error,
+leaves it out and still exits 0. The check therefore loads each enabled
+repository on its own with `skip_if_unavailable=0` for that run: dnf exits
+1 for exactly the repository that failed and names it. The assistant
+classifies dnf's words (`internal/updates/check.go`, tested on outputs of
+dnf 5.4 in `internal/updates/testdata/dnf5`):
+
+| Cause | dnf says | The clock |
+|---|---|---|
+| `signature_expired` | `signature is not alive because: Expired on T` | with a clock no time service keeps (adjtimex), "may be ahead"; with a kept clock, the signature really expired |
+| `signature_not_yet_valid` | `because: Not live until T` | a signature dated after the clock: the clock is behind |
+| `clock` | curl error 60, `certificate has expired` or `certificate is not yet valid` | ahead (expired, clock not kept) or behind |
+| `signature_mismatch` | `Bad PGP signature`, `Signing key not found` | |
+| `unreachable` | curl errors of name resolution, connection, time-outs | |
+| `other` | anything else (its line is kept) | |
+
+A repository that worked at a later date than the clock now shows also
+says the clock is behind. The outcome of each repository, with when it
+last worked and since when it fails, is kept in the updates report (field
+`check` of `basalt updates --json`); "up to date" is only said when every
+repository was checked.
+
+A repository that could not be reached is normal on a computer without a
+connection: for less than a week (`OfflineLimit`, the age after which the
+Security and Activity app no longer trusts an updates list either) the
+check exits 75, which `basalt-updates-check.service` treats as success,
+and nothing reports it. Any other cause, or a week without reaching a
+repository, fails the unit; the assistant's daemon then files one report
+about it in plain words (which repositories, why, when they last worked,
+what to do: the date and time, or try again and look for news at
+https://basalt-os.org), never a unit report "stopped: cause unknown", and
+closes it by itself when a check works again. The desktop shows that
+report once as a notification that opens Settings, Updates and channels,
+and withdraws it when it is closed. `basalt-updates-check.timer` runs the
+check once a day, so this does not wait for someone to press Check for
+updates.
 
 ## Offline updates
 

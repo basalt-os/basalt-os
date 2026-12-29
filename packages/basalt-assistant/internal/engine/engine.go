@@ -36,6 +36,7 @@ import (
 	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/runner"
 	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/selinux"
 	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/stale"
+	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/updates"
 )
 
 // Event kinds.
@@ -401,6 +402,12 @@ func (g *Engine) publish(ctx context.Context, p *proposal.Proposal, sevFeatures 
 	if notify.Answer.Top == "true" && notify.Confident {
 		nAct = "notify"
 	}
+	if p.Kind == report.UpdatesCheckKind {
+		// The desktop shows one notification for it, with the Updates
+		// page, and withdraws it when a check works again (basalt-shell);
+		// a second one from basalt-notify would only repeat it.
+		nAct = "list only"
+	}
 	sev = g.Decide.Record(sev, fmt.Sprintf("severity %.1f for %s", p.Severity, p.ID))
 	notify = g.Decide.Record(notify, nAct+" "+p.ID)
 	route = g.Decide.Record(route, "stay local (no bigger model configured)")
@@ -448,6 +455,10 @@ func (g *Engine) handleUnit(ctx context.Context, ev Event) {
 		g.handleExecutor(ctx, rep)
 		return
 	}
+	if ev.Subject == report.UpdatesCheckUnit {
+		g.handleUpdatesCheck(ctx)
+		return
+	}
 	p := report.FromUnit("daemon", rep)
 	if g.dedup(p.Key) {
 		return
@@ -482,6 +493,38 @@ func (g *Engine) handleExecutor(ctx context.Context, rep *diag.UnitReport) {
 		rep.Journal = append([]string{l}, rep.Journal...)
 	}
 	p := report.FromExecutor("daemon", rep, orig)
+	if g.dedup(p.Key) {
+		return
+	}
+	g.publish(ctx, p, map[string]bool{"unit_failed": true})
+}
+
+// updatesCheckState is the last check's outcome per repository, from the
+// updates report the check writes (internal/updates).
+func (g *Engine) updatesCheckState() (updates.CheckState, bool) {
+	c := updates.ReadCache(updates.Sys{CachePath: filepath.Join(g.Cfg.StateDir, "updates.json")})
+	if c.Check == nil {
+		return updates.CheckState{}, false
+	}
+	return *c.Check, true
+}
+
+// handleUpdatesCheck: the check for updates ended with an error. Its own
+// record says which repositories could not be checked and why; that is
+// the report, never a unit report "stopped: cause unknown". A short
+// outage (the repositories could not be reached for less than
+// updates.OfflineLimit) is no report at all.
+func (g *Engine) handleUpdatesCheck(ctx context.Context) {
+	st, ok := g.updatesCheckState()
+	if !ok {
+		g.logf("%s failed and left no outcome per repository; nothing to report", report.UpdatesCheckUnit)
+		return
+	}
+	p := report.FromUpdatesCheck("daemon", st)
+	if p == nil {
+		g.logf("%s: %s (%s); nothing to report", report.UpdatesCheckUnit, st.Summary(), st.State)
+		return
+	}
 	if g.dedup(p.Key) {
 		return
 	}
@@ -640,7 +683,28 @@ func (g *Engine) resolveFinished(snaps []diag.Snapshot) {
 // by hand, or it recovered): their diagnosis is stale.
 func (g *Engine) resolveUnits(ctx context.Context) {
 	ps, _ := g.Store.List(proposal.Pending)
+	chk, haveChk := g.updatesCheckState()
 	for _, p := range ps {
+		if p.Kind == report.UpdatesCheckKind && strings.HasPrefix(p.Key, "updates-check:") {
+			// The check's outcome changed (it worked, or other
+			// repositories or causes): this report no longer says it.
+			if haveChk && report.UpdatesCheckKey(chk) != p.Key {
+				p.Status = proposal.Resolved
+				if g.Store.Save(p) == nil && g.Audit != nil {
+					_, _ = g.Audit.Append("resolve", p.ID+": the check for updates no longer finds this ("+chk.State+"); proposal closed", map[string]any{"proposal": p.ID})
+				}
+			}
+			continue
+		}
+		if p.Kind == "unit" && p.Subject == report.UpdatesCheckUnit {
+			// Filed by an older assistant ("stopped: cause unknown"): the
+			// check's own outcome is the report now.
+			p.Status = proposal.Resolved
+			if g.Store.Save(p) == nil && g.Audit != nil {
+				_, _ = g.Audit.Append("resolve", p.ID+": "+p.Subject+" is reported from its own outcome; proposal closed", map[string]any{"proposal": p.ID})
+			}
+			continue
+		}
 		if p.Kind == "unit" && report.ExecutorUnit(p.Subject) {
 			// Filed by an older assistant about its own executor unit
 			// ("basalt-apply@...service stopped: cause unknown"): the

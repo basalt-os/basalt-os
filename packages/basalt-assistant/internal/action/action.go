@@ -44,7 +44,7 @@ const (
 	JournalVacuum     = "journal.vacuum"     // journalctl --vacuum-size
 	DnfClean          = "dnf.clean"          // dnf clean packages
 	DriverInstall     = "driver.install"     // a basalt-nonfree channel on, NVIDIA driver installed, trial boot armed
-	UpdateCheck       = "update.check"       // dnf -y makecache --refresh (look: run without a proposal)
+	UpdateCheck       = "update.check"       // dnf -y makecache --refresh, one repository at a time (look: run without a proposal)
 	UpdateInstall     = "update.install"     // download, then install exactly the previewed updates
 	UpdateRollback    = "update.rollback"    // basalt-rollback to the snapshot taken before an update
 	RepoEnable        = "repo.enable"        // dnf config-manager setopt REPO.enabled=1
@@ -89,6 +89,10 @@ const ModuleCAName = "basalt-module-ca"
 
 // reSHA512Crypt is a SHA-512 crypt hash with the default rounds, the form
 // mokutil --hash-file reads: the one-time password itself is never stored.
+// reCheckRepo: a repository id update.check runs dnf with (the same rule
+// as internal/updates ValidRepoID): no option, glob or separator.
+var reCheckRepo = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$`)
+
 var reSHA512Crypt = regexp.MustCompile(`^\$6\$[./0-9A-Za-z]{8,16}\$[./0-9A-Za-z]{86}$`)
 
 // FallbackPaths are the files desktop.fallback checks (tests move them):
@@ -464,6 +468,10 @@ func (a Action) Validate() error {
 			return errors.New("check is not the code of this hash")
 		}
 	case UpdateCheck:
+		// One repository at a time (repo=ID), or every enabled one.
+		if r, ok := p["repo"]; ok && !reCheckRepo.MatchString(r) {
+			return fmt.Errorf("repo %q is not a repository id", r)
+		}
 	case UpdateInstall:
 		if p["scope"] != "all" && p["scope"] != "security" {
 			return fmt.Errorf("scope %q (all or security)", p["scope"])
@@ -671,6 +679,16 @@ func (a Action) Commands() ([]runner.Command, error) {
 		// skipped (skip_if_unavailable) and dnf still exits 0. The keys it
 		// adds come only from the repositories' gpgkey files on this
 		// system (basalt-release's for the Basalt repositories).
+		//
+		// repo=ID: that repository alone, with skip_if_unavailable=0 for
+		// this run, so that a repository dnf cannot verify or reach fails
+		// the command instead of being left out with exit status 0 (the
+		// check runs it for each enabled repository, internal/updates
+		// check.go).
+		if r := p["repo"]; r != "" {
+			return []runner.Command{{Argv: []string{"dnf", "-y", "makecache", "--refresh", "--repo=" + r, "--setopt=" + r + ".skip_if_unavailable=0"},
+				Description: "download the newest list of packages of the " + r + " repository (nothing is installed)"}}, nil
+		}
 		return []runner.Command{{Argv: []string{"dnf", "-y", "makecache", "--refresh"},
 			Description: "download the newest list of packages from every enabled repository (nothing is installed)"}}, nil
 	case UpdateInstall:
