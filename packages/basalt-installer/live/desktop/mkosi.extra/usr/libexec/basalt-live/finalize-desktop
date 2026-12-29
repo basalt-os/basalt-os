@@ -10,6 +10,25 @@ useradd -m -c "Basalt live" -G wheel basalt
 echo 'basalt:basalt' | chpasswd
 # The shell's activity log, settings and the default user directories
 # are created on first login.
+# "Install Basalt OS" is the first icon of the live user's dock, ahead of
+# the dock's own defaults (basalt-shell internal/dock: a browser, the
+# files, a terminal, Settings, the first installed of each list), so the
+# installer is in sight from the first screen and not only in the
+# launcher. Pins written here are the live user's only; an installed
+# system starts with the shell's defaults.
+pins=(basalt-installer)
+for group in "firefox org.mozilla.firefox chromium-browser chromium" \
+             "org.gnome.Nautilus nautilus thunar" \
+             "foot org.codeberg.dnkl.foot org.gnome.Ptyxis" \
+             "org.basalt.Settings"; do
+  for id in $group; do
+    if [ -f "/usr/share/applications/$id.desktop" ]; then pins+=("$id"); break; fi
+  done
+done
+[ -f /usr/share/applications/basalt-installer.desktop ] || { echo "basalt-installer.desktop missing" >&2; exit 1; }
+install -d -m 0700 /home/basalt/.config /home/basalt/.config/basalt
+printf '{"version": 1, "pins": [%s]}\n' "$(printf '"%s",' "${pins[@]}" | sed 's/,$//')" >/home/basalt/.config/basalt/dock.json
+chmod 0600 /home/basalt/.config/basalt/dock.json
 # The image stores every file as root (mkfs.erofs --all-root); list the
 # packaged files that belong to someone else, for basalt-live-owners at boot.
 rpm -qa --qf '[%{FILEUSERNAME} %{FILEGROUPNAME} %{FILENAMES}\n]' |

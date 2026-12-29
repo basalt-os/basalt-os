@@ -7,7 +7,9 @@
 # TREE_DIR is sign.sh's OUT_DIR: SIGNED-OK and <repo>/<releasever>/{<arch>,source}/,
 # where <repo> (basalt, basalt-tools, basalt-testing or basalt-nonfree) is the "repo:" line
 # of SIGNED-OK (basalt when the line is missing); or sign-apt.sh's OUT_DIR:
-# SIGNED-OK with "repo: apt" and apt/{pool,dists}/.
+# SIGNED-OK with "repo: apt" and apt/{pool,dists}/; or sign-iso.sh's
+# OUT_DIR: SIGNED-OK with "repo: iso" and iso/testing/<version>/ or
+# iso/<version>/ (the images, SHA256SUMS, SHA256SUMS.asc).
 # Every file is checked against SIGNED-OK before anything is sent, and a
 # tree signed with a test key is refused for the obpkg bucket.
 #
@@ -35,6 +37,20 @@
 # per-architecture Release, then Release, Release.gpg and InRelease last.
 # .deb files and by-hash objects are immutable (never replaced, max-age
 # 30 days); the other files under dists/ are metadata (max-age=60).
+#
+# Images (repo: iso): a published release directory is never changed.
+# Before an upload to the obpkg bucket the release is verified with the
+# release key and the releases subkey (verify-iso.sh), and each image's
+# provenance file must name the repomd.xml files https://obpkg.org serves
+# now (the packages first, then the image). Every object of an image
+# release is created only if it does not exist (If-None-Match: *).
+# An image goes in one PUT: an ISO must stay under the single PUT limit
+# (about 5 GiB).
+# The images go first (Cache-Control public, max-age=2592000, immutable),
+# then SHA256SUMS.asc and SHA256SUMS last (max-age=60), so the sums are
+# never served before what they list. Any file of the release already in
+# the bucket with other content stops the upload before anything is sent;
+# identical files are skipped, so an interrupted upload can be run again.
 #
 # RPM repository metadata expires (sign.sh, OB_METADATA_VALID_DAYS): a tree
 # whose "metadata expires:" line in SIGNED-OK is missing, or leaves fewer
@@ -65,13 +81,13 @@ tree="$(cd "$tree" && pwd)" || die "no $tree"
 # 1. The tree is exactly what sign.sh verified.
 [[ -f "$tree/SIGNED-OK" ]] || die "$tree/SIGNED-OK missing: sign and verify with scripts/release/sign.sh first"
 mode="$(awk '/^mode: / {print $2}' "$tree/SIGNED-OK")"
-if [[ "$mode" == test-key && "$OB_R2_BUCKET" == obpkg ]]; then
+if [[ ( "$mode" == test-key || "$mode" == test-run ) && "$OB_R2_BUCKET" == obpkg ]]; then
   die "this tree was signed with a throwaway test key; it never goes to the obpkg bucket"
 fi
 repo="$(awk '/^repo: / {print $2}' "$tree/SIGNED-OK")"
 repo="${repo:-basalt}"
-case "$repo" in basalt | basalt-tools | basalt-testing | basalt-nonfree | basalt-nonfree-testing | apt | renewal) ;; *) die "unknown repository \"$repo\" in SIGNED-OK" ;; esac
-if [[ "$repo" != apt ]]; then
+case "$repo" in basalt | basalt-tools | basalt-testing | basalt-nonfree | basalt-nonfree-testing | apt | iso | renewal) ;; *) die "unknown repository \"$repo\" in SIGNED-OK" ;; esac
+if [[ "$repo" != apt && "$repo" != iso ]]; then
   : "${OB_METADATA_MIN_DAYS:=7}"
   [[ "$OB_METADATA_MIN_DAYS" =~ ^[0-9]{1,2}$ ]] || die "OB_METADATA_MIN_DAYS must be 0 to 99"
   expires="$(sed -n 's/^metadata expires: .* (\([0-9]*\))$/\1/p' "$tree/SIGNED-OK")"
@@ -97,7 +113,24 @@ listed="$(grep -E "^[0-9a-f]{64}  $repo/" "$tree/SIGNED-OK")"
 fi
 
 # 2. Upload plan.
-if [[ "$repo" == renewal ]]; then
+if [[ "$repo" == iso ]]; then
+  # One release directory: iso/testing/<version>/ or iso/<version>/.
+  rel="$(awk '/^path: / {print $2}' "$tree/SIGNED-OK")"
+  [[ "$rel" =~ ^iso/(testing/)?[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[1-9][0-9]*)?$ ]] || die "SIGNED-OK names no release directory (path: iso/...)"
+  [[ "$(cd "$tree" && find iso -type f -printf '%h\n' | sort -u)" == "$rel" ]] || die "files outside $rel in $tree/iso"
+  for f in SHA256SUMS SHA256SUMS.asc; do [[ -f "$tree/$rel/$f" ]] || die "$rel/$f missing"; done
+  repos=("$rel")
+  plan=()
+  mapfile -t plan < <(cd "$tree" && find "$rel" -maxdepth 1 -type f -name '*.iso' | LC_ALL=C sort)
+  [[ ${#plan[@]} -gt 0 ]] || die "no images in $tree/$rel"
+  images=("${plan[@]}")
+  for k in "${images[@]}"; do
+    [[ -f "$tree/${k%.iso}.provenance" ]] || die "${k%.iso}.provenance missing: sign the images with scripts/release/sign-iso.sh"
+    plan+=("${k%.iso}.provenance")
+  done
+  plan+=("$rel/SHA256SUMS.asc" "$rel/SHA256SUMS")
+  [[ ${#plan[@]} -eq $(cd "$tree" && find iso -type f | wc -l) ]] || die "unexpected files in $tree/$rel"
+elif [[ "$repo" == renewal ]]; then
   mapfile -t repos < <(cd "$tree" && find . -mindepth 2 -type f -path '*/repodata/repomd.xml' -printf '%h\n' | sed 's|^\./||; s|/repodata$||' | sort)
   [[ ${#repos[@]} -gt 0 ]] || die "no repositories in $tree"
   plan=()
@@ -130,7 +163,10 @@ fi
 
 content_type() {
   case "$1" in
+    iso/*.provenance) echo "text/plain; charset=utf-8" ;;
     *.rpm) echo application/x-rpm ;;
+    *.iso) echo application/x-iso9660-image ;;
+    iso/*/SHA256SUMS) echo "text/plain; charset=utf-8" ;;
     *.deb) echo application/vnd.debian.binary-package ;;
     */by-hash/SHA256/*) echo application/octet-stream ;;
     */InRelease | */Release | */Packages) echo "text/plain; charset=utf-8" ;;
@@ -156,11 +192,55 @@ is_metadata() {
 }
 cache_control() {
   case "$1" in
+    iso/*/SHA256SUMS | iso/*/SHA256SUMS.asc | iso/*.provenance) echo "public, max-age=60" ;;
     */by-hash/*) echo "public, max-age=2592000, immutable" ;;
     */repomd.xml | */repomd.xml.asc | */repomd.xml.schedule | apt/dists/*) echo "public, max-age=60" ;;
     *) echo "public, max-age=2592000, immutable" ;;
   esac
 }
+
+# 2b. Images: before anything goes to the obpkg bucket (or with
+# OB_ISO_PUBLISH_CHECKS=1, for tests against another bucket), check the
+# release as a person would (verify-iso.sh: SHA256SUMS signed by the
+# releases subkey of the release key, every image listed) instead of
+# trusting the mode: line of SIGNED-OK, and check that obpkg.org serves
+# exactly the repomd.xml of every repository each image was built from
+# (its provenance file): an image is published after its packages, never
+# before, and never with packages other than the published ones.
+RELEASES_SUBKEY=2F99675812FB851DCF037753FF36A935DF30DC8F
+RELEASE_PRIMARY=3601734842BD4E482D19DE4AE4EED5ECA395B302
+if [[ "$repo" == iso ]] && [[ "$OB_R2_BUCKET" == obpkg || "${OB_ISO_PUBLISH_CHECKS:-0}" == 1 ]]; then
+  if [[ "$OB_R2_BUCKET" == obpkg ]]; then
+    for var in OB_ISO_RELEASE_PUBKEY OB_ISO_SIGNING_SUBKEY OB_ISO_RELEASE_PRIMARY; do
+      [[ -z "${!var:-}" ]] || die "$var is for tests against another bucket; the obpkg bucket is checked with the release key only"
+    done
+    [[ "$OB_PUBLIC_URL" == https://obpkg.org ]] || die "the obpkg bucket is checked against https://obpkg.org, not $OB_PUBLIC_URL"
+  fi
+  OB_RELEASE_PUBKEY="${OB_ISO_RELEASE_PUBKEY:-$REPO_ROOT/packages/basalt-release/RPM-GPG-KEY-basalt}" \
+    OB_ISO_SIGNING_SUBKEY="${OB_ISO_SIGNING_SUBKEY:-$RELEASES_SUBKEY}" OB_RELEASE_PRIMARY="${OB_ISO_RELEASE_PRIMARY:-$RELEASE_PRIMARY}" \
+    "$REPO_ROOT/scripts/release/verify-iso.sh" "$tree/$rel" ||
+    die "$rel does not verify with the release key and the releases subkey; nothing was sent"
+  url_proto='=https'
+  [[ "$OB_R2_BUCKET" != obpkg && "$OB_PUBLIC_URL" == http://* ]] && url_proto='=http,https'
+  for k in "${images[@]}"; do
+    p="$tree/${k%.iso}.provenance"
+    [[ "$(awk '$1 == "image-sha256:" {print $2}' "$p")" == "$(sha256sum "$tree/$k" | cut -d' ' -f1)" ]] ||
+      die "${k%.iso}.provenance does not match $k"
+    src="$(awk '$1 == "source:" {print $2}' "$p")"
+    [[ "$src" == obpkg || "$src" == staging ]] || die "$k was built from a ${src:-unknown} repository; it is never published"
+    n=0
+    while read -r _ path sum; do
+      [[ "$path" =~ ^[a-z-]+/[0-9]+/[a-z0-9_]+/repodata/repomd\.xml$ ]] || die "${k%.iso}.provenance: unexpected repository $path"
+      got="$(curl -fsSL --proto "$url_proto" --max-time 60 --retry 3 --retry-delay 2 -H 'Cache-Control: no-cache' "$OB_PUBLIC_URL/$path?v=$(date +%s)" | sha256sum | cut -d' ' -f1)" ||
+        die "cannot fetch $OB_PUBLIC_URL/$path to compare it with the provenance of $k"
+      [[ "$got" == "$sum" ]] ||
+        die "$k was built from another ${path%/repodata/repomd.xml} than $OB_PUBLIC_URL serves (repomd.xml $sum, published $got): publish its packages first (docs/publishing.md, Order of a release), or rebuild the image with LIVE_SOURCE=obpkg; nothing was sent"
+      n=$((n + 1))
+    done < <(grep '^repomd: ' "$p")
+    [[ $n -gt 0 ]] || die "${k%.iso}.provenance names no repository"
+    log "$k: built from the repositories $OB_PUBLIC_URL serves ($n repomd.xml, source $src)"
+  done
+fi
 
 if [[ $dry == 1 ]]; then
   log "dry run: ${#plan[@]} objects to s3://$OB_R2_BUCKET/ (signed: $mode)"
@@ -203,7 +283,7 @@ s3api() { aws --endpoint-url "$endpoint" s3api "$@"; }
 # script published is the MD5 of the content; an object with another ETag form
 # (multipart) is proved by its sha256 metadata or by downloading it.
 log "listing published objects in $OB_R2_BUCKET"
-if [[ "$repo" == apt ]]; then prefixes=(apt/); elif [[ "$repo" == renewal ]]; then
+if [[ "$repo" == apt ]]; then prefixes=(apt/); elif [[ "$repo" == iso ]]; then prefixes=("${repos[0]}/"); elif [[ "$repo" == renewal ]]; then
   prefixes=()
   for r in "${repos[@]}"; do prefixes+=("$r/repodata/"); done
 else prefixes=(); for r in "${repos[@]}"; do prefixes+=("$r/"); done; fi
@@ -261,15 +341,24 @@ if [[ "$repo" == renewal ]]; then
   done
 fi
 
-immutable=() metadata=()
+immutable=() metadata=() last=()
 for k in "${plan[@]}"; do
-  if is_metadata "$k"; then
+  if [[ "$repo" == iso && "$k" == */SHA256SUMS* ]]; then
+    # Never replaced either, but sent after the images (new_object below).
+    if [[ -n "${remote_etag[$k]+x}" ]]; then
+      same_object "$k" "${remote_etag[$k]}" "${remote_size[$k]}" ||
+        die "$k is already published with different content; a published release is never changed (if an upload of this same OUT_DIR was interrupted, run it again with the same OUT_DIR)"
+      log "already published, identical: $k"
+    else
+      last+=("$k")
+    fi
+  elif is_metadata "$k"; then
     metadata+=("$k")
   elif [[ -n "${remote_etag[$k]+x}" ]]; then
     if same_object "$k" "${remote_etag[$k]}" "${remote_size[$k]}"; then
       log "already published, identical: $k"
     else
-      die "$k is already published with different content; a published file is never replaced"
+      die "$k is already published with different content; a published file is never replaced$([[ "$repo" == iso ]] && echo " (if an upload of this same OUT_DIR was interrupted, run it again with the same OUT_DIR)")"
     fi
   else
     immutable+=("$k")
@@ -279,8 +368,11 @@ done
 # put_object KEY: one single-part upload, checked by the server against
 # Content-MD5, with the SHA-256 of the content as object metadata.
 put_object() {
-  local k="$1"
-  s3api put-object --bucket "$OB_R2_BUCKET" --key "$k" --body "$tree/$k" \
+  local k="$1" cond=()
+  # Image releases are create only (If-None-Match: *): two uploads of the
+  # same release cannot overwrite each other's objects.
+  [[ "$repo" == iso ]] && cond=(--if-none-match '*')
+  s3api put-object --bucket "$OB_R2_BUCKET" --key "$k" --body "$tree/$k" "${cond[@]}" \
     --content-type "$(content_type "$k")" --cache-control "$(cache_control "$k")" \
     --metadata "sha256=$(sha256sum "$tree/$k" | cut -d' ' -f1)" \
     --content-md5 "$(openssl dgst -md5 -binary "$tree/$k" | base64)" >/dev/null
@@ -297,12 +389,22 @@ new_object() {
       log "already published, identical: $k"
       return 0
     fi
-    printf 'error: %s is already published with different content; a published file is never replaced\n' "$k" >&2
+    printf 'error: %s is already published with different content; a published file is never replaced%s\n' "$k" \
+      "$([[ "$repo" == iso ]] && echo " (if an upload of this same OUT_DIR was interrupted, run it again with the same OUT_DIR)")" >&2
     return 1
   fi
   err="$(cat "$ef")"
   [[ "$err" == *"(404)"* || "$err" == *"Not Found"* ]] || { printf 'error: cannot check %s: %s\n' "$k" "$err" >&2; return 1; }
-  put_object "$k" || { printf 'error: upload of %s failed\n' "$k" >&2; return 1; }
+  if ! put_object "$k" 2>"$ef"; then
+    err="$(cat "$ef")"
+    if [[ "$err" == *PreconditionFailed* || "$err" == *"(412)"* ]]; then
+      # Another upload created it between the HEAD and this PUT: never replaced.
+      printf 'error: %s was created by another upload meanwhile; nothing replaced. Run the upload again with the same OUT_DIR: identical files are skipped\n' "$k" >&2
+      return 1
+    fi
+    printf 'error: upload of %s failed: %s\n' "$k" "$err" >&2
+    return 1
+  fi
   log "uploaded $k"
 }
 
@@ -324,16 +426,26 @@ while ((running > 0)); do
   running=$((running - 1))
 done
 [[ $failed == 0 ]] || die "an upload failed; no metadata was published"
+for k in "${last[@]}"; do
+  new_object "$k" || die "upload of $k failed; the release is incomplete, run the upload again"
+done
 n=0
 for k in "${metadata[@]}"; do
   put_object "$k" || die "upload of $k failed"
   n=$((n + 1))
   log "[$n/${#metadata[@]}] $k"
 done
-todo=("${immutable[@]}" "${metadata[@]}")
+todo=("${immutable[@]}" "${last[@]}" "${metadata[@]}")
 
 # 6. Public check: the metadata served by obpkg.org is the one just signed.
-if [[ "$OB_R2_BUCKET" == obpkg && "$repo" == apt ]]; then
+if [[ "$OB_R2_BUCKET" == obpkg && "$repo" == iso ]]; then
+  for f in SHA256SUMS SHA256SUMS.asc; do
+    got="$(curl -fsSL --proto '=https' -H 'Cache-Control: no-cache' "$OB_PUBLIC_URL/${repos[0]}/$f?v=$(date +%s)" | sha256sum | cut -d' ' -f1)"
+    [[ "$got" == "$(sha256sum "$tree/${repos[0]}/$f" | cut -d' ' -f1)" ]] &&
+      log "public: $OB_PUBLIC_URL/${repos[0]}/$f matches" ||
+      log "WARNING: $OB_PUBLIC_URL/${repos[0]}/$f does not match yet (edge cache, up to 60 s)"
+  done
+elif [[ "$OB_R2_BUCKET" == obpkg && "$repo" == apt ]]; then
   for r in "${repos[@]}"; do
     for f in InRelease Release; do
       got="$(curl -fsSL --proto '=https' -H 'Cache-Control: no-cache' "$OB_PUBLIC_URL/$r/$f?v=$(date +%s)" | sha256sum | cut -d' ' -f1)"
@@ -354,7 +466,7 @@ elif [[ "$OB_R2_BUCKET" == obpkg ]]; then
   done
 fi
 # 7. Pins: the repomd.xml files metadata-renew.sh may renew from now on.
-if [[ "$repo" != apt && "$repo" != renewal ]] && [[ "$OB_R2_BUCKET" == obpkg || -n "${OB_METADATA_PINS:-}" ]]; then
+if [[ "$repo" != apt && "$repo" != iso && "$repo" != renewal ]] && [[ "$OB_R2_BUCKET" == obpkg || -n "${OB_METADATA_PINS:-}" ]]; then
   # shellcheck source=scripts/release/pins.sh
   source "$(dirname "$0")/pins.sh"
   pins="${OB_METADATA_PINS:-$REPO_ROOT/obpkg/metadata-pins}"

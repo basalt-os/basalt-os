@@ -3,7 +3,7 @@
 # and a graphical frontend (Quickshell) in the -gui subpackage.
 
 Name:           basalt-installer
-Version:        0.2.7
+Version:        0.2.8
 Release:        1%{?dist}
 Summary:        Basalt OS installer: plan engine, text and graphical frontends
 
@@ -113,6 +113,13 @@ done
 %{_datadir}/basalt-installer/gui/
 
 %changelog
+* Tue Dec 29 2026 Basalt OS project <noreply@basalt-os.org> - 0.2.8-1
+- The SSH server follows the edition: a desktop install leaves sshd off
+  (disabled again after openssh-server's preset enabled it) and writes a
+  firewall zone basalt without SSH; a server keeps sshd on and SSH open.
+  The plan's ssh.enabled sets it either way, the graphical installer has
+  a "Start the SSH server" choice, and the review says whether it is on.
+
 * Fri Dec 04 2026 Basalt OS project <noreply@basalt-os.org> - 0.2.7-1
 - The serial console (console=ttyS0,115200n8 and GRUB's serial
   terminal) goes on a desktop only when the installing machine has a

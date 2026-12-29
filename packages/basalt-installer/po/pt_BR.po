@@ -148,6 +148,14 @@ msgid "Network:      %s"
 msgstr "Rede:             %s"
 
 #: cmd/basalt-installer/summary.go:89
+msgid "SSH server:   on (public keys only unless passwords are allowed)"
+msgstr "Servidor SSH:     ligado (só chaves públicas, a menos que senhas sejam permitidas)"
+
+#: cmd/basalt-installer/summary.go:91
+msgid "SSH server:   off"
+msgstr "Servidor SSH:     desligado"
+
+#: cmd/basalt-installer/summary.go:89
 #, c-format
 msgid "Repositories: basalt %s"
 msgstr "Repositórios:     basalt %s"

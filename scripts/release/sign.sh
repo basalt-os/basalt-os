@@ -137,6 +137,22 @@ if [[ -f "$in/PUBLISHED" ]]; then
     presigned+=("$name")
   done <"$in/PUBLISHED"
 fi
+# basalt-release carries the stage in its os-release (docs/versioning.md,
+# Release builds). The NVR is the same for every stage, so a new build
+# for the basalt channel that says dev would reach every installed system
+# as a release: refused. Published builds (PUBLISHED) are kept as they are.
+if [[ "$OB_REPO" == basalt ]]; then
+  for f in "${rpms[@]}"; do
+    [[ "$f" == basalt-release-[0-9]*.noarch.rpm ]] || continue
+    printf '%s\n' "${presigned[@]}" | grep -qxF "$f" && continue
+    command -v rpm2cpio >/dev/null && command -v cpio >/dev/null || die "rpm2cpio and cpio are needed to read the stage of $f"
+    stage="$(cd "$in" && rpm2cpio "$f" | cpio -i --quiet --to-stdout ./usr/lib/os-release.d/os-release-server 2>/dev/null | sed -n 's/^BASALT_STAGE=//p')"
+    [[ -n "$stage" ]] || die "$f: no BASALT_STAGE in its os-release"
+    [[ "$stage" != dev ]] ||
+      die "$f was built with BASALT_STAGE=dev; the basalt channel gets basalt-release built with the release's stage (BASALT_STAGE=alpha.1 scripts/release/build.sh)"
+    log "$f: BASALT_STAGE=$stage"
+  done
+fi
 
 # 2. The public key the tree is verified with.
 if [[ "$mode" != --test-key ]]; then

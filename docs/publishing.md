@@ -717,6 +717,130 @@ with metadata renewal that signature is valid for 14 days at most, so a
 copy served to clients as a repository has to be made again within that
 time (it used to be 30 days).
 
+## Promoting packages
+
+Packages reach the official channel after basalt-testing. A promotion
+copies the published, signed RPMs of basalt-testing into the basalt
+channel as they are (no rebuild, no new package signature), with their
+source RPMs, together with any new build:
+
+```sh
+OB_REPO=basalt scripts/release/merge-published.sh /tmp/promote-in
+OB_FROM=basalt-testing OB_REPO=basalt scripts/release/promote.sh /tmp/promote-in scripts/release/promotions/44.0-alpha.1.list
+OB_REPO=basalt scripts/release/sign.sh --op /tmp/promote-in /tmp/promote-out
+scripts/release/closure-check.sh --expect scripts/release/promotions/44.0-alpha.1.list --expect scripts/release/promotions/44.0-alpha.1.builds.list /tmp/promote-out/basalt
+OB_REPO=basalt scripts/release/client-test.sh /tmp/promote-out packages/basalt-release/RPM-GPG-KEY-basalt basalt-release basalt-desktop basalt-installer-gui
+scripts/release/upload.sh /tmp/promote-out
+```
+
+- `/tmp/promote-in` starts with the new builds (unsigned, with their
+  `SHA256SUMS`), or with an empty `SHA256SUMS` when nothing is rebuilt.
+- `promote.sh` reads the list (`<name> <version>-<release> <arch>` per
+  line), mirrors basalt-testing with `mirror-published.sh` (binary and
+  source trees, every file checked against the signed metadata) and adds
+  each listed RPM and its source RPM to the input and to `PUBLISHED`, so
+  `sign.sh` checks their signature by the packages subkey and indexes
+  them in basalt.
+- `closure-check.sh TREE` resolves, in a Fedora container, the live
+  desktop image's packages and an installed desktop's packages (the
+  installer's list in
+  `packages/basalt-installer/internal/steps/testdata/packages-desktop-standard.txt`)
+  against Fedora and TREE alone, basalt-testing off, with the metadata
+  signature checked. It fails when anything the desktop needs is missing
+  from TREE, before anything is uploaded. With `--testing TESTING_TREE`
+  (a mirror of basalt-testing) it prints the packages that only
+  basalt-testing provides: the list for the next promotion.
+- Resolving is not enough: the basalt channel already holds older builds
+  of many promoted names, so a dropped line or a partial promotion would
+  still resolve, to the old build. `--expect LIST` (the promotion list
+  and the list of the release's new builds,
+  `scripts/release/promotions/<version>.builds.list`) fails when a listed
+  package is not in TREE, when TREE's newest build of it is another
+  version, or when dnf resolved another version for either desktop.
+- With `OB_REPO=basalt`, `sign.sh` refuses a new `basalt-release` whose
+  os-release says `BASALT_STAGE=dev`: build it with the release's stage
+  (`BASALT_STAGE=alpha.1 scripts/release/build.sh`). Its name, version and
+  release are the same for every stage, so the check reads the file in
+  the package (published builds in `PUBLISHED` are kept as they are).
+
+## Installation images
+
+### Order of a release
+
+The packages first, then the image, never the other way round:
+
+1. Promote and sign the basalt tree, check it (`closure-check.sh
+   --expect`, `client-test.sh`).
+2. Optionally build and test a release candidate image from that tree
+   before it is uploaded (`LIVE_SOURCE=staging`).
+3. Upload the basalt tree (`upload.sh /tmp/promote-out`).
+4. Build the image to publish from the published channel
+   (`BASALT_STAGE=alpha.1 LIVE_SOURCE=obpkg make live-desktop-iso`), or
+   keep the staging image of step 2 if the tree uploaded in step 3 is the
+   one it was built from, unchanged (not signed again).
+5. Sign the image checksums, verify, upload the image.
+
+`build-live.sh` writes `<image>.provenance` next to each image: the
+source mode, the sha256 of the staging tree's `SIGNED-OK` and of every
+`repomd.xml` the image was built from. `sign-iso.sh` requires it (it must
+name this image and its checksum, and a signed tree: an image built from a
+local repository or from a staging tree signed with a test key is
+refused) and publishes it next to the image. Before an upload to the
+obpkg bucket, `upload.sh` fetches each of those `repomd.xml` files from
+https://obpkg.org and refuses the image unless every one matches: an
+image built from a staging tree that was not uploaded yet, or that was
+signed again after the image was built (a new `repomd.xml`), is not
+published, and an installed system never points at a channel without the
+packages on its media. An image built with `LIVE_SOURCE=obpkg` records
+the published `repomd.xml` and passes while the channel has not changed
+since; after a later publish of the channel, build the image again.
+
+Images are built from signed trees only (docs/versioning.md, Release
+builds), then their checksums are signed with the releases subkey of the
+release key (`2F99675812FB851DCF037753FF36A935DF30DC8F`, the subkey that
+signs nothing but image checksums) and uploaded:
+
+```sh
+scripts/release/sign-iso.sh --op build/live /tmp/iso-out
+scripts/release/verify-iso.sh /tmp/iso-out/iso/testing/44.0-alpha.1
+scripts/release/upload.sh /tmp/iso-out
+scripts/release/verify-iso.sh https://obpkg.org/iso/testing/44.0-alpha.1/
+```
+
+- `sign-iso.sh` (modes `--op`, `--key-file`, `--test-key`, like
+  `sign.sh`) takes the images of one release version from the build
+  directory, refuses development images and test variants (a `LIVE_NAME`
+  suffix), writes `SHA256SUMS` and `SHA256SUMS.asc` (a detached signature
+  that does not expire) and lays them out as served:
+  `iso/testing/<version>/` for alpha, beta and release candidate images,
+  `iso/<version>/` for an official release. The secret export must hold
+  the releases subkey; an export without it (the packages subkey alone,
+  for example) is refused before anything is signed, and the key files are
+  shredded when the script exits. The signature is checked with the
+  public key alone before `SIGNED-OK` is written.
+- `upload.sh`, before anything goes to the obpkg bucket, verifies the
+  release the way a person does (`verify-iso.sh` with the release key in
+  this repository and the releases subkey), instead of trusting the
+  `mode:` line of `SIGNED-OK`, and checks the provenance against
+  https://obpkg.org (above). It then uploads the images and their
+  provenance first (images `Cache-Control: public, max-age=2592000,
+  immutable`), then `SHA256SUMS.asc` and `SHA256SUMS` (`max-age=60`).
+  Every object of an image release is created only if it does not exist
+  yet (`If-None-Match: *`), so two uploads cannot overwrite each other. A
+  published release directory never changes: a file that is already
+  there with other content stops the upload before anything is sent;
+  identical files are skipped, so an interrupted upload is completed by
+  running `upload.sh` again on the same OUT_DIR. A tree signed with a test
+  key never goes to the obpkg bucket. An image goes up in one PUT, which
+  is limited to about 5 GiB: a larger image would need a multipart
+  upload, which this script does not do.
+- `verify-iso.sh` is what a person runs on a download, or the owner on the
+  published directory (only the sums and their signature unless an image
+  name is given). docs/versioning.md has the same check by hand.
+- `scripts/release/tests/iso-release-test.sh` (`make iso-release-test`,
+  part of `make ci-lint`) runs these steps with throwaway keys and the fake
+  S3 endpoint.
+
 ## Later publishes
 
 The metadata from `sign.sh` lists only the packages of its input. A later

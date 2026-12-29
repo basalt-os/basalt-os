@@ -393,7 +393,14 @@ func Validate(p Plan, f *probe.Facts, zoneinfoDir string) Issues {
 		add(Warning, "ssh.password_auth", "password logins over SSH are allowed (Basalt OS default: public keys only)")
 		remote = remote || p.Accounts.User != nil
 	}
-	if !remote && p.Edition == "server" {
+	if !p.SSHServer() {
+		if p.SSH.PasswordAuth {
+			add(Warning, "ssh.password_auth", "the SSH server is off (ssh.enabled): password logins over SSH have no effect until it is turned on")
+		}
+		if len(r.SSHKeys) > 0 || (p.Accounts.User != nil && len(p.Accounts.User.SSHKeys) > 0) {
+			add(Warning, "ssh.enabled", "the SSH server is off: the SSH keys are installed, but nothing listens until sshd is enabled")
+		}
+	} else if !remote && p.Edition == "server" {
 		add(Warning, "accounts", "no SSH key: this server can only be reached on its console")
 	}
 

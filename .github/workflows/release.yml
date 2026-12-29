@@ -24,11 +24,22 @@
 #                 (scripts/iso.sh build), and the live desktop ISO from the
 #                 published, signed repositories (make
 #                 release-live-desktop-iso: obpkg.org basalt and
-#                 basalt-testing, mirrored and signature checked); checksums
-#                 signed on the release signer.
-#   4. publish    repository tree and ISOs uploaded to the release mirror;
-#                 a GitHub release with checksums. This job will need
+#                 basalt-testing, mirrored and signature checked). A release
+#                 image sets BASALT_STAGE (for example alpha.1), which names
+#                 it basalt-os-<version>-<edition>-<arch>.iso; without it the
+#                 image is a development build (44.0-dev.<date>) that is
+#                 never published. On the release signer,
+#                 scripts/release/sign-iso.sh writes SHA256SUMS over the
+#                 images and signs it with the releases subkey
+#                 (SHA256SUMS.asc); scripts/release/verify-iso.sh checks a
+#                 downloaded image against them.
+#   4. publish    repository tree and ISOs uploaded to the release mirror
+#                 (scripts/release/upload.sh: iso/testing/<version>/ or
+#                 iso/<version>/, the images first, the sums last); a
+#                 GitHub release with checksums. This job will need
 #                 `contents: write`, granted on that job only.
+#
+# The jobs below stay disabled by the gate job until the hand-off exists.
 name: Release
 
 on:

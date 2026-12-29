@@ -33,7 +33,7 @@
 
 Name:           basalt-release
 Version:        %{dist_version}
-Release:        14%{?dist}
+Release:        15%{?dist}
 Summary:        Basalt OS release files
 # Apache-2.0: Basalt OS files. MIT: systemd preset files taken from fedora-release.
 License:        Apache-2.0 AND MIT
@@ -403,6 +403,12 @@ fi
 %{_prefix}/lib/sysctl.d/60-basalt-hardening.conf
 
 %changelog
+* Tue Dec 29 2026 Basalt OS project <noreply@basalt-os.org> - 44-15
+- New build for the first published image, 44.0-alpha.1: built with
+  BASALT_STAGE=alpha.1, os-release says VERSION="44.0 (alpha.1)" and
+  BASALT_STAGE=alpha.1. Nothing else changes; a build with the default
+  stage still says dev.
+
 * Fri Dec 04 2026 Basalt OS project <noreply@basalt-os.org> - 44-14
 - Desktop edition, once per system on update: console=ttyS0,115200n8
   comes off the kernel command line (/etc/kernel/cmdline,
