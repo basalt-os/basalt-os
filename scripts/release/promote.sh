@@ -69,7 +69,8 @@ add() {
 }
 
 n=0
-while read -r pname evr parch rest; do
+# "|| -n": a last line without a newline is read too.
+while read -r pname evr parch rest || [[ -n "$pname" ]]; do
   [[ -z "$pname" || "$pname" == \#* ]] && continue
   [[ -n "$evr" && -n "$parch" && -z "$rest" ]] || die "$list: \"$pname $evr $parch $rest\": expected <name> <version>-<release> <arch>"
   f="$bin/$pname-$evr.$parch.rpm"

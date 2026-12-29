@@ -120,6 +120,13 @@ step "Image release: signed SHA256SUMS (throwaway keys), verify-iso.sh, the imag
 shellcheck -x -S warning scripts/release/tests/iso-release-test.sh || fail=1
 scripts/release/tests/iso-release-test.sh || fail=1
 
+step "Release checks: promotion list versions (closure --expect), promote.sh, the basalt-release stage in sign.sh"
+shellcheck -x -S warning scripts/release/tests/closure-expect-test.sh scripts/release/tests/promote-test.sh \
+  scripts/release/tests/sign-stage-test.sh scripts/release/tests/fake-rpm.sh || fail=1
+scripts/release/tests/closure-expect-test.sh || fail=1
+scripts/release/tests/promote-test.sh || fail=1
+scripts/release/tests/sign-stage-test.sh || fail=1
+
 step "Repository metadata renewal: signature schedules, metadata-renew.sh and renewal uploads against a local fake S3 endpoint"
 shellcheck -x -S warning scripts/release/tests/metadata-renew-test.sh || fail=1
 scripts/release/tests/metadata-renew-test.sh || fail=1
@@ -215,8 +222,10 @@ step "basalt-installer: ShellCheck and Python syntax (build, live image, lab tes
 shellcheck -x -S warning packages/basalt-installer/build.sh packages/basalt-installer/live/build-live.sh \
   packages/basalt-installer/live/mkosi.finalize.chroot packages/basalt-installer/live/mkosi.extra/usr/libexec/basalt-installer/ui-select packages/basalt-installer/live/mkosi.extra/usr/libexec/basalt-installer/ui-start \
   packages/basalt-installer/live/mkosi.extra/usr/libexec/basalt-installer/gui-session \
-  packages/basalt-installer/tests/*.sh || fail=1
+  packages/basalt-installer/tests/*.sh packages/basalt-installer/live/tests/*.sh \
+  packages/basalt-installer/live/desktop/mkosi.extra/usr/libexec/basalt-live/finalize-desktop || fail=1
 packages/basalt-installer/tests/gui-display-test.sh || fail=1
+packages/basalt-installer/live/tests/release-gate-test.sh || fail=1
 python3 -m py_compile packages/basalt-installer/tests/*.py && rm -rf packages/basalt-installer/tests/__pycache__ || fail=1
 
 [[ $fail == 0 ]] || die "lint failed"
