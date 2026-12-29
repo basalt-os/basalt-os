@@ -24,7 +24,7 @@ BASALT_STAGE=$1"
   rm -f "$tmp/in"/*.src.rpm
   (cd "$tmp/in" && sha256sum *.rpm >SHA256SUMS)
 }
-run() { rc=0; out="$(OB_REPO="${REPO:-basalt}" SIGN_PODMAN=false "$here/../sign.sh" --test-key "$tmp/in" "$tmp/out" 2>&1)" || rc=$?; }
+run() { out="$(OB_REPO="${REPO:-basalt}" SIGN_PODMAN=false "$here/../sign.sh" --test-key "$tmp/in" "$tmp/out" 2>&1)" || true; }
 
 input dev
 run

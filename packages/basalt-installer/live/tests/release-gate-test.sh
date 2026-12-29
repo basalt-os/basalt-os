@@ -11,9 +11,8 @@ build="$here/../build-live.sh"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 fails=0 pass=0
-run() { # run ENV...: build-live.sh output in $out, status in $rc
-  rc=0
-  out="$(env -i PATH="$PATH" HOME="$tmp" ENV_FILE=/dev/null BUILD_DIR="$tmp/build" PODMAN=false LIVE_PROFILE=desktop "$@" "$build" 2>&1)" || rc=$?
+run() { # run ENV...: build-live.sh output in $out (every case here stops with an error)
+  out="$(env -i PATH="$PATH" HOME="$tmp" ENV_FILE=/dev/null BUILD_DIR="$tmp/build" PODMAN=false LIVE_PROFILE=desktop "$@" "$build" 2>&1)" || true
 }
 has() { # has DESCRIPTION NEEDLE
   if [[ "$out" == *"$2"* ]]; then pass=$((pass + 1)); else

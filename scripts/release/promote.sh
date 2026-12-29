@@ -37,7 +37,8 @@ in="$(cd "$in" && pwd)" || die "no $in"
 [[ -f "$list" ]] || die "no $list"
 [[ -f "$in/SHA256SUMS" ]] || die "$in/SHA256SUMS missing"
 [[ -f "$in/PUBLISHED" ]] || die "$in/PUBLISHED missing: run OB_REPO=$OB_REPO scripts/release/merge-published.sh $in first"
-(cd "$in" && sha256sum -c --quiet SHA256SUMS) || die "checksum mismatch in $in"
+# An empty SHA256SUMS (nothing rebuilt, nothing published yet) has nothing to check.
+[[ ! -s "$in/SHA256SUMS" ]] || (cd "$in" && sha256sum -c --quiet SHA256SUMS) || die "checksum mismatch in $in"
 command -v rpm >/dev/null || die "rpm not installed"
 
 work="${OB_PROMOTE_MIRROR:-}"
