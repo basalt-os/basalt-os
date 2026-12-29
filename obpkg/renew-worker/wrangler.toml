@@ -1,0 +1,41 @@
+# Cloudflare Worker of the metadata renewal workflow (README.md here,
+# docs/metadata-renewal-setup.md). Deployed only by the owner, from his own
+# machine with his own Cloudflare login (npx wrangler login); CI never
+# deploys it. No account ID, token or secret belongs in this file: wrangler
+# takes the account from the login (or CLOUDFLARE_ACCOUNT_ID in the
+# environment of that one command), and the bearer secret is set with
+# npx wrangler secret put RENEW_BEARER.
+name = "obpkg-renew"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+# Reachable only on its own route below, not on workers.dev or preview URLs.
+workers_dev = false
+preview_urls = false
+
+# The obpkg bucket. The code writes only <repo>/<releasever>/<arch or
+# source>/repodata/repomd.xml.asc and reads only repomd.xml, its signature
+# and its schedule; it never lists or deletes.
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "obpkg"
+
+# Custom domain of the Worker (placeholder: change it before the first
+# deploy if another name is wanted, and use the same URL in the workflow's
+# OB_RENEW_WORKER_URL). The zone obpkg.org is in the same account.
+[[routes]]
+pattern = "renew.obpkg.org"
+custom_domain = true
+
+# Per client address, per Cloudflare location: a daily renewal run makes
+# at most about 50 requests. namespace_id is a number chosen here, not a secret.
+[[ratelimits]]
+name = "RENEW_LIMITER"
+namespace_id = "4701"
+
+[ratelimits.simple]
+limit = 120
+period = 60
+
+# No request logs: they could carry the Authorization header.
+[observability]
+enabled = false

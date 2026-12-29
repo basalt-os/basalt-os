@@ -7,11 +7,20 @@
 # each valid from its own creation time; this workflow never holds that
 # key. It can only publish a signature that already exists, for a
 # repomd.xml pinned in obpkg/metadata-pins, once its time has come. It
-# holds the secret part of the renewal key (to decrypt the schedules) and a
-# token that writes to the obpkg bucket: secrets of the obpkg-renew
-# environment of this repository, which only the main branch may use.
-# Without them it only reports how long each published signature stays
-# valid. A failed run is the reminder to sign again (renew-sign.sh).
+# holds the secret part of the renewal key (to decrypt the schedules) and
+# the bearer secret of the renewal Worker (obpkg/renew-worker), which
+# writes nothing but a repomd.xml.asc that the release key made over the
+# stored repomd.xml, valid now, newer than the stored one and expiring no
+# earlier. Secrets of
+# the obpkg-renew environment of this repository, which only the main
+# branch may use; the Worker's URL is a variable of that environment.
+# A bucket token (OB_R2_RENEW_*, which can write any object of the bucket)
+# is used only when the environment variable OB_RENEW_UPLOAD is s3 and the
+# Worker is not configured; a token left next to the Worker, or renewal
+# secrets without the Worker and without that choice, fail the run (after
+# a report, using no secret). With no renewal secret at all it only
+# reports how long each published signature stays valid. A failed run is
+# the reminder to sign again (renew-sign.sh).
 # No pull_request trigger: nothing from a pull request runs here.
 # GitHub creates the environment, unprotected, if this runs before the
 # setup (docs/metadata-renewal-setup.md); the job then fails without using
@@ -47,6 +56,9 @@ jobs:
       - name: Publish the signatures that are due
         env:
           RENEW_KEY: ${{ secrets.OB_RENEW_KEY }}
+          WORKER_URL: ${{ vars.OB_RENEW_WORKER_URL }}
+          UPLOAD_MODE: ${{ vars.OB_RENEW_UPLOAD }}
+          WORKER_TOKEN: ${{ secrets.OB_RENEW_WORKER_TOKEN }}
           R2_ACCESS_KEY_ID: ${{ secrets.OB_R2_RENEW_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.OB_R2_RENEW_SECRET_ACCESS_KEY }}
           R2_ENDPOINT: ${{ secrets.OB_R2_ENDPOINT }}
@@ -71,21 +83,55 @@ jobs:
           if [ "$policy" != main-only ]; then
             # Still report how long each repository stays valid, then fail.
             echo "::error title=Repository metadata renewal::the obpkg-renew environment does not allow main only (policy: $policy): protect it (docs/metadata-renewal-setup.md, step 1); no secret was used, report only"
-            unset RENEW_KEY R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_ENDPOINT
+            unset RENEW_KEY WORKER_TOKEN R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_ENDPOINT
             scripts/release/metadata-renew.sh || true
             exit 1
           fi
+          # Report with no secret, then fail: for a configuration to fix.
+          refuse() {
+            echo "::error title=Repository metadata renewal::$1; no secret was used, report only"
+            unset RENEW_KEY WORKER_TOKEN R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_ENDPOINT
+            scripts/release/metadata-renew.sh || true
+            exit 1
+          }
+          r2_any=""
+          if [ -n "${R2_ACCESS_KEY_ID:-}" ] || [ -n "${R2_SECRET_ACCESS_KEY:-}" ] || [ -n "${R2_ENDPOINT:-}" ]; then r2_any=1; fi
           d="$(mktemp -d /dev/shm/metadata-renew.XXXXXX)"
           trap 'find "$d" -type f -exec shred -u {} + 2>/dev/null; rm -rf "$d"' EXIT
-          if [ -n "${RENEW_KEY:-}" ] && [ -n "${R2_ACCESS_KEY_ID:-}" ] && [ -n "${R2_SECRET_ACCESS_KEY:-}" ] && [ -n "${R2_ENDPOINT:-}" ]; then
+          case "${UPLOAD_MODE:-}" in
+            "" | worker | s3) ;;
+            *) refuse "the variable OB_RENEW_UPLOAD is '$UPLOAD_MODE': it may only be worker or s3 (docs/metadata-renewal-setup.md, step 2b)" ;;
+          esac
+          if [ -n "${WORKER_URL:-}" ] || [ -n "${WORKER_TOKEN:-}" ]; then
+            # The renewal Worker: the recommended way, and the only one while it is configured.
+            if [ -n "$r2_any" ] || [ "${UPLOAD_MODE:-}" = s3 ]; then
+              refuse "the renewal Worker is configured and a bucket token (OB_R2_RENEW_* or OB_R2_ENDPOINT secrets) or OB_RENEW_UPLOAD=s3 is still set: delete them and the token (docs/metadata-renewal-setup.md, step 4)"
+            fi
+            if [ -z "${RENEW_KEY:-}" ] || [ -z "${WORKER_URL:-}" ] || [ -z "${WORKER_TOKEN:-}" ]; then
+              refuse "the renewal Worker needs the OB_RENEW_KEY and OB_RENEW_WORKER_TOKEN secrets and the OB_RENEW_WORKER_URL variable (docs/metadata-renewal-setup.md, step 2)"
+            fi
+            printf '%s\n' "$RENEW_KEY" >"$d/renew-key.asc"
+            printf '%s\n' "$WORKER_TOKEN" >"$d/worker-token"
+            export OB_RENEW_UPLOAD=worker OB_RENEW_WORKER_URL="$WORKER_URL"
+            export OB_RENEW_KEY_FILE="$d/renew-key.asc" OB_RENEW_WORKER_TOKEN_FILE="$d/worker-token"
+          elif [ "${UPLOAD_MODE:-}" = s3 ]; then
+            # The bucket token, chosen by name (docs/metadata-renewal-setup.md, step 2b).
+            if [ -z "${RENEW_KEY:-}" ] || [ -z "${R2_ACCESS_KEY_ID:-}" ] || [ -z "${R2_SECRET_ACCESS_KEY:-}" ] || [ -z "${R2_ENDPOINT:-}" ]; then
+              refuse "OB_RENEW_UPLOAD=s3 needs the OB_RENEW_KEY, OB_R2_RENEW_ACCESS_KEY_ID, OB_R2_RENEW_SECRET_ACCESS_KEY and OB_R2_ENDPOINT secrets"
+            fi
+            echo "::warning title=Repository metadata renewal::renewing with the bucket token (OB_RENEW_UPLOAD=s3), which can write any object of the bucket; the renewal Worker is the narrower way (docs/metadata-renewal-setup.md)"
             printf '%s\n' "$RENEW_KEY" >"$d/renew-key.asc"
             printf '%s\n' "$R2_ACCESS_KEY_ID" >"$d/access-key-id"
             printf '%s\n' "$R2_SECRET_ACCESS_KEY" >"$d/secret-access-key"
             printf '%s\n' "$R2_ENDPOINT" >"$d/endpoint"
-            export OB_RENEW_KEY_FILE="$d/renew-key.asc" OB_R2_ACCESS_KEY_ID_FILE="$d/access-key-id" \
-              OB_R2_SECRET_ACCESS_KEY_FILE="$d/secret-access-key" OB_R2_ENDPOINT_FILE="$d/endpoint"
+            export OB_RENEW_UPLOAD=s3 OB_RENEW_KEY_FILE="$d/renew-key.asc" OB_R2_ACCESS_KEY_ID_FILE="$d/access-key-id"
+            export OB_R2_SECRET_ACCESS_KEY_FILE="$d/secret-access-key" OB_R2_ENDPOINT_FILE="$d/endpoint"
+          elif [ "${UPLOAD_MODE:-}" = worker ]; then
+            refuse "the variable OB_RENEW_UPLOAD is worker, which needs the renewal Worker settings (OB_RENEW_WORKER_URL, OB_RENEW_WORKER_TOKEN; docs/metadata-renewal-setup.md, step 2)"
+          elif [ -n "${RENEW_KEY:-}" ] || [ -n "$r2_any" ]; then
+            refuse "renewal secrets are set but not the renewal Worker (OB_RENEW_WORKER_URL, OB_RENEW_WORKER_TOKEN); a bucket token is used only with the variable OB_RENEW_UPLOAD=s3 (docs/metadata-renewal-setup.md, step 2)"
           else
-            echo "::warning title=Repository metadata renewal::the obpkg-renew environment secrets are not set: report only, nothing renewed"
+            echo "::warning title=Repository metadata renewal::the obpkg-renew environment has no renewal secrets: report only, nothing renewed"
           fi
-          unset RENEW_KEY R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_ENDPOINT
+          unset RENEW_KEY WORKER_TOKEN R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_ENDPOINT
           scripts/release/metadata-renew.sh
