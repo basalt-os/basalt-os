@@ -559,9 +559,14 @@ func TestKeptHomeAsksForTheBackgroundRelabel(t *testing.T) {
 	if err := CheckSafety(r, list); err != nil {
 		t.Fatal(err)
 	}
-	install, _ := Packages(r)
-	if !slices.Contains(install, "basalt-release-server") {
-		t.Error("basalt-release-server (the unit that labels /home) is not installed")
+	// basalt-release-server ships the unit; both editions install it.
+	for _, edition := range []string{"server", "desktop"} {
+		q := p
+		q.Edition = edition
+		install, _ := Packages(Resolved{Plan: q, Profile: r.Profile})
+		if !slices.Contains(install, "basalt-release-server") {
+			t.Errorf("%s: basalt-release-server (the unit that labels /home) is not installed", edition)
+		}
 	}
 
 	for _, scope := range []string{"system", "home"} {

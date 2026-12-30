@@ -31,7 +31,8 @@
 #   packages/basalt-installer/tests/install-test.sh kept-home-repair
 #                                                            the same install from an ISO built before the pass
 #                                                            existed (KEPT_HOME_OLD_ISO), then the update from
-#                                                            REPO_DIR (UPGRADE_REPO_DIR) labels it
+#                                                            REPO_DIR labels it; KEPT_HOME_FS=btrfs-luks makes the
+#                                                            kept /home btrfs on LUKS2 (default ext4)
 #   packages/basalt-installer/tests/install-test.sh new-home-labels
 #                                                            a new /home: no pass, nothing waits
 #   packages/basalt-installer/tests/install-test.sh kickstart  the same checks on a kickstart install of the same
@@ -182,7 +183,7 @@ run_kept_home() {
   $PODMAN run --rm --name "$TEST_NAME_PREFIX-$mode" --network=host --security-opt label=disable --device /dev/kvm \
     -v "$tests:/t:ro" -v "$use_iso:/vm/live.iso:ro" -v "$use_repo:/repo:ro" -v "$LAB_DIR/keys:/keys:ro" "${extra[@]}" \
     -v "$vmdir:/work" -e MODE="$mode" -e REPO_PORT="$REPO_PORT" -e SSH_PORT="${KEPT_HOME_SSH_PORT:-2293}" \
-    -e HOST_OWNER="$(id -u):$(id -g)" -e FILES="${FILES:-250000}" -e HOME_GB="${HOME_GB:-16}" -e INSTALL_TIMEOUT="${INSTALL_TIMEOUT:-3600}" \
+    -e HOST_OWNER="$(id -u):$(id -g)" -e FILES="${FILES:-250000}" -e HOME_GB="${HOME_GB:-16}" -e HOME_FS="${KEPT_HOME_FS:-ext4}" -e INSTALL_TIMEOUT="${INSTALL_TIMEOUT:-3600}" \
     -e RELABEL_TIMEOUT="${RELABEL_TIMEOUT:-7200}" -e VM_MEMORY_MB="${VM_MEMORY_MB:-4096}" -e VM_VCPUS="${VM_VCPUS:-4}" \
     "$FEDORA_IMAGE" /t/vm-kept-home-labels-test.sh || rc=$?
   # The disks hold the lab install.
@@ -219,5 +220,5 @@ case "${1:-}" in
   clock) run_lab clock vm-clock-test.sh ;;
   reinstall) run_lab "reinstall${CUT_NAME:+-$CUT_NAME}" vm-reinstall-test.sh ;;
   kept-home-labels | kept-home-repair | new-home-labels) run_kept_home "$1" ;;
-  *) sed -n '2,48p' "$0"; exit 2 ;;
+  *) sed -n '2,49p' "$0"; exit 2 ;;
 esac

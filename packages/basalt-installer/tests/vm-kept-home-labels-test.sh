@@ -37,6 +37,9 @@ export PYTHONDONTWRITEBYTECODE=1
 : "${VM_VCPUS:=4}"
 : "${FILES:=250000}"
 : "${HOME_GB:=16}"
+# The kept /home: ext4, or btrfs on LUKS2 (the layout of an encrypted /home
+# partition), with a subvolume and a read-only snapshot.
+: "${HOME_FS:=ext4}"
 : "${INSTALL_TIMEOUT:=3600}"
 : "${RELABEL_TIMEOUT:=7200}"
 : "${HOST_OWNER:=0:0}"
@@ -117,13 +120,13 @@ live=(-name basalt-inst-kept-home "${base[@]}"
   -netdev user,id=net0 -device virtio-net-pci,netdev=net0
   -chardev "socket,id=ser0,path=$S/serial.sock,server=on,wait=off,logfile=$LOGS/serial-install.log" -serial chardev:ser0
   -chardev "socket,id=ser1,path=$S/shell.sock,server=on,wait=off,logfile=$LOGS/serial-shell.log" -serial chardev:ser1)
-log "$MODE: booting the live installer: ${VM_VCPUS} vCPU, ${VM_MEMORY_MB} MiB, /home ${HOME_GB} GiB, $FILES files"
+log "$MODE: booting the live installer: ${VM_VCPUS} vCPU, ${VM_MEMORY_MB} MiB, /home ${HOME_GB} GiB $HOME_FS, $FILES files"
 qemu-system-x86_64 "${live[@]}" >"$LOGS/qemu-install.log" 2>&1 &
 qemu_pid=$!
 sleep 2
 kill -0 "$qemu_pid" 2>/dev/null || { cat "$LOGS/qemu-install.log" >&2; die "QEMU did not start"; }
 python3 /t/drive-kept-home-labels.py install --mode "$MODE" --shell "$S/shell.sock" --out "$LOGS" \
-  --ssh-pubkey /keys/vm_ed25519.pub --files "$FILES" --install-timeout "$INSTALL_TIMEOUT" \
+  --ssh-pubkey /keys/vm_ed25519.pub --files "$FILES" --home-fs "$HOME_FS" --install-timeout "$INSTALL_TIMEOUT" \
   --repo-url "http://10.0.2.2:$REPO_PORT" 2>&1 | tee "$LOGS/driver-install.log" || die "the installation phase failed"
 for _ in $(seq 1 180); do kill -0 "$qemu_pid" 2>/dev/null || break; sleep 1; done
 if kill -0 "$qemu_pid" 2>/dev/null; then kill "$qemu_pid"; die "the live system did not power off"; fi

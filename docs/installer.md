@@ -388,7 +388,10 @@ labelled its own), so only what lies below them is affected.
 
 What the pass does (`basalt-home-relabel`, its unit
 `basalt-home-relabel.service`, both in `basalt-release-server` 44-16 and
-later):
+later, a subpackage of `basalt-release` that requires the same version
+of it, so updating either updates both; the installer installs it on
+every installation, desktop and server editions alike, and so does the
+server kickstart):
 
 - It labels every entry under /home with `restorecon -R`, without `-F`:
   an entry whose type is not the policy's default (no label,

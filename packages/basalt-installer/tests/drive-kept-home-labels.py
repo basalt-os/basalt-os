@@ -55,11 +55,14 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 USER_PASS = "lab-user-pass-1"
+HOME_PASS = "lab home passphrase 1"
 OLD_UID = 1500
 STATE = "/var/lib/basalt-release/home-relabel"
-MANIFEST = ("cd {root} && find . -xdev ! -path './basaltuser' ! -path './basaltuser/*' ! -path './lost+found' "
+# Every kept entry, across btrfs subvolumes (no -xdev), without the
+# read-only snapshots, the new user's directory and lost+found.
+MANIFEST = ("cd {root} && find . -path ./.snapshots -prune -o ! -path './basaltuser' ! -path './basaltuser/*' ! -path './lost+found' "
             "-printf '%i %U:%G %m %s %y %p\\n' | LC_ALL=C sort -k6 > {out} && "
-            "find . -xdev -type f ! -path './basaltuser/*' -print0 | LC_ALL=C sort -z | xargs -0 cat | sha256sum > {out}.content && "
+            "find . -path ./.snapshots -prune -o -type f ! -path './basaltuser/*' -print0 | LC_ALL=C sort -z | xargs -0 cat | sha256sum > {out}.content && "
             "sha256sum < {out} > {out}.sha && wc -l < {out} && cat {out}.sha {out}.content")
 
 
@@ -140,17 +143,34 @@ def install(a):
     pub = open(a.ssh_pubkey).read().strip()
     keep = a.mode != "new-home-labels"
 
+    luks = a.home_fs == "btrfs-luks"
+    dev = "/dev/mapper/labhome" if luks else "/dev/vdb1"
     if keep:
-        log(f"vdb: the other system's /home with {a.files} files")
-        do("sgdisk -n1:0:0 -t1:8300 -c1:home /dev/vdb && udevadm settle && mkfs.ext4 -q -L oldhome /dev/vdb1 && "
-           "mkdir -p /run/h && mount /dev/vdb1 /run/h", timeout=300)
+        log(f"vdb: the other system's /home ({a.home_fs}) with {a.files} files")
+        if luks:
+            # The layout of an encrypted /home partition: LUKS2, btrfs at its top level.
+            do("sgdisk -n1:0:0 -t1:8300 -c1:home /dev/vdb && udevadm settle && "
+               f"printf %s '{HOME_PASS}' | cryptsetup luksFormat --batch-mode --type luks2 --pbkdf argon2id --pbkdf-memory 262144 "
+               "--key-file=- /dev/vdb1 && "
+               f"printf %s '{HOME_PASS}' | cryptsetup open --key-file=- /dev/vdb1 labhome && "
+               "mkfs.btrfs -q -L oldhome /dev/mapper/labhome && mkdir -p /run/h && mount -o compress=zstd:1 /dev/mapper/labhome /run/h",
+               timeout=300)
+        else:
+            do("sgdisk -n1:0:0 -t1:8300 -c1:home /dev/vdb && udevadm settle && mkfs.ext4 -q -L oldhome /dev/vdb1 && "
+               "mkdir -p /run/h && mount /dev/vdb1 /run/h", timeout=300)
         # The entries a system with SELinux labelled: /home and the home
         # directory; a customizable type on a volume directory.
         do(f"mkdir -m 0700 /run/h/olduser && mkdir /run/h/olduser/vol && echo v > /run/h/olduser/vol/data && "
            "chcon system_u:object_r:home_root_t:s0 /run/h && chcon unconfined_u:object_r:user_home_dir_t:s0 /run/h/olduser && "
            "chcon -R unconfined_u:object_r:container_file_t:s0 /run/h/olduser/vol && cd / && umount /run/h")
         # Everything else written without labels: context= stores none.
-        do("mount -o context=unconfined_u:object_r:user_home_t:s0 /dev/vdb1 /run/h")
+        do(f"mount -o context=unconfined_u:object_r:user_home_t:s0 {dev} /run/h")
+        if luks:
+            # Projetos is a subvolume of its own (the pass must enter it), and
+            # /home/.snapshots holds a read-only snapshot (left as it is).
+            do("btrfs subvolume create /run/h/olduser/Projetos >/dev/null && btrfs subvolume create /run/h/olduser/Music >/dev/null && "
+               "echo song > /run/h/olduser/Music/a.txt && mkdir -p /run/h/.snapshots/1 && "
+               "btrfs subvolume snapshot -r /run/h/olduser/Music /run/h/.snapshots/1/snapshot >/dev/null")
         per = 500
         dirs = max(1, a.files // per)
         t0 = time.time()
@@ -162,13 +182,21 @@ def install(a):
            f"(cd $d && seq -f f%g.txt {per} | xargs touch && echo content-$i > f1.txt); done && "
            f"chown -R {OLD_UID}:{OLD_UID} /run/h/olduser && sync && cd / && umount /run/h", timeout=3600)
         rep.note(f"populated the kept /home in {time.time() - t0:.0f}s")
-        # Proof that the fixture has no label below the home directory.
-        _, ea = do("for p in / /olduser /olduser/Projetos /olduser/Projetos/p0/src/m0/f2.txt /olduser/.ssh/authorized_keys; do "
-                   "echo \"$p: $(debugfs -R \"ea_list $p\" /dev/vdb1 2>/dev/null | grep -o 'security.selinux[^)]*' | head -1)\"; done")
-        rep.note("security.selinux attributes on the fixture (debugfs, empty = none): " + " | ".join(ea.strip().splitlines()))
-        rep.check(re.search(r"^/olduser/Projetos: *$", ea, re.M) is not None, "fixture: /home/olduser/Projetos has no SELinux label")
-        rep.check("/olduser: security.selinux" in ea, "fixture: /home/olduser has a label (as the other system gave it)")
-        do("mount -o ro /dev/vdb1 /run/h")
+        # Proof that the fixture has no label below the home directory: with
+        # a plain mount, ls -Z prints ? for an entry without the attribute.
+        do(f"mount -o ro {dev} /run/h")
+        _, lz = do("ls -Zd /run/h /run/h/olduser /run/h/olduser/Projetos /run/h/olduser/Projetos/p0/src/m0/f2.txt "
+                   "/run/h/olduser/.ssh/authorized_keys")
+        rep.note("fixture labels (plain mount): " + " | ".join(" ".join(x.split()) for x in lz.strip().splitlines()))
+        rep.check(re.search(r"^\s*\? /run/h/olduser/Projetos$", lz, re.M) is not None, "fixture: /home/olduser/Projetos has no SELinux label")
+        rep.check(re.search(r"user_home_dir_t:s0 /run/h/olduser$", lz, re.M) is not None,
+                  "fixture: /home/olduser has a label (as the other system gave it)")
+        do("cd / && umount /run/h")
+        if not luks:
+            _, ea = do("for p in /olduser /olduser/Projetos /olduser/Projetos/p0/src/m0/f2.txt; do "
+                       "echo \"$p: $(debugfs -R \"ea_list $p\" /dev/vdb1 2>/dev/null | grep -o 'security.selinux[^)]*' | head -1)\"; done")
+            rep.note("security.selinux attributes on the fixture (debugfs, empty = none): " + " | ".join(ea.strip().splitlines()))
+        do(f"mount -o ro {dev} /run/h")
         _, m = do(MANIFEST.format(root="/run/h", out="/root/home0.txt"), timeout=1800)
         rep.note("manifest before: " + " ".join(m.split()))
         # Hashes only: the manifest of a large fixture is too big for the serial shell.
@@ -177,7 +205,7 @@ def install(a):
         _, n0 = do("wc -l < /root/home0.txt")
         with open(os.path.join(a.out, "home0.txt.count"), "w") as f:
             f.write(n0.strip() + "\n")
-        do("cd / && umount /run/h")
+        do("cd / && umount /run/h" + (" && cryptsetup close labhome" if luks else ""))
 
     lines = [
         "apiVersion: basalt-install-plan/v1",
@@ -186,7 +214,11 @@ def install(a):
         "hostname: basalt-homelabel",
     ]
     if keep:
-        lines.append("home:\n  existing: {device: /dev/vdb1}")
+        if luks:
+            # The TPM opens it at boot (the passphrase keeps working).
+            lines.append(f'home:\n  existing: {{device: /dev/vdb1, passphrase: "{HOME_PASS}", tpm2: true}}')
+        else:
+            lines.append("home:\n  existing: {device: /dev/vdb1}")
     lines += [
         "accounts:",
         "  root:",
@@ -260,12 +292,17 @@ class SSH:
 
 def labels_state(ssh, rep, tag):
     """Counts and samples of the labels under /home; returns the counts."""
-    _, out = ssh.run("find /home -xdev -context '*:unlabeled_t:*' | wc -l; "
-                     "restorecon -R -n -v /home 2>/dev/null | grep -c '^Would relabel'; "
-                     "find /home -xdev | wc -l", timeout=1800)
+    # Across btrfs subvolumes, without the read-only snapshots.
+    _, out = ssh.run("find /home -path /home/.snapshots -prune -o -context '*:unlabeled_t:*' -print | wc -l; "
+                     "restorecon -R -n -v -e /home/.snapshots /home 2>/dev/null | grep -c '^Would relabel'; "
+                     "find /home -path /home/.snapshots -prune -o -print | wc -l", timeout=1800)
     nums = [int(x) for x in re.findall(r"^\d+$", out, re.M)]
     unl, wrong, total = (nums + [-1, -1, -1])[:3]
     rep.note(f"{tag}: {total} entries under /home, {unl} unlabeled_t, {wrong} without the policy's type (restorecon -n)")
+    _, snap = ssh.run("test -d /home/.snapshots && { findmnt -no FSTYPE,OPTIONS -T /home | head -1; "
+                      "find /home/.snapshots -context '*:unlabeled_t:*' | wc -l; ls -Zd /home/.snapshots/1/snapshot/a.txt; } 2>&1")
+    if snap.strip():
+        rep.note(f"{tag}: /home/.snapshots (read-only, left out): " + " | ".join(" ".join(x.split()) for x in snap.strip().splitlines()))
     _, sample = ssh.run("ls -Zd /home /home/olduser /home/olduser/Projetos /home/olduser/Projetos/p0/src/m0 "
                         "/home/olduser/Projetos/p0/src/m0/f2.txt /home/olduser/.ssh /home/olduser/.ssh/authorized_keys "
                         "/home/olduser/.bashrc /home/olduser/vol/data /home/basaltuser 2>&1")
@@ -293,12 +330,20 @@ def avcs(ssh, since):
 
 
 def wait_pass(ssh, rep, timeout):
-    end = time.time() + timeout
+    """Wait for the pass to finish, sampling the unit's status line."""
+    seen, end = [], time.time() + timeout
     while time.time() < end:
-        rc, _ = ssh.run(f"test -e {STATE}/done", timeout=30)
-        if rc == 0:
+        rc, out = ssh.run(f"systemctl show -p StatusText --value basalt-home-relabel.service; test -e {STATE}/done && echo __DONE", timeout=30)
+        line = out.replace("__DONE", "").strip()
+        if line and (not seen or seen[-1] != line):
+            seen.append(line)
+        if "__DONE" in out:
+            rep.save("status-lines.txt", "\n".join(seen) + "\n")
+            for x in seen[:3] + (["..."] if len(seen) > 5 else []) + seen[-2:] if len(seen) > 5 else seen:
+                rep.note("status line: " + x)
             return True
-        time.sleep(10)
+        time.sleep(2)
+    rep.save("status-lines.txt", "\n".join(seen) + "\n")
     return False
 
 
@@ -446,6 +491,7 @@ def main():
     ap.add_argument("--shell")
     ap.add_argument("--ssh-pubkey")
     ap.add_argument("--files", type=int, default=250000)
+    ap.add_argument("--home-fs", default="ext4", choices=["ext4", "btrfs-luks"])
     ap.add_argument("--repo-url", default="http://10.0.2.2:8191")
     ap.add_argument("--install-timeout", type=int, default=3600)
     ap.add_argument("--ssh-port", type=int, default=2293)
