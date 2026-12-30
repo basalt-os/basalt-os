@@ -111,7 +111,7 @@ dnf 5.4 in `internal/updates/testdata/dnf5`):
 | `signature_not_yet_valid` | `because: Not live until T` (the clock is behind) | at once |
 | `signature_mismatch` | `Bad PGP signature`, `Signing key not found` | at once |
 | `clock` | curl error 60 with `certificate has expired` or `certificate is not yet valid` | after 2 days |
-| `transport` | an HTTP status (`Status code: 503`, 404, 403), `Bad repomd file` (a page instead of the list), another certificate error (another name, self-signed) | after 2 days |
+| `transport` | an HTTP status (`Status code: 503`, 404, 403), `Bad repomd file` (a page instead of the list), `Error during parsing OpenPGP packets` (a page instead of the signature), another certificate error (another name, self-signed) | after 2 days (the list is not used meanwhile) |
 | `unreachable` | curl errors of name resolution, connection, time-outs | after 7 days |
 | `timeout` | the run did not finish by its deadline, or the check ran out of time | after 7 days |
 | `config` | `Error in configuration file` (dnf refuses every command) | shown at once, told after 2 days |

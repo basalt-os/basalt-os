@@ -249,7 +249,11 @@ func TestEvaluateOrderAndScope(t *testing.T) {
 // Before, each was "other" and told at once.
 func TestTransportIsQuietUntilItLasts(t *testing.T) {
 	now := time.Date(2026, 12, 29, 19, 30, 0, 0, time.UTC)
-	for _, f := range []string{"portal-http.txt", "portal-https.txt", "selfsigned.txt", "http503.txt", "http404.txt", "http403.txt"} {
+	// portal-http-signed: the same page for a repository that signs its
+	// list (repo_gpgcheck=1): dnf says "Error during parsing OpenPGP
+	// packets" about the page it got as the signature (seen in the VM as
+	// a false "does not match its signing key").
+	for _, f := range []string{"portal-http.txt", "portal-http-signed.txt", "portal-https.txt", "selfsigned.txt", "http503.txt", "http404.txt", "http403.txt"} {
 		a := attempt(t, "basalt", f)
 		c := Evaluate([]Attempt{a, attempt(t, "fedora", "good-fedora.txt")}, CheckState{}, now, true)
 		r := c.Failed()[0]

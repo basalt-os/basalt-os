@@ -265,6 +265,12 @@ func ParseFailure(out string) Failure {
 		f.Cause = CauseSignatureExpired
 	case !f.ValidFrom.IsZero():
 		f.Cause = CauseSignatureNotYetValid
+	case strings.Contains(out, "Error during parsing OpenPGP packets"):
+		// The signature file is not a signature at all: a network sign-in
+		// page answers it with a page, as it answers the list. Passing;
+		// the list is not used meanwhile, and a garbled signature that
+		// lasts is told after TransportLimit.
+		f.Cause = CauseTransport
 	case strings.Contains(out, "GPG signature verification error") || strings.Contains(out, "Signing key not found") ||
 		strings.Contains(lower, "bad pgp signature") || strings.Contains(lower, "signature verification failed"):
 		f.Cause = CauseSignatureMismatch

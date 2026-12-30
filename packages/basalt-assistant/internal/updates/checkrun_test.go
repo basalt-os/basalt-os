@@ -220,9 +220,14 @@ func TestRunCheckFallback(t *testing.T) {
 	o.Run = func(ctx context.Context, limit time.Duration, argv ...string) runner.Result {
 		return runner.Result{Out: fixtureOut(t, "malformed-makecache.txt"), Code: 1}
 	}
-	st, _ = RunCheck(context.Background(), o)
+	st, log = RunCheck(context.Background(), o)
 	if r := st.Failed(); len(r) != 1 || r[0].ID != AllRepos || r[0].Cause != CauseConfig || st.State != CheckFailed {
 		t.Fatalf("malformed: %+v", st)
+	}
+	// The audit output never names the other publisher's file (the VM
+	// showed it there).
+	if strings.Contains(log, "broken-vendor") || !strings.Contains(log, "config") {
+		t.Fatalf("audit output: %q", log)
 	}
 }
 

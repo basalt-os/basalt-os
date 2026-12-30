@@ -139,7 +139,9 @@ func fallback(ctx context.Context, o CheckOpts, start time.Time, log *strings.Bu
 		m := reForRepo.FindStringSubmatch(res.Out)
 		if m == nil || res.Err == runner.ErrDeadline {
 			at = append(at, Attempt{Repo: Repo{ID: AllRepos, Name: "every enabled repository"}, Out: res.Out, TimedOut: res.Err == runner.ErrDeadline})
-			fmt.Fprintf(log, "== every repository (exit %d)\n%s\n", res.Code, ScrubURLs(strings.TrimSpace(res.Out)))
+			// Not dnf's words: they name another publisher's file, and
+			// the audit log is readable by agents.
+			fmt.Fprintf(log, "== every repository (exit %d): %s\n", res.Code, ParseFailure(res.Out).Cause)
 			return at
 		}
 		id := m[1]
