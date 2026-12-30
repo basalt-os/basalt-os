@@ -558,6 +558,12 @@ func orDash(s string) string {
 }
 
 func (g *Engine) handleAVCs(ctx context.Context, avcs []selinux.AVC) {
+	// Denials of containers on files, folders or devices of this computer
+	// first: one report per container run, never one per file.
+	cgs, avcs := selinux.SplitContainer(avcs, selinux.ContainerWindow)
+	for _, cg := range cgs {
+		g.handleContainer(ctx, cg)
+	}
 	for _, grp := range selinux.GroupAVCs(avcs) {
 		key := "avc:" + grp.AVC.Key()
 		g.mu.Lock()
@@ -578,6 +584,42 @@ func (g *Engine) handleAVCs(ctx context.Context, avcs []selinux.AVC) {
 		p.Seen = grp.Count
 		g.publish(ctx, p, map[string]bool{"avc": true, "enforcing": !grp.AVC.Permissive, "suspicious": d.Answer.Top == selinux.ClassSuspicious})
 	}
+}
+
+// handleContainer files, or updates, the one report of a container run
+// whose denials on objects of this computer were seen: a repeat of the
+// same run (or, when the run is not known, of the same domain within
+// selinux.ContainerWindow) adds to its counts and examples.
+func (g *Engine) handleContainer(ctx context.Context, cg selinux.ContainerGroup) {
+	key := cg.Key()
+	open := g.Store.FindOpen(key)
+	if open == nil && cg.Run == "" {
+		ps, _ := g.Store.List(proposal.Pending)
+		for _, p := range ps {
+			if p.Kind == report.ContainerKind && p.Subject == cg.Domain && p.Extra["run"] == "" &&
+				cg.First.Sub(report.ContainerGroupOf(p).Last) <= selinux.ContainerWindow {
+				open = p
+				break
+			}
+		}
+	}
+	if open != nil {
+		report.FoldContainer(open, cg)
+		if err := g.Store.Save(open); err != nil {
+			g.logf("cannot save proposal %s: %v", open.ID, err)
+			return
+		}
+		g.mu.Lock()
+		g.stats["deduplicated"]++
+		g.mu.Unlock()
+		g.logf("%s: %d more denials of the same container in %s (%d in all)", key, cg.Count, open.ID, open.Seen)
+		return
+	}
+	if g.dedup(key) {
+		return
+	}
+	p := report.FromContainer("daemon", cg)
+	g.publish(ctx, p, map[string]bool{"avc": true, "enforcing": !cg.Permissive})
 }
 
 func (g *Engine) checkDisk(ctx context.Context) {

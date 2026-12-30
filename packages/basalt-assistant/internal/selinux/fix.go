@@ -264,6 +264,13 @@ func (z Analyzer) Analyze(ctx context.Context, g Group) Fix {
 	}
 
 	switch {
+	case a.ContainerHost():
+		// A container given a folder or device of this computer without
+		// permission to use it: the policy is right, the fix is in how the
+		// container is started. Never a label rule, a boolean or policy.
+		f.Features["container_host"] = true
+		f.Explanation = fmt.Sprintf("a container (%s) was given %s of this computer without permission to use it; the policy kept it out, and the fix is in how the container is started (the volume's :z or :Z option), never a label rule or a boolean",
+			dom, objectName(a))
 	case a.IsPort():
 		z.analyzePort(ctx, &f)
 	case a.IsFile():
@@ -272,7 +279,7 @@ func (z Analyzer) Analyze(ctx context.Context, g Group) Fix {
 		f.Features["unsupported_class"] = true
 	}
 	f.Class = classify(f.Features)
-	if f.Class == ClassUnknown || f.Class == ClassSuspicious {
+	if f.Class == ClassUnknown || f.Class == ClassSuspicious || f.Features["container_host"] {
 		f.Actions = nil
 	}
 	z.finishErrors(&f)
@@ -485,6 +492,14 @@ func (z Analyzer) analyzeFile(ctx context.Context, f *Fix) {
 		return
 	}
 
+	if z.gone(ctx, p) {
+		// A label change for an object that is not there changes nothing
+		// now and, as a rule, would label whatever is created there later.
+		f.Features["path_gone"] = true
+		f.Explanation = fmt.Sprintf("%s no longer exists, so no label change applies to it; if the denial comes back, it is diagnosed again", p)
+		return
+	}
+
 	perm, write := filePerm(a)
 	def := z.defaultType(ctx, p)
 	f.DefaultType = def
@@ -525,6 +540,12 @@ func (z Analyzer) analyzeFile(ctx context.Context, f *Fix) {
 	if genericTypes[tgt] || (def != "" && genericTypes[def]) {
 		f.Features["generic_target"] = true
 	}
+	if TransientPath(p) {
+		// A file context rule is persistent; a temporary directory is not.
+		f.Features["transient_path"] = true
+		f.Explanation = fmt.Sprintf("%s is in a temporary directory, which gets no permanent label rule; the program that uses it should keep its files in a place labeled for it", p)
+		return
+	}
 	want := z.candidateType(ctx, dom, a.Class, perm, p, write)
 	if want == "" {
 		f.Explanation = fmt.Sprintf("%s has no type it may %s at %s", dom, perm, p)
@@ -549,6 +570,28 @@ func labelDir(p, class string) string {
 		return p
 	}
 	return dir
+}
+
+// TransientPath reports a path under a temporary directory (/tmp,
+// /var/tmp, /dev/shm, a session's /run/user/UID): its contents come and
+// go, so a persistent file context rule never fits it.
+func TransientPath(p string) bool {
+	p = path.Clean(p)
+	for _, root := range []string{"/tmp", "/var/tmp", "/dev/shm"} {
+		if p == root || strings.HasPrefix(p, root+"/") {
+			return true
+		}
+	}
+	if rest, ok := strings.CutPrefix(p, "/run/user/"); ok && rest != "" {
+		return true
+	}
+	return false
+}
+
+// gone reports an object that does not exist (test -e says so; when the
+// answer is not known the object is taken to exist, as before).
+func (z Analyzer) gone(ctx context.Context, p string) bool {
+	return z.R != nil && z.R.Read(ctx, "test", "-e", p).Code == 1
 }
 
 // agentDomain reports the SELinux domains of agents (basalt-agent's

@@ -70,6 +70,31 @@ type Proposal struct {
 	LastSeen    time.Time         `json:"last_seen"`
 	Result      *Result           `json:"result,omitempty"`
 	Extra       map[string]string `json:"extra,omitempty"`
+	// PersonOnly holds details for the person only: names of the person's
+	// files. They stay out of the title, the report text, the evidence and
+	// the audit log, and ForAgents drops them from what agents read (the
+	// MCP tools basalt_proposal and basalt_pending).
+	PersonOnly *PersonOnly `json:"person_only,omitempty"`
+}
+
+// PersonOnly are the details of a report that only the person may read.
+type PersonOnly struct {
+	// Examples are a few names of the objects the report is about.
+	Examples []string `json:"examples,omitempty"`
+	// Objects identify the objects counted (device and inode, or a name),
+	// so that a repeat counts each object once.
+	Objects []string `json:"objects,omitempty"`
+}
+
+// ForAgents is the proposal as agents may read it: without the details
+// for the person only.
+func (p *Proposal) ForAgents() *Proposal {
+	if p == nil || p.PersonOnly == nil {
+		return p
+	}
+	q := *p
+	q.PersonOnly = nil
+	return &q
 }
 
 // Result of an apply.

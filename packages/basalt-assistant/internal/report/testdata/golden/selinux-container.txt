@@ -1,0 +1,33 @@
+[p-1a2b3c] A container (container_t) could not use 3 files, folders or devices of this computer
+For your information, found by the background service on 2026-10-04 10:15 UTC, seen 301 times
+
+  A container was given a folder or device of this computer without permission
+  to use it, and SELinux kept it out. Your files stay protected and nothing
+  was changed. SELinux stopped container_t 301 times on 3 files, folders or
+  devices labeled user_home_t (programs: cat, sh).
+
+Nothing will be changed: this is a report for you to read.
+
+Next step
+  If the container should use that folder, start it again with the relabel
+  option on the volume: :z (for example -v /path:/data:z) when other
+  containers share the folder, or :Z when only this container uses it. Both
+  change the folder's label for containers, and :Z makes it usable by that one
+  container only: never use them on your home directory itself or on a system
+  folder, give the container a folder of its own instead. To let one container
+  see the folders as they are, start that container with --security-opt
+  label=disable (only that container runs without SELinux separation). If the
+  container was not meant to use them, nothing needs to be done. The assistant
+  proposes no label rule and no policy change for this.
+  Close it:   sudo basalt ignore p-1a2b3c
+
+Evidence
+  - domain: container_t
+  - denials: 301
+  - objects: 3
+  - programs: cat, sh
+  - classes: file
+  - permissions: append, read
+  - target types: user_home_t
+  - container run (MCS level): s0:c312,c521
+  (2 more lines: basalt show p-1a2b3c --verbose)

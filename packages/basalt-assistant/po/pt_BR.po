@@ -3030,3 +3030,54 @@ msgstr "As definições de repositório deste computador não podem ser lidas h�
 
 msgid "the software sources"
 msgstr "as fontes de software"
+
+#, c-format
+msgid "A container (%s) could not use a folder or device of this computer"
+msgstr "Um contêiner (%s) não pôde usar uma pasta ou um dispositivo deste computador"
+
+#, c-format
+msgid "A container (%s) could not use %d files, folders or devices of this computer"
+msgstr "Um contêiner (%s) não pôde usar %d arquivos, pastas ou dispositivos deste computador"
+
+msgid "A container was given a folder or device of this computer without permission to use it, and SELinux kept it out. Your files stay protected and nothing was changed."
+msgstr "Um contêiner recebeu uma pasta ou um dispositivo deste computador sem permissão para usá-lo, e o SELinux o manteve de fora. Seus arquivos continuam protegidos e nada foi mudado."
+
+msgid "A container used a folder or device of this computer without permission. SELinux is in permissive mode, so it only noted this; with SELinux enforcing, the container is kept out."
+msgstr "Um contêiner usou uma pasta ou um dispositivo deste computador sem permissão. O SELinux está no modo permissivo, então só anotou isso; com o SELinux aplicando as regras, o contêiner fica de fora."
+
+#, c-format
+msgid "SELinux stopped %s %d time"
+msgid_plural "SELinux stopped %s %d times"
+msgstr[0] "O SELinux barrou %s %d vez"
+msgstr[1] "O SELinux barrou %s %d vezes"
+
+#, c-format
+msgid "on %d file, folder or device labeled %s"
+msgid_plural "on %d files, folders or devices labeled %s"
+msgstr[0] "em %d arquivo, pasta ou dispositivo com o rótulo %s"
+msgstr[1] "em %d arquivos, pastas ou dispositivos com o rótulo %s"
+
+#, c-format
+msgid "(programs: %s)"
+msgstr "(programas: %s)"
+
+msgid "If the container should use that folder, start it again with the relabel option on the volume: :z (for example -v /path:/data:z) when other containers share the folder, or :Z when only this container uses it."
+msgstr "Se o contêiner deve usar essa pasta, inicie-o de novo com a opção de rotular no volume: :z (por exemplo -v /caminho:/data:z) quando outros contêineres compartilham a pasta, ou :Z quando só este contêiner a usa."
+
+msgid "Both change the folder's label for containers, and :Z makes it usable by that one container only: never use them on your home directory itself or on a system folder, give the container a folder of its own instead."
+msgstr "As duas mudam o rótulo da pasta para contêineres, e :Z faz com que só aquele contêiner possa usá-la: nunca as use na sua pasta pessoal em si nem numa pasta do sistema; em vez disso, dê ao contêiner uma pasta só dele."
+
+msgid "A device keeps its label: a container that must use it is started with --security-opt label=disable."
+msgstr "Um dispositivo mantém o seu rótulo: um contêiner que precisa usá-lo é iniciado com --security-opt label=disable."
+
+msgid "To let one container see the folders as they are, start that container with --security-opt label=disable (only that container runs without SELinux separation)."
+msgstr "Para deixar um contêiner ver as pastas como elas são, inicie esse contêiner com --security-opt label=disable (só esse contêiner roda sem a separação do SELinux)."
+
+msgid "If the container was not meant to use them, nothing needs to be done."
+msgstr "Se o contêiner não devia usá-los, não é preciso fazer nada."
+
+msgid "The assistant proposes no label rule and no policy change for this."
+msgstr "O assistente não propõe regra de rótulo nem mudança de política para isso."
+
+msgid "Some of them (shown to you only, never to agents)"
+msgstr "Alguns deles (mostrados só para você, nunca para agentes)"

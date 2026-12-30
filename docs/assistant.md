@@ -467,6 +467,41 @@ disk usage and the snapshot list:
 | disk filling | statfs every 5 minutes, warning and critical thresholds, the forecast; ENOSPC messages | `basalt disk` (without per-snapshot space, see confinement) |
 | package transaction failed | `SOFTWARE_UPDATE` audit records with `res=failed` (rpm-plugin-audit); scriptlet failures in `/var/log/dnf5.log` (a failing `%post` leaves the package installed and rpm reports success); a dnf `pre` snapshot without its `post` | what changed since the transaction's `pre` snapshot; rollback proposed when packages were installed but not set up |
 
+Containers and the files of this computer. A rootless container started
+with a folder of this computer (`podman run -v ~/project:/src`) without
+the volume's relabel option, or with a device, is kept out by the policy:
+an unprivileged container domain (the members of the attribute
+`container_domain` in container-selinux: `container_t`, `container_init_t`,
+`container_kvm_t`, `container_userns_t`, `container_logreader_t`,
+`container_logwriter_t`, `container_engine_t`, `container_device_t`,
+`container_device_plugin_t`, `container_device_plugin_init_t`) denied a
+file, directory or device whose type is not one of the container types
+(`user_home_t`, `user_tmp_t`, `unlabeled_t`, `tun_tap_device_t` and so
+on). Those denials make one report per container run: every container
+gets its own pair of MCS categories, so the level of the source context
+names the run; when it has no categories, the denials of one domain within
+30 minutes are one report. The report says, in plain words, that a
+container was given a folder or device of this computer without
+permission to use it and that the files stay protected, how many denials
+on how many files, folders or devices, the programs, permissions and
+types, and what the person can do: start the container again with `:z`
+(the folder is shared by several containers) or `:Z` (one container only;
+both relabel the folder, so never the home directory itself or a system
+folder), or with `--security-opt label=disable` for that one container
+(the only option for a device), or nothing when the access was not meant.
+It proposes nothing: no label rule, no boolean, no policy change. A
+repeat of the same run adds to its counts. A few example names (at most
+5) are shown to the person by `basalt show` and the desktop; the title,
+the text, the evidence, the audit log, the published pending list and
+what MCP clients read (`basalt_proposal`, `basalt_pending`,
+`basalt_selinux_denials`) name no file of the person. The report closes
+when that container has been quiet for `selinux_quiet`.
+
+A file context rule (`selinux.fcontext`) is persistent, so it is never
+proposed for a path under a temporary directory (`/tmp`, `/var/tmp`,
+`/dev/shm`, `/run/user/UID`), and no label change is proposed for a path
+that no longer exists.
+
 Rate limiting and dedup: events of the same kind settle for a few seconds
 and are processed together (a unit failure first, so a denial that caused it
 is part of the unit's proposal, not a second one); a repeat of a problem

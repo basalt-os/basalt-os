@@ -234,6 +234,13 @@ func Check(ctx context.Context, r runner.Reader, p *proposal.Proposal, o Options
 				return v
 			}
 		}
+	case "selinux-container":
+		// Denials of one container run (internal/report FromContainer):
+		// nothing to apply; a run that stays quiet is over.
+		if quiet >= o.SELinuxQuiet {
+			v.Verdict, v.Reason = NoLonger, "no denial of that container for "+hours(quiet)
+			return v
+		}
 	case "disk", "dnf":
 		// The engine's own checks (disk usage, the post snapshot).
 	default:

@@ -30,6 +30,10 @@ var forms = []string{
 	i18n.M("%s stopped: %s"),
 	i18n.M("%s is running"),
 	i18n.M("SELinux blocked %s (%s) on %s: %s"),
+	// Denials of a container on files of this computer, one report per
+	// container run (internal/report FromContainer).
+	i18n.M("A container (%s) could not use a folder or device of this computer"),
+	i18n.M("A container (%s) could not use %d files, folders or devices of this computer"),
 	i18n.M("root file system %.0f %% full: %s"),
 	i18n.M("root file system %.0f %% full"),
 	i18n.M("package transaction failed: %s"),

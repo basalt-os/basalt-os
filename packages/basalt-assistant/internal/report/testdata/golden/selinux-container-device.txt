@@ -1,0 +1,27 @@
+[p-1a2b3c] A container (container_t) could not use a folder or device of this computer
+For your information, found by the background service on 2026-10-04 10:15 UTC, seen 3 times
+
+  A container was given a folder or device of this computer without permission
+  to use it, and SELinux kept it out. Your files stay protected and nothing
+  was changed. SELinux stopped container_t 3 times on 1 file, folder or device
+  labeled tun_tap_device_t (programs: tailscaled).
+
+Nothing will be changed: this is a report for you to read.
+
+Next step
+  A device keeps its label: a container that must use it is started with
+  --security-opt label=disable. If the container was not meant to use them,
+  nothing needs to be done. The assistant proposes no label rule and no policy
+  change for this.
+  Close it:   sudo basalt ignore p-1a2b3c
+
+Evidence
+  - domain: container_t
+  - denials: 3
+  - objects: 1
+  - programs: tailscaled
+  - classes: chr_file
+  - permissions: read, write
+  - target types: tun_tap_device_t
+  - container run (MCS level): s0:c733,c995
+  (2 more lines: basalt show p-1a2b3c --verbose)
