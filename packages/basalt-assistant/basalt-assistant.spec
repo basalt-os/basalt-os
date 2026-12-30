@@ -10,7 +10,7 @@
 %global debug_package %{nil}
 
 Name:           basalt-assistant
-Version:        0.14.0
+Version:        0.14.1
 Release:        1%{?dist}
 Summary:        Basalt OS system assistant: diagnosis, proposals, confirmed changes, audit
 # The command runner is adapted from tui-kit (MIT).
@@ -271,6 +271,25 @@ restorecon -R %{_sharedstatedir}/basalt-assistant-published >/dev/null 2>&1 || :
 %ghost %verify(not md5 size mode mtime) %{_sharedstatedir}/selinux/%{selinuxtype}/active/modules/200/%{modulename}
 
 %changelog
+* Wed Dec 30 2026 Basalt OS project <noreply@basalt-os.org> - 0.14.1-1
+- The check for updates loads each enabled repository on its own and
+  says which one it could not check, and why: an expired signature, a
+  signature not valid yet or certificate dates (the clock), a list that
+  does not match its signing key, an unreachable repository. Every run
+  has a deadline; a passing transport problem (an HTTP error, a sign-in
+  page, a time-out) is said only when it lasts. The outcome per
+  repository is kept in the updates report and shown by basalt updates.
+- An upgrade from an assistant without basalt-updates-check.timer turns
+  the daily check on once.
+- The outcome of the last check is also published in
+  /var/lib/basalt-assistant-published/update-check.json (type
+  basalt_assistant_published_t, interface basalt_assistant_read_published)
+  for readers that may not read the assistant's state.
+- One report per container run kept out of files, folders or devices of
+  this computer, with what to do (:z or :Z, --security-opt
+  label=disable), never a label rule, boolean or policy change.
+- basalt answer: the spoken processor name without (R) and (TM).
+
 * Fri Dec 04 2026 Basalt OS project <noreply@basalt-os.org> - 0.14.0-1
 - basalt answer: the time, the date, the day of the week, the time zone,
   the battery, uptime, free disk space, the network, the system's
