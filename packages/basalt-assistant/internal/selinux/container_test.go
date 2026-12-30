@@ -269,3 +269,85 @@ func TestContainerDenialNeverProposes(t *testing.T) {
 		}
 	}
 }
+
+// Denials of the assistant on its own log directory, captured in a Basalt
+// VM with SELinux enforcing: the daemon appended after the log's name had
+// left the dentry cache (an open with O_CREAT), before the fix. Every
+// Basalt domain's denial is one group per domain and object type, never
+// analyzed alone, never "looks deliberate".
+func TestBasaltDomainDenialsAreGrouped(t *testing.T) {
+	avcs := auditFixture(t, "assistant-log-dir.audit.json")
+	groups, rest := SplitContainer(avcs, ContainerWindow)
+	if len(rest) != 0 || len(groups) != 1 {
+		t.Fatalf("%d groups, %d left", len(groups), len(rest))
+	}
+	g := groups[0]
+	if g.Kind != GroupBasalt || g.Domain != "basalt_assistant_t" || g.Shape != "dir:basalt_assistant_log_t" || g.Count != len(avcs) || g.Raw == "" {
+		t.Errorf("group %+v", g)
+	}
+	if g.Key() != "avc-basalt:basalt_assistant_t:dir:basalt_assistant_log_t" {
+		t.Errorf("key %s", g.Key())
+	}
+	for _, d := range []string{"basalt_assistant_t", "basalt_shell_ui_t", "basalt_greeter_t", "basalt_apply_t"} {
+		if !OwnDomain(d) {
+			t.Errorf("%s is not one of Basalt's own domains", d)
+		}
+	}
+	for _, d := range []string{"basalt_agent_t", "basalt_agent_tool_t", "container_t", "httpd_t", "unconfined_t"} {
+		if OwnDomain(d) {
+			t.Errorf("%s is taken for one of Basalt's own domains", d)
+		}
+	}
+}
+
+// Real shapes of rootless container runtime noise: pasta (the network
+// helper of rootless podman on a user-defined network) looking into the
+// root of a FUSE mount while it sets itself up, as reported from a desktop
+// with the document portal and an AppImage mounted (one pasta start: 14
+// denials); a container's chown and chmod of its stdio pipes, captured in
+// a Basalt VM (podman run with a command that runs chown and chmod on
+// /proc/self/fd/1). Each shape is one group, whichever helper or run.
+func TestRuntimeNoiseIsOneGroupPerShape(t *testing.T) {
+	pasta := auditFixture(t, "pasta-fuse-probe.audit.json")
+	pipes := auditFixture(t, "container-stdio-pipe.audit.json")
+	// A second pasta start later, and a denial that is not noise.
+	again := append([]AVC(nil), pasta...)
+	for i := range again {
+		again[i].Time = again[i].Time.Add(3 * time.Hour)
+	}
+	other, _ := ParseAVC(`AVC avc:  denied  { read } for  pid=9 comm="pasta" name="secret" dev="vda4" ino=9 scontext=unconfined_u:unconfined_r:pasta_t:s0-s0:c0.c1023 tcontext=system_u:object_r:user_home_t:s0 tclass=file permissive=0`)
+	all := append(append(append(append([]AVC(nil), pasta...), pipes...), again...), other)
+	groups, rest := SplitContainer(all, ContainerWindow)
+	if len(rest) != 1 || rest[0].TType() != "user_home_t" {
+		t.Fatalf("left for analysis: %+v", rest)
+	}
+	by := map[string]ContainerGroup{}
+	for _, g := range groups {
+		if g.Kind != GroupRuntime {
+			t.Errorf("group of kind %q: %+v", g.Kind, g)
+		}
+		by[g.Shape] = g
+	}
+	if len(groups) != 2 {
+		t.Fatalf("%d groups, want one per shape", len(groups))
+	}
+	f := by[ShapeFUSEProbe]
+	if f.Count != 2*len(pasta) || strings.Join(f.Sources, ",") != "pasta_t" || strings.Join(f.Comms, ",") != "pasta,pasta.avx2" || f.Key() != "avc-runtime:fuse-probe" {
+		t.Errorf("FUSE probe group %+v", f)
+	}
+	p := by[ShapeStdioPipe]
+	if p.Count != len(pipes) || strings.Join(p.Sources, ",") != "container_t" || strings.Join(p.Perms, ",") != "setattr" || p.Key() != "avc-runtime:stdio-pipe" {
+		t.Errorf("stdio pipe group %+v", p)
+	}
+	// Only the exact shapes: a write on a FUSE folder, or a read of the
+	// runtime's pipe, is analyzed like any denial.
+	for _, raw := range []string{
+		`AVC avc:  denied  { write } for  pid=9 comm="pasta" name="/" dev="fuse" ino=1 scontext=unconfined_u:unconfined_r:pasta_t:s0-s0:c0.c1023 tcontext=system_u:object_r:fusefs_t:s0 tclass=dir permissive=0`,
+		`AVC avc:  denied  { read } for  pid=9 comm="sh" name="" dev="pipefs" ino=9 scontext=system_u:system_r:container_t:s0:c1,c2 tcontext=unconfined_u:unconfined_r:container_runtime_t:s0 tclass=fifo_file permissive=0`,
+	} {
+		a, _ := ParseAVC(raw)
+		if a.RuntimeShape() != "" {
+			t.Errorf("taken for runtime noise: %s", raw)
+		}
+	}
+}

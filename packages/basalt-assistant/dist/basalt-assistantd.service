@@ -5,6 +5,11 @@ After=systemd-journald.service local-fs.target
 
 [Service]
 Type=simple
+# The audit log is created append-only by tmpfiles.d or by basalt audit
+# init, never by the daemon, whose domain may only append to it: create it
+# again here when an administrator removed it ("+": outside the sandbox
+# below; "-": the daemon still starts, and says that records are lost).
+ExecStartPre=-+/usr/bin/basalt audit init
 ExecStart=/usr/libexec/basalt/basalt-assistantd
 Restart=on-failure
 RestartSec=10s

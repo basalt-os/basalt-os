@@ -33,6 +33,10 @@
 #             VSM data installed it reads the knowledge and the planner and
 #             may not write them
 #   mcp       the MCP server: tools, a proposal stored, nothing executed
+#   auditlog  the daemon appends to its audit log after the log's name left
+#             the dentry cache (as after an idle while on a busy machine),
+#             before and after a rotation: 0 denials of basalt_assistant_t,
+#             no record lost, the chain verifies
 #   audit     the audit chain verifies; recent records
 # Every apply is non-interactive here: the confirmation code printed with
 # the proposal is typed back (--yes --confirm CODE), as a person would.
@@ -301,12 +305,44 @@ for line in sys.stdin:
   [[ "$n" == 0 ]] || die "mcp: basalt_assistant_t was denied something"
 }
 
+# daemon_append TAG: make the daemon append records (a failed transient unit
+# is a finding) right after the dentry cache was dropped, and wait for its
+# finding in the journal. Nothing here reads the log meanwhile: reading it
+# would put its name back in the cache before the daemon opens it.
+daemon_append() {
+  local unit="basalt-lab-auditlog-$1" n=0
+  vm "sync; echo 2 > /proc/sys/vm/drop_caches; systemd-run -q --unit=$unit /bin/false" || true
+  for _ in $(seq 1 30); do
+    n="$(vm "journalctl -q -t basalt-assistant -b --no-pager -g 'audit #[0-9]+ finding: .*$unit' | wc -l")"
+    [[ "$n" != 0 ]] && break
+    sleep 2
+  done
+  vm "systemctl reset-failed $unit" 2>/dev/null || true
+  [[ "$n" != 0 ]] || die "auditlog: the daemon wrote no finding for $unit"
+}
+
+step_auditlog() {
+  log "auditlog: appends after the log left the dentry cache, across a rotation"
+  local t n
+  t="$(now_ts)"
+  daemon_append "$(date +%s)-a"
+  vm 'basalt audit rotate --force'
+  daemon_append "$(date +%s)-b"
+  vm 'basalt audit verify'
+  n="$(vm "ausearch --input-logs -m AVC,USER_AVC -ts $t 2>/dev/null | grep -c 'scontext=[^ ]*:basalt_assistant_t' || true")"
+  log "auditlog: denials of basalt_assistant_t: $n (expected 0)"
+  [[ "$n" == 0 ]] || die "auditlog: basalt_assistant_t was denied something"
+  n="$(vm "journalctl -q -t basalt-assistant --since $t --no-pager | grep -c 'could not be written' || true")"
+  log "auditlog: records that could not be written: $n (expected 0)"
+  [[ "$n" == 0 ]] || die "auditlog: audit records were not written"
+}
+
 step_audit() {
   vm 'basalt audit verify; basalt audit 25; lsattr /var/log/basalt-assistant/audit.jsonl; journalctl -t basalt-assistant -n 3 --no-pager -o verbose | grep -E "MESSAGE=|BASALT_AUDIT_HASH" | head -6'
 }
 
 steps=("$@")
-[[ ${#steps[@]} -gt 0 ]] || steps=(setup selinux port config sandbox dnf disk confine mcp audit)
+[[ ${#steps[@]} -gt 0 ]] || steps=(setup selinux port config sandbox dnf disk confine mcp auditlog audit)
 for s in "${steps[@]}"; do
   declare -F "step_$s" >/dev/null || die "unknown step $s"
   "step_$s"

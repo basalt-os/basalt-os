@@ -143,6 +143,7 @@ Read-only, no confirmation:
 | `basalt disk` | btrfs usage, the space each snapshot holds alone (`btrfs filesystem du`), journal and package cache size, a fullness forecast from stored samples |
 | `basalt pending [--all]`, `basalt show ID` | proposals |
 | `basalt audit [N]`, `basalt audit verify` | the audit log and its hash chain, checked across rotated files |
+| `basalt audit init` | root: create the audit log when it is missing, append-only (run before `basalt-assistantd` starts) |
 | `basalt drivers` | the display controllers by PCI id and their kernel driver, the driver that fits (the NVIDIA driver of basalt-nonfree for Turing and newer GPUs, from NVIDIA's list of supported GPUs), what installing it changes, the Secure Boot state, and the state of an installed NVIDIA driver (waiting for its first start, in use, fell back to nouveau and why, a kernel held back); `basalt drivers license nvidia` prints the NVIDIA Driver License Agreement (docs/nvidia.md) |
 | `basalt updates` | what the last check for updates found, grouped (security, Basalt OS components, apps, system) with sizes and advisories, whether a restart is needed, an update being installed, the history and the last update that can be undone ([updates.md](updates.md)) |
 | `basalt channels` | Basalt's channels and how each is signed, the sources added through Basalt, other repositories, the catalog of well-known sources |
@@ -423,6 +424,19 @@ append-only (`chattr +a`, set by tmpfiles.d): rewriting it needs
 `BASALT_AUDIT_HASH`, `BASALT_AUDIT_PREV`, `BASALT_AUDIT_DATA`). The log
 lives in `/var/log`, a separate subvolume, so it survives rollbacks.
 
+The confined writers (`basalt-assistantd` and `basalt-mcp`, domain
+`basalt_assistant_t`) may read, append to and lock the log and list its
+folder, nothing more: they never create, rename or remove a file there.
+They open the existing log without `O_CREAT` (with it, the kernel checks
+the right to create a file in the folder whenever the name has left the
+dentry cache, which showed up as a denial after an idle while). tmpfiles.d
+creates the log at boot, and `basalt audit init` (root; the unit runs it
+before the daemon starts) creates it again, append-only, when it is
+missing. A
+record that cannot be written (the log removed, a full disk) is said in the
+journal at priority error with its text, so it is never lost silently;
+`basalt audit verify` then shows where the chain stops.
+
 ### Sealed rotation
 
 The chain must survive rotation, so the log is never cut and restarted.
@@ -496,6 +510,29 @@ the text, the evidence, the audit log, the published pending list and
 what MCP clients read (`basalt_proposal`, `basalt_pending`,
 `basalt_selinux_denials`) name no file of the person. The report closes
 when that container has been quiet for `selinux_quiet`.
+
+Denials of Basalt itself. A denial whose source is one of Basalt's own
+domains (`basalt_*_t`: the assistant, the shell, the greeter, the gate)
+is a defect of Basalt, its program or its policy. It makes one report per
+domain, object class and target type, whose repeats add to its counts.
+The report says so plainly ("a Basalt component was blocked; this is a
+problem in Basalt, not something you did"), proposes nothing and lists
+what to send with a report to the project: `basalt show ID --verbose`,
+`rpm -qa 'basalt*'` and `/etc/os-release`. It is never "looks deliberate".
+A denial of an agent (`basalt_agent_*`) is its confinement holding, as
+designed, and says that.
+
+Harmless container runtime noise. Two shapes are one low note each, never
+a proposal and never "no known fix": pasta (`pasta_t`, also `passt_t`,
+`passt_repair_t` and `container_runtime_t`), the network helper of
+rootless podman, searching the root of a FUSE file system of the person
+(`fusefs_t`: the document portal, gvfs, an AppImage) while it sets itself
+up, and a container changing the owner or mode of the pipes its runtime
+gave it for its standard input and output (`setattr` on a `fifo_file` of
+`container_runtime_t`, an entrypoint running `chown` on `/dev/stdout`).
+Networking works and the pipes keep working in both cases; the denied
+step only fails for that program. Container policy is not widened for
+either: if a change belongs anywhere, it is in container-selinux.
 
 A file context rule (`selinux.fcontext`) is persistent, so it is never
 proposed for a path under a temporary directory (`/tmp`, `/var/tmp`,

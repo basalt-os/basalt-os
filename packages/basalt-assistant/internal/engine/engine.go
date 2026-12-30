@@ -558,8 +558,10 @@ func orDash(s string) string {
 }
 
 func (g *Engine) handleAVCs(ctx context.Context, avcs []selinux.AVC) {
-	// Denials of containers on files, folders or devices of this computer
-	// first: one report per container run, never one per file.
+	// Grouped denials first: containers on files, folders or devices of
+	// this computer (one report per container run, never one per file),
+	// harmless container runtime noise (one note per shape) and denials
+	// of Basalt's own domains (one report per domain and object type).
 	cgs, avcs := selinux.SplitContainer(avcs, selinux.ContainerWindow)
 	for _, cg := range cgs {
 		g.handleContainer(ctx, cg)
@@ -593,7 +595,7 @@ func (g *Engine) handleAVCs(ctx context.Context, avcs []selinux.AVC) {
 func (g *Engine) handleContainer(ctx context.Context, cg selinux.ContainerGroup) {
 	key := cg.Key()
 	open := g.Store.FindOpen(key)
-	if open == nil && cg.Run == "" {
+	if open == nil && cg.Kind == selinux.GroupContainerHost && cg.Run == "" {
 		ps, _ := g.Store.List(proposal.Pending)
 		for _, p := range ps {
 			if p.Kind == report.ContainerKind && p.Subject == cg.Domain && p.Extra["run"] == "" &&
@@ -612,14 +614,20 @@ func (g *Engine) handleContainer(ctx context.Context, cg selinux.ContainerGroup)
 		g.mu.Lock()
 		g.stats["deduplicated"]++
 		g.mu.Unlock()
-		g.logf("%s: %d more denials of the same container in %s (%d in all)", key, cg.Count, open.ID, open.Seen)
+		g.logf("%s: %d more denials of the same group in %s (%d in all)", key, cg.Count, open.ID, open.Seen)
 		return
 	}
 	if g.dedup(key) {
 		return
 	}
 	p := report.FromContainer("daemon", cg)
-	g.publish(ctx, p, map[string]bool{"avc": true, "enforcing": !cg.Permissive})
+	ft := map[string]bool{"avc": true, "enforcing": !cg.Permissive}
+	if cg.Kind == selinux.GroupRuntime {
+		// Nothing was broken: rated like a denial that was only logged,
+		// so it is listed, never announced.
+		ft["enforcing"] = false
+	}
+	g.publish(ctx, p, ft)
 }
 
 func (g *Engine) checkDisk(ctx context.Context) {

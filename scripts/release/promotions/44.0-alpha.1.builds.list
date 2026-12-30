@@ -2,7 +2,7 @@
 # promoted packages (44.0-alpha.1.list). Both lists go to
 # scripts/release/closure-check.sh --expect, which fails unless the promoted
 # tree's newest build of each name is the one listed here.
-basalt-release 44-15.fc44 noarch
-basalt-release-server 44-15.fc44 noarch
-basalt-installer 0.2.8-1.fc44 x86_64
-basalt-installer-gui 0.2.8-1.fc44 noarch
+basalt-release 44-16.fc44 noarch
+basalt-release-server 44-16.fc44 noarch
+basalt-installer 0.2.9-1.fc44 x86_64
+basalt-installer-gui 0.2.9-1.fc44 noarch

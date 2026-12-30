@@ -3081,3 +3081,67 @@ msgstr "O assistente não propõe regra de rótulo nem mudança de política par
 
 msgid "Some of them (shown to you only, never to agents)"
 msgstr "Alguns deles (mostrados só para você, nunca para agentes)"
+
+#, c-format
+msgid "SELinux kept the agent %s out of %s: its confinement held, as designed."
+msgstr "O SELinux manteve o agente %s fora de %s: o confinamento dele funcionou como previsto."
+
+msgid "Nothing needs to be done. An agent gets more access only through its own grants, never from a label or policy change."
+msgstr "Não é preciso fazer nada. Um agente só ganha mais acesso pelas próprias permissões concedidas, nunca por uma mudança de rótulo ou de política."
+
+msgid "A container tried to change the owner or mode of the pipes its runtime gave it for its output, and SELinux stopped that. Nothing is broken: the container keeps reading and writing them as before."
+msgstr "Um contêiner tentou mudar o dono ou as permissões dos canais que o runtime deu a ele para a saída, e o SELinux impediu. Nada quebrou: o contêiner continua lendo e escrevendo neles como antes."
+
+#, c-format
+msgid "SELinux stopped this %d time"
+msgid_plural "SELinux stopped this %d times"
+msgstr[0] "O SELinux impediu isso %d vez"
+msgstr[1] "O SELinux impediu isso %d vezes"
+
+msgid "Such a change (an entrypoint running chown or chmod on its standard output) would only have changed who owns those pipes; the program sees an error for that one step and goes on."
+msgstr "Essa mudança (um entrypoint rodando chown ou chmod na saída padrão) só mudaria quem é o dono desses canais; o programa recebe um erro nesse único passo e segue em frente."
+
+msgid "The network helper of your containers (pasta) looked into a FUSE folder of yours, such as the document portal, while it set itself up, and SELinux stopped that. Nothing is broken: container networking works and the helper never needs those files."
+msgstr "O ajudante de rede dos seus contêineres (pasta) olhou dentro de uma pasta FUSE sua, como o portal de documentos, enquanto se configurava, e o SELinux impediu. Nada quebrou: a rede dos contêineres funciona e o ajudante nunca precisa desses arquivos."
+
+#, c-format
+msgid "(domains: %s)"
+msgstr "(domínios: %s)"
+
+msgid "Nothing needs to be done, and the assistant proposes no change for this."
+msgstr "Não é preciso fazer nada, e o assistente não propõe mudança para isso."
+
+msgid "Later repeats are counted in this same note."
+msgstr "As repetições seguintes são contadas nesta mesma nota."
+
+#, c-format
+msgid "A Basalt component (%s) was blocked by SELinux. This is a problem in Basalt, not something you did."
+msgstr "Um componente do Basalt (%s) foi bloqueado pelo SELinux. É um problema no Basalt, não algo que você fez."
+
+#, c-format
+msgid "SELinux denied it the permission %s on %s labeled %s %d time"
+msgid_plural "SELinux denied it the permission %s on %s labeled %s %d times"
+msgstr[0] "O SELinux negou a ele a permissão %s em %s com o rótulo %s %d vez"
+msgstr[1] "O SELinux negou a ele a permissão %s em %s com o rótulo %s %d vezes"
+
+msgid "Please report it to the Basalt project (https://github.com/basalt-os/basalt-os/issues) with the output of the commands below: they show this report with its denials and the versions of the Basalt packages."
+msgstr "Informe o projeto Basalt (https://github.com/basalt-os/basalt-os/issues) com a saída dos comandos abaixo: eles mostram este relatório com as negações e as versões dos pacotes do Basalt."
+
+msgid "Do not change the policy for it yourself; the assistant proposes no change. Later repeats are counted in this same report."
+msgstr "Não mude a política por conta própria por causa disso; o assistente não propõe mudança. As repetições seguintes são contadas neste mesmo relatório."
+
+msgid "To report it, send the output of:"
+msgstr "Para informar, envie a saída de:"
+
+msgid "an agent was kept out"
+msgstr "um agente foi mantido de fora"
+
+msgid "A container could not change the owner of its output pipes; nothing is broken"
+msgstr "Um contêiner não pôde mudar o dono dos canais de saída; nada quebrou"
+
+msgid "Container networking looked into a FUSE folder and was stopped; nothing is broken"
+msgstr "A rede dos contêineres olhou dentro de uma pasta FUSE e foi impedida; nada quebrou"
+
+#, c-format
+msgid "A Basalt component (%s) was blocked by SELinux: a problem in Basalt"
+msgstr "Um componente do Basalt (%s) foi bloqueado pelo SELinux: um problema no Basalt"

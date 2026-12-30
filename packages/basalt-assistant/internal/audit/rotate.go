@@ -194,6 +194,27 @@ func (l *Log) Rotate(o RotateOptions) (RotateResult, error) {
 	return RotateResult{Rotated: true, Sealed: sealed, Seal: seal, Continue: cont}, nil
 }
 
+// Prepare makes sure the log file exists, mode 0600, and is append-only
+// (chattr +a; needs CAP_LINUX_IMMUTABLE). It is what basalt audit init
+// does before basalt-assistantd starts: the daemon only appends and never
+// creates the file. It reports whether it created the file.
+func Prepare(path string) (created bool, err error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	switch {
+	case err == nil:
+		created = true
+	case errors.Is(err, os.ErrExist):
+		f, err = os.Open(path)
+		if err != nil {
+			return false, err
+		}
+	default:
+		return false, err
+	}
+	defer f.Close()
+	return created, setAttr(f, attrAppend, true)
+}
+
 func (l *Log) clock() time.Time {
 	if l.now != nil {
 		return l.now()
