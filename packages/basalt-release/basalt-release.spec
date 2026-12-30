@@ -127,8 +127,8 @@ that only lets SSH in (made the default zone on first install), LLMNR and
 multicast DNS off in systemd-resolved, time synchronisation with chrony,
 Yama ptrace scope 1 (a process may only attach to its own children),
 and a one-time background pass that gives the files of a kept /home the
-SELinux labels the policy assigns. SELinux is expected to be enforcing; installing this package warns when
-it is not.
+SELinux labels the policy assigns. SELinux is expected to be enforcing;
+installing this package warns when it is not.
 
 %prep
 %setup -q -c -T
