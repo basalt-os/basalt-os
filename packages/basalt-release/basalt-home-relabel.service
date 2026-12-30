@@ -22,9 +22,8 @@ Nice=19
 CPUSchedulingPolicy=idle
 IOSchedulingClass=idle
 # The time, CPU and IO the pass took (systemctl show).
-CPUAccounting=yes
 IOAccounting=yes
 TimeoutStopSec=30
 
-[Install]
-WantedBy=multi-user.target
+# No [Install] section: the package links it into multi-user.target.wants
+# itself, so it is static (systemctl status does not call it disabled).
