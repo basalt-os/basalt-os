@@ -839,8 +839,14 @@ Nothing is vendored into the repository.
   the unlabelled files and that the SSH login of olduser is denied, then
   updates `basalt-release` from `REPO_DIR` and checks that the update
   labels /home once (a later reinstall of the package schedules
-  nothing). `new-home-labels` installs with a new /home: no pass is due
-  and the unit is skipped. The script itself is tested on fixture trees
+  nothing). `KEPT_HOME_FS=btrfs-luks` makes the kept /home btrfs on
+  LUKS2 at its top level (the layout of an encrypted /home partition),
+  opened at boot by the TPM, with `olduser/Projetos` as a subvolume of its
+  own and a read-only snapshot in `/home/.snapshots`: the pass enters the
+  subvolume, leaves the snapshot as it is, and the status line counts the
+  entries without a time estimate (btrfs reports no inode count).
+  `new-home-labels` installs with a new /home: no pass is due and the
+  unit is skipped. The script itself is tested on fixture trees
   by `packages/basalt-release/tests/home-relabel-test.sh` (make
   ci-lint).
 - Another Linux under Secure Boot (`install-test.sh othersys-sb`):

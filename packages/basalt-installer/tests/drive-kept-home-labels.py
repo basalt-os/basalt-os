@@ -59,11 +59,14 @@ HOME_PASS = "lab home passphrase 1"
 OLD_UID = 1500
 STATE = "/var/lib/basalt-release/home-relabel"
 # Every kept entry, across btrfs subvolumes (no -xdev), without the
-# read-only snapshots, the new user's directory and lost+found.
+# read-only snapshots, the new user's directory and lost+found. /home
+# itself (".") is kept apart in .top: the installation adds the new user's
+# directory to it, which changes its size on btrfs (ext4 keeps 4096).
 MANIFEST = ("cd {root} && find . -path ./.snapshots -prune -o ! -path './basaltuser' ! -path './basaltuser/*' ! -path './lost+found' "
             "-printf '%i %U:%G %m %s %y %p\\n' | LC_ALL=C sort -k6 > {out} && "
             "find . -path ./.snapshots -prune -o -type f ! -path './basaltuser/*' -print0 | LC_ALL=C sort -z | xargs -0 cat | sha256sum > {out}.content && "
-            "sha256sum < {out} > {out}.sha && wc -l < {out} && cat {out}.sha {out}.content")
+            "grep -v ' \\.$' {out} | sha256sum > {out}.sha && grep ' \\.$' {out} > {out}.top; "
+            "wc -l < {out} && cat {out}.sha {out}.content {out}.top")
 
 
 def log(msg):
@@ -202,6 +205,7 @@ def install(a):
         # Hashes only: the manifest of a large fixture is too big for the serial shell.
         fetch("/root/home0.txt.sha", os.path.join(a.out, "home0.txt.sha"))
         fetch("/root/home0.txt.content", os.path.join(a.out, "home0.txt.content"))
+        fetch("/root/home0.txt.top", os.path.join(a.out, "home0.txt.top"))
         _, n0 = do("wc -l < /root/home0.txt")
         with open(os.path.join(a.out, "home0.txt.count"), "w") as f:
             f.write(n0.strip() + "\n")
@@ -378,7 +382,13 @@ def after_checks(a, ssh, rep, before_manifest=True):
         c0 = open(os.path.join(a.out, "home0.txt.content")).read()
         n0 = open(os.path.join(a.out, "home0.txt.count")).read().strip()
         rep.check(m1.split()[:1] == m0.split()[:1],
-                  f"inode, owner, mode, size and type of every kept entry unchanged ({n0} entries, sha256 of the manifest)")
+                  f"inode, owner, mode, size and type of every kept entry below /home unchanged ({n0} entries with /home, sha256 of the manifest)")
+        _, t1 = ssh.run("cat /root/home1.txt.top")
+        t0 = open(os.path.join(a.out, "home0.txt.top")).read()
+        f0, f1 = t0.split(), t1.split()
+        rep.note(f"/home itself (inode owner mode size type): before {' '.join(f0[:5])}, after {' '.join(f1[:5])}")
+        rep.check(len(f0) >= 5 and len(f1) >= 5 and f0[:3] == f1[:3] and f0[4] == f1[4],
+                  "/home itself keeps its inode, owner and mode (its size follows the new user's directory)")
         rep.check(c1.split()[:1] == c0.split()[:1], "the content of every kept file unchanged (sha256 over all files)")
     rc, out = olduser_login(a, ssh, rep, "after")
     rep.check(rc == 0 and "user_home_t" in out, "olduser logs in over SSH (sshd reads the kept key) and a new file gets user_home_t")
