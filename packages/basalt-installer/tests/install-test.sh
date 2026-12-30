@@ -23,6 +23,17 @@
 #   packages/basalt-installer/tests/install-test.sh reinstall  a first install cut off by a reset, then a second one
 #                                                            over its leftovers (no free space, adopted /home);
 #                                                            CUT_AT names the step it is cut at (CUT_NAME tags the run)
+#   packages/basalt-installer/tests/install-test.sh kept-home-labels
+#                                                            install keeping a /home a system without SELinux
+#                                                            wrote (FILES, default 250000, files under an owner
+#                                                            the new system does not have): the background pass
+#                                                            labels it (stopped once by a reboot, carries on)
+#   packages/basalt-installer/tests/install-test.sh kept-home-repair
+#                                                            the same install from an ISO built before the pass
+#                                                            existed (KEPT_HOME_OLD_ISO), then the update from
+#                                                            REPO_DIR (UPGRADE_REPO_DIR) labels it
+#   packages/basalt-installer/tests/install-test.sh new-home-labels
+#                                                            a new /home: no pass, nothing waits
 #   packages/basalt-installer/tests/install-test.sh kickstart  the same checks on a kickstart install of the same
 #                                                            repository (scripts/iso.sh build with SITE_DIR), for comparison
 #
@@ -151,6 +162,35 @@ run_lab() {
   return "$rc"
 }
 
+# run_kept_home MODE: the SELinux labels of a kept /home
+# (vm-kept-home-labels-test.sh). kept-home-repair installs from
+# KEPT_HOME_OLD_ISO and its repository KEPT_HOME_OLD_REPO (a build from
+# before the pass existed), then updates from REPO_DIR.
+run_kept_home() {
+  local mode="$1" vmdir="$BUILD_DIR/installer-test/$1" rc=0 use_iso="$iso" use_repo="$REPO_DIR" extra=()
+  if [[ "$mode" == kept-home-repair ]]; then
+    : "${KEPT_HOME_OLD_ISO:?set KEPT_HOME_OLD_ISO (a lab ISO built before basalt-home-relabel)}"
+    : "${KEPT_HOME_OLD_REPO:?set KEPT_HOME_OLD_REPO (the repository of that ISO)}"
+    use_iso="$KEPT_HOME_OLD_ISO" use_repo="$KEPT_HOME_OLD_REPO"
+    extra=(-v "$REPO_DIR:/upgrade:ro")
+  fi
+  [[ -f "$use_iso" ]] || die "no lab ISO at $use_iso (install-test.sh iso)"
+  [[ -c /dev/kvm ]] || die "no /dev/kvm"
+  sudo rm -rf "$vmdir"
+  mkdir -p "$vmdir"
+  log "installer $mode test in $FEDORA_IMAGE (logs: $vmdir/logs)"
+  $PODMAN run --rm --name "$TEST_NAME_PREFIX-$mode" --network=host --security-opt label=disable --device /dev/kvm \
+    -v "$tests:/t:ro" -v "$use_iso:/vm/live.iso:ro" -v "$use_repo:/repo:ro" -v "$LAB_DIR/keys:/keys:ro" "${extra[@]}" \
+    -v "$vmdir:/work" -e MODE="$mode" -e REPO_PORT="$REPO_PORT" -e SSH_PORT="${KEPT_HOME_SSH_PORT:-2293}" \
+    -e HOST_OWNER="$(id -u):$(id -g)" -e FILES="${FILES:-250000}" -e HOME_GB="${HOME_GB:-16}" -e INSTALL_TIMEOUT="${INSTALL_TIMEOUT:-3600}" \
+    -e RELABEL_TIMEOUT="${RELABEL_TIMEOUT:-7200}" -e VM_MEMORY_MB="${VM_MEMORY_MB:-4096}" -e VM_VCPUS="${VM_VCPUS:-4}" \
+    "$FEDORA_IMAGE" /t/vm-kept-home-labels-test.sh || rc=$?
+  # The disks hold the lab install.
+  sudo rm -rf "$vmdir/state"
+  [[ -f "$vmdir/logs/summary.txt" ]] && cat "$vmdir/logs/summary.txt" >&2
+  return "$rc"
+}
+
 run_kickstart() {
   local vmdir="$BUILD_DIR/installer-test/kickstart" ks_iso rc=0
   ks_iso="$BUILD_DIR/iso/$(iso_name server "netinst-$SITE_NAME").iso"
@@ -178,5 +218,6 @@ case "${1:-}" in
   othersys-sb) run_othersys_sb ;;
   clock) run_lab clock vm-clock-test.sh ;;
   reinstall) run_lab "reinstall${CUT_NAME:+-$CUT_NAME}" vm-reinstall-test.sh ;;
-  *) sed -n '2,37p' "$0"; exit 2 ;;
+  kept-home-labels | kept-home-repair | new-home-labels) run_kept_home "$1" ;;
+  *) sed -n '2,48p' "$0"; exit 2 ;;
 esac

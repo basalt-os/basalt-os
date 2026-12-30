@@ -210,9 +210,12 @@ boot); every frontend offers them and the plan records them.
   without formatting it, writes crypttab (the passphrase is asked for at
   boot, or also the TPM when chosen; the passphrase slot stays) and fstab,
   creates only the new user's directory and labels only that directory
-  (and the /home mount point) for SELinux: the other files keep their
-  contents, owners, labels, attributes and change times. The relabel of
-  the new system never walks that /home (see What an installation does).
+  (and the /home mount point) for SELinux during the installation: the
+  other files keep their contents, owners, attributes and change times,
+  and the relabel of the new system never walks that /home (see What an
+  installation does). The rest of the /home gets its labels from the
+  installed system, once, in the background from the first boot (see
+  Labels of a kept /home).
 
 ## Time and the hardware clock
 
@@ -315,7 +318,10 @@ never walked: only the new user's directory is labeled (`restorecon -R`)
 and the mount point itself (`restorecon` without `-R`). The safety check
 refuses a plan whose relabel or scan would reach further into it. Before
 0.2.5 the scan walked the whole target, adopted /home included, opening
-every file: hours on a home with millions of files, with no output.
+every file: hours on a home with millions of files, with no output. The
+labels of the adopted /home itself are given by the installed system
+after the installation (Labels of a kept /home); the installation only
+writes the request for that pass.
 
 The attributes are put back when the step ends, whether it succeeded,
 failed or was cancelled (Cancel, SIGINT or SIGTERM to `basalt-installer
@@ -358,6 +364,110 @@ administrator who changes the setting back keeps it.
   and stays. The service starts only where there is an adapter, and
   `systemd-rfkill` restores each radio's last soft block at boot, so a
   computer left in airplane mode starts in airplane mode.
+
+## Labels of a kept /home
+
+Every file under a kept /home gets the SELinux label the policy assigns,
+as `restorecon -R /home` gives it, without making the installation any
+longer: the installed system does it once, in the background, from its
+first boot.
+
+Why the pass is needed. The files of a kept /home carry the labels the
+system that wrote them gave them. Files written by a system that did
+not label them (SELinux disabled, or files copied without their
+extended attributes) have no `security.selinux` attribute at all, and
+files labelled with a type this policy does not define count as
+unlabelled too: both read as `unlabeled_t`, and a file created inside
+such a directory inherits `unlabeled_t`. Programs of the user's own
+unconfined session do not notice; every confined domain does (sshd
+reading `~/.ssh`, containers, the confined agents, the terminal guard)
+and is denied, and the assistant reports each denial. The home
+directories themselves are labelled correctly (the installer labels
+the mount point and the new user's directory, and the other system had
+labelled its own), so only what lies below them is affected.
+
+What the pass does (`basalt-home-relabel`, its unit
+`basalt-home-relabel.service`, both in `basalt-release-server` 44-16 and
+later):
+
+- It labels every entry under /home with `restorecon -R`, without `-F`:
+  an entry whose type is not the policy's default (no label,
+  `unlabeled_t`, a type the policy does not know or does not give it)
+  gets the default; types the policy lists as customizable (for example
+  `container_file_t` on a volume a container uses) and the SELinux user,
+  role and level of entries that already have a valid type stay as they
+  are. So no label becomes broader than the policy's default, and a
+  setup that works keeps working. Contents, owners, modes and the other
+  attributes are never changed and nothing is deleted (setting a label
+  updates an entry's change time, as any relabel does). Other file
+  systems mounted below /home are entered only when they carry SELinux
+  labels; `/home/.snapshots` is left out; an immutable entry cannot be
+  labelled and is listed in the state directory's `errors`.
+- The home directory of a user that is not an account of the new system
+  (another name or uid) gets the policy's default home directory rules:
+  any directory directly under /home is `user_home_dir_t` and what lies
+  below it `user_home_t` (`ssh_home_t` for `~/.ssh` and so on), the
+  same labels as a known user's home. Nothing needs to be registered
+  with `semanage login`; adding the account later changes no label.
+- It runs at idle CPU and IO priority (`Nice=19`, `CPUSchedulingPolicy=idle`,
+  `IOSchedulingClass=idle`) as a `Type=exec` unit: the boot does not
+  wait for it and the programs that run meanwhile keep their share of
+  the disk. Running programs see no other change than the labels.
+- Resumable: /home is split into parts (/home and its entries first, so
+  the home directories are right at once and new files in them inherit
+  the right label; then each directory one level below a home directory
+  with its tree, and the remaining files of each home directory).
+  Finished parts are recorded; a pass that is stopped (shutdown, reboot,
+  `systemctl stop`) carries on from the part it was in at the next boot.
+  Checking an entry that already has the right label only reads it, so
+  repeating a part is cheap and safe.
+- Visible state: `systemctl status basalt-home-relabel` (a status line
+  with the parts done, the entries checked and, on ext4 or xfs where the
+  number of used inodes is known, the time left), `/usr/libexec/basalt-release/basalt-home-relabel status`,
+  the journal (tag `basalt-home-relabel`) and
+  `/var/lib/basalt-release/home-relabel/`: `pending` while a pass is
+  due, `state` (progress), `units.done`, `done` once it finished (time,
+  entries, parts with errors). After `done` it never runs again.
+
+Who asks for it:
+
+- The installer (0.2.9 and later), when the plan keeps a /home: it
+  writes `/var/lib/basalt-release/home-relabel/pending` into the new
+  system. The installation itself still never walks the kept /home, so
+  its time does not depend on the size of that /home. A plan with a new
+  /home writes nothing and the unit is skipped at every boot.
+- The package update, for systems installed before: the `%posttrans` of
+  `basalt-release-server` 44-16 and later runs `basalt-home-relabel
+  schedule`, which on a running system with no finished pass takes a
+  cheap sample of /home (up to 2000 entries at each of the first three
+  levels below /home, checked with `restorecon -n -v`, a second or less)
+  and, when some sampled entries lack the policy's label, writes
+  `pending` and starts the unit without waiting. A clean sample changes
+  nothing; it is taken again at the next update of the package until a
+  pass has finished once. An unlabelled tree deeper than the sample
+  reaches is labelled by running the pass by hand: `sudo touch
+  /var/lib/basalt-release/home-relabel/pending && sudo systemctl start
+  basalt-home-relabel`.
+
+Cost, measured in the lab (`install-test.sh kept-home-labels`, a VM
+with 4 vCPUs on an SSD host, ext4 /home, cold guest cache after a
+reboot): 250000 entries took 18 seconds, 1000000 entries 68 seconds
+(about 15000 entries a second). The pass is bound by CPU (65 of those 68
+seconds were CPU time, spent matching each path against the file
+contexts) and reads about 280 bytes per entry (282 MB in 68700 read
+operations for the million entries; 2.3 MB written). Extrapolated: 5
+million entries take about 6 minutes of CPU on a comparable core; on a
+rotating disk the reads dominate, roughly 70 random reads per thousand
+entries, so at about 150 reads a second a million entries take about 8
+minutes and 5 million about 40, longer while other programs keep the
+disk busy (they come first). The pass only reads an entry that already
+has the right label, so a second pass over a labelled /home costs the
+same reading and almost no writing. The idle IO class takes effect with
+an IO scheduler that honors priorities (BFQ); with `none` or
+`mq-deadline` (the usual choice for NVMe) the pass is held back by its
+CPU priority only. The installation is not slower: the request is one
+small file (the relabel step of an install that keeps a /home took 1.2
+seconds, as with a new /home).
 
 ## The recovery key
 
@@ -700,9 +810,36 @@ Nothing is vendored into the repository.
   under `MAX_RELABEL` seconds, that every existing entry of the /home
   keeps its inode, change time, label, owner, mode and attributes, that
   the new directory is the user's and labeled `user_home_dir_t`, that no
-  `/.autorelabel` is left for the first boot, and that the other
-  partition is intact. `OLD_WALK` times the pre-0.2.5 scan for
+  `/.autorelabel` is left for the first boot (the kept /home is labelled
+  by the background pass instead), and that the other partition is
+  intact. `OLD_WALK` times the pre-0.2.5 scan for
   comparison.
+- The labels of a kept /home (`install-test.sh kept-home-labels`): the
+  lab ISO's root shell makes a second disk the /home of another system:
+  ext4 whose root and `/home/olduser` carry labels, and below it, written
+  through a `context=` mount that stores no label, `FILES` (250000) files
+  in nested directories, `~/.bashrc` and `~/.ssh/authorized_keys`, owned
+  by uid 1500, a user the new system does not have, plus a directory
+  labelled `container_file_t`; debugfs shows that the files have no
+  `security.selinux` attribute. The installation keeps that /home with a
+  new user `basaltuser` (uid 1000). On the installed system the pass
+  starts at the first boot, is stopped once by a reboot and carries on;
+  afterwards no entry is `unlabeled_t`, `restorecon -R -n -v /home`
+  names none, `/home/olduser` is `user_home_dir_t`, a kept file
+  `user_home_t`, the kept key `ssh_home_t`, the customizable type stayed,
+  inode, owner, mode, size and content of every kept entry are
+  unchanged, olduser (added with uid 1500) logs in over SSH with the
+  kept key (sshd, a confined domain, reads it) and a file created
+  afterwards is `user_home_t`; no AVC and no failed unit.
+  `kept-home-repair` installs the same fixture from an ISO built before
+  the pass existed (`KEPT_HOME_OLD_ISO`, `KEPT_HOME_OLD_REPO`), checks
+  the unlabelled files and that the SSH login of olduser is denied, then
+  updates `basalt-release` from `REPO_DIR` and checks that the update
+  labels /home once (a later reinstall of the package schedules
+  nothing). `new-home-labels` installs with a new /home: no pass is due
+  and the unit is skipped. The script itself is tested on fixture trees
+  by `packages/basalt-release/tests/home-relabel-test.sh` (make
+  ci-lint).
 - Another Linux under Secure Boot (`install-test.sh othersys-sb`):
   Basalt OS on two disks; on the first boot of the second one, its menu
   entry for the first must boot it to its login prompt.
