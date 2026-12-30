@@ -1,0 +1,5 @@
+Updating and loading repositories:
+ Lab good                               100% |   0.0   B/s |   1.5 KiB |  00m00s
+Repositories loaded.
+Metadata cache created.
+exit=0

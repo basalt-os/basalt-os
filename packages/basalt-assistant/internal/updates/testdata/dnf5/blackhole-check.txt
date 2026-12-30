@@ -1,0 +1,9 @@
+Updating and loading repositories:
+ Lab blackhole                          ???% |   0.0   B/s |   0.0   B |  01m20s
+>>> Curl error (28): Timeout was reached for http://127.0.0.1:8999/repodata/repomd.xml [Operation too slow. Less than 1000 bytes/sec transferred the last 20 seconds] - http://127.0.0.1:8999/repodata/repomd.xml
+>>> Curl error (28): Timeout was reached for http://127.0.0.1:8999/repodata/repomd.xml [Operation too slow. Less than 1000 bytes/sec transferred the last 20 seconds] - http://127.0.0.1:8999/repodata/repomd.xml
+>>> Curl error (28): Timeout was reached for http://127.0.0.1:8999/repodata/repomd.xml [Operation too slow. Less than 1000 bytes/sec transferred the last 20 seconds] - http://127.0.0.1:8999/repodata/repomd.xml
+>>> Curl error (28): Timeout was reached for http://127.0.0.1:8999/repodata/repomd.xml [Operation too slow. Less than 1000 bytes/sec transferred the last 20 seconds] - http://127.0.0.1:8999/repodata/repomd.xml
+>>> Usable URL not found
+Failed to download metadata (baseurl: "http://127.0.0.1:8999/") for repository "blackhole": Usable URL not found
+exit=1

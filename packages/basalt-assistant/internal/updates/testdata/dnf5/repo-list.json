@@ -1,0 +1,32 @@
+[
+  {
+    "id":"basalt-testing",
+    "name":"Basalt OS testing 44 - x86_64",
+    "is_enabled":true
+  },
+  {
+    "id":"fedora",
+    "name":"Fedora 44 - x86_64",
+    "is_enabled":true
+  },
+  {
+    "id":"basalt-tools",
+    "name":"Basalt OS tools 44 - x86_64",
+    "is_enabled":true
+  },
+  {
+    "id":"updates",
+    "name":"Fedora 44 - x86_64 - Updates",
+    "is_enabled":true
+  },
+  {
+    "id":"basalt",
+    "name":"Basalt OS 44 - x86_64",
+    "is_enabled":true
+  },
+  {
+    "id":"fedora-cisco-openh264",
+    "name":"Fedora 44 openh264 (From Cisco) - x86_64",
+    "is_enabled":true
+  }
+]

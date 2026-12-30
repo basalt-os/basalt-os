@@ -2925,3 +2925,108 @@ msgstr "não se aplica mais"
 
 msgid "No longer applies"
 msgstr "Não se aplica mais"
+
+#, c-format
+msgid "Updates from %s could not be checked: the signature of its package list expired"
+msgstr "Não foi possível verificar as atualizações de %s: a assinatura da lista de pacotes expirou"
+
+#, c-format
+msgid "Updates from %s could not be checked: this computer's clock looks wrong"
+msgstr "Não foi possível verificar as atualizações de %s: o relógio deste computador parece errado"
+
+#, c-format
+msgid "Updates from %s could not be checked: its package list does not match its signing key"
+msgstr "Não foi possível verificar as atualizações de %s: a lista de pacotes não confere com a chave que a assina"
+
+#, c-format
+msgid "Updates from %s could not be checked: it has not been reachable for %d days"
+msgstr "Não foi possível verificar as atualizações de %s: o repositório está inacessível há %d dias"
+
+#, c-format
+msgid "Updates from %s could not be checked"
+msgstr "Não foi possível verificar as atualizações de %s"
+
+#, c-format
+msgid "The last check for updates, on %s, could not check %s, so this computer may not be up to date."
+msgstr "A última verificação de atualizações, em %s, não conseguiu verificar %s, então este computador pode não estar atualizado."
+
+#, c-format
+msgid "The signature of the package list of %s expired on %s, and this computer's clock, which no time service keeps, may be ahead: it says %s."
+msgstr "A assinatura da lista de pacotes de %s expirou em %s, e o relógio deste computador, que nenhum serviço de hora mantém, pode estar adiantado: ele marca %s."
+
+#, c-format
+msgid "The signature of the package list of %s expired on %s and this computer's clock is kept by a time service, so the repository has not been signed again yet: its updates are not used until it is."
+msgstr "A assinatura da lista de pacotes de %s expirou em %s e o relógio deste computador é mantido por um serviço de hora, então o repositório ainda não foi assinado de novo: as atualizações dele não são usadas até que seja."
+
+#, c-format
+msgid "The package list of %s was signed on %s, later than the date on this computer (%s): the clock of this computer is probably behind."
+msgstr "A lista de pacotes de %s foi assinada em %s, depois da data deste computador (%s): o relógio deste computador provavelmente está atrasado."
+
+#, c-format
+msgid "The secure connection to %s failed because its certificate is not valid yet at the date on this computer (%s): the clock is probably behind."
+msgstr "A conexão segura com %s falhou porque o certificado dele ainda não vale na data deste computador (%s): o relógio provavelmente está atrasado."
+
+#, c-format
+msgid "The secure connection to %s failed because its certificate looks expired at the date on this computer (%s): the clock is probably ahead."
+msgstr "A conexão segura com %s falhou porque o certificado dele parece vencido na data deste computador (%s): o relógio provavelmente está adiantado."
+
+#, c-format
+msgid "The secure connection to %s failed on its certificate's dates."
+msgstr "A conexão segura com %s falhou nas datas do certificado dele."
+
+#, c-format
+msgid "The package list of %s does not match the signing key this computer trusts for it, so it was not used."
+msgstr "A lista de pacotes de %s não confere com a chave de assinatura que este computador aceita para ele, então ela não foi usada."
+
+msgid "This can be a damaged download or a mirror that serves other content; if it keeps happening, someone may have changed the list on its way, and no update from it is installed while it does not match."
+msgstr "Pode ser um download danificado ou um espelho com outro conteúdo; se continuar acontecendo, alguém pode ter alterado a lista no caminho, e nenhuma atualização dele é instalada enquanto ela não conferir."
+
+#, c-format
+msgid "The repository %s could not be reached for %d days."
+msgstr "O repositório %s está inacessível há %d dias."
+
+#, c-format
+msgid "For %s, dnf said: %s."
+msgstr "Sobre %s, o dnf disse: %s."
+
+#, c-format
+msgid "The repository %s last worked on %s."
+msgstr "O repositório %s funcionou pela última vez em %s."
+
+#, c-format
+msgid "The repository %s has not worked on this computer yet."
+msgstr "O repositório %s ainda não funcionou neste computador."
+
+msgid "Check the date and time (Settings, Date and time), then check for updates again."
+msgstr "Confira a data e a hora (Configurações, Data e hora) e verifique as atualizações de novo."
+
+msgid "Check for updates again later (Settings, Updates and channels)."
+msgstr "Verifique as atualizações de novo mais tarde (Configurações, Atualizações e canais)."
+
+msgid "If it keeps failing, look for news at https://basalt-os.org."
+msgstr "Se continuar falhando, procure notícias em https://basalt-os.org."
+
+msgid "Updates from the other repositories still arrive."
+msgstr "As atualizações dos outros repositórios continuam chegando."
+
+#, c-format
+msgid "The signature of the package list of %s expired on %s, so the repository has not been signed again yet and its updates are not used until it is."
+msgstr "A assinatura da lista de pacotes de %s expirou em %s, então o repositório ainda não foi assinado de novo e as atualizações dele não são usadas até que seja."
+
+msgid "This computer's clock is not kept by a time service yet: if its date is wrong, correct it first."
+msgstr "O relógio deste computador ainda não é mantido por um serviço de hora: se a data estiver errada, corrija primeiro."
+
+#, c-format
+msgid "The repository %s has not answered in time for %d days."
+msgstr "O repositório %s não responde a tempo há %d dias."
+
+#, c-format
+msgid "The repository %s has not answered with its package list for %d days: a server error, a network sign-in page or a certificate for another name answered instead."
+msgstr "O repositório %s não responde com a lista de pacotes há %d dias: em vez dela vieram um erro do servidor, uma página de login da rede ou um certificado de outro nome."
+
+#, c-format
+msgid "The repository definitions on this computer could not be read for %d days."
+msgstr "As definições de repositório deste computador não podem ser lidas há %d dias."
+
+msgid "the software sources"
+msgstr "as fontes de software"

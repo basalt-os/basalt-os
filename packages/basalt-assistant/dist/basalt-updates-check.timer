@@ -1,0 +1,14 @@
+[Unit]
+Description=Daily check for Basalt OS updates (update.check)
+Documentation=https://github.com/basalt-os/basalt-os/blob/main/docs/updates.md
+
+[Timer]
+# Refreshes the package lists and the updates report once a day, so that
+# Settings, Updates and channels knows when a repository could not be
+# checked even if nobody presses Check for updates. Installs nothing.
+OnCalendar=daily
+RandomizedDelaySec=2h
+Persistent=true
+
+[Install]
+WantedBy=timers.target

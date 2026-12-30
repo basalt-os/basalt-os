@@ -1,0 +1,5 @@
+Updating and loading repositories:
+ Fedora 44 - x86_64                     100% |  63.2 KiB/s |  50.0 KiB |  00m01s
+Repositories loaded.
+Metadata cache created.
+exit=0
