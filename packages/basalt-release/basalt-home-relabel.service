@@ -1,0 +1,29 @@
+# One-time SELinux labelling of a kept /home (basalt-home-relabel says
+# what it changes). It runs only while a pass is due (the installer kept an
+# existing /home, or an update found entries without the policy's label),
+# in the background at idle CPU and IO priority, so it neither delays the
+# boot nor slows the programs that run meanwhile. Stopped, it carries on
+# at the next boot; once finished it never runs again.
+[Unit]
+Description=Label the files of a kept /home for SELinux (once, in the background)
+Documentation=https://github.com/basalt-os/basalt-os/blob/main/docs/installer.md
+ConditionPathExists=/var/lib/basalt-release/home-relabel/pending
+ConditionPathExists=!/var/lib/basalt-release/home-relabel/done
+ConditionSecurity=selinux
+RequiresMountsFor=/home /var/lib/basalt-release
+After=local-fs.target
+
+[Service]
+# exec: the unit counts as started at once, so nothing waits for the pass.
+Type=exec
+ExecStart=/usr/libexec/basalt-release/basalt-home-relabel run
+NotifyAccess=all
+Nice=19
+CPUSchedulingPolicy=idle
+IOSchedulingClass=idle
+# The time, CPU and IO the pass took (systemctl show).
+IOAccounting=yes
+TimeoutStopSec=30
+
+# No [Install] section: the package links it into multi-user.target.wants
+# itself, so it is static (systemctl status does not call it disabled).
