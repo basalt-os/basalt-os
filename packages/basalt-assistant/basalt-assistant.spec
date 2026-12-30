@@ -158,6 +158,7 @@ install -dm 0700 %{buildroot}%{_sharedstatedir}/basalt-assistant/proposals
 install -dm 0700 %{buildroot}%{_localstatedir}/log/basalt-assistant
 install -dm 0700 %{buildroot}%{_localstatedir}/cache/basalt-assistant
 install -dm 2750 %{buildroot}%{_sharedstatedir}/basalt-assistant-reports
+install -dm 0755 %{buildroot}%{_sharedstatedir}/basalt-assistant-published
 install -Dpm 0644 selinux/%{modulename}.pp.bz2 %{buildroot}%{_datadir}/selinux/packages/%{selinuxtype}/%{modulename}.pp.bz2
 install -Dpm 0644 selinux/%{modulename}.if %{buildroot}%{_datadir}/selinux/devel/include/distributed/%{modulename}.if
 install -d licenses && install -pm 0644 LICENSE third_party/tui-kit.LICENSE internal/drivers/nvidia-gpus.LICENSE licenses/
@@ -215,6 +216,15 @@ fi
 if [ -d /run/systemd/system ] && ! systemd-detect-virt -q --chroot 2>/dev/null; then
     %{_bindir}/basalt snapshots keep-migrate >/dev/null 2>&1 || :
 fi
+# The outcome of the last check for updates, published for readers without
+# access to the assistant's state (an upgrade from a version that did not
+# publish it: readers get it now, not at the next check). The module and
+# its file contexts are loaded by now (%%post selinux), so the directory
+# and the file get their type.
+if [ -e %{_sharedstatedir}/basalt-assistant/updates.json ]; then
+    %{_bindir}/basalt updates publish >/dev/null 2>&1 || :
+fi
+restorecon -R %{_sharedstatedir}/basalt-assistant-published >/dev/null 2>&1 || :
 
 %files -f %{name}.lang
 %license licenses/LICENSE licenses/tui-kit.LICENSE licenses/nvidia-gpus.LICENSE licenses/NVIDIA-Driver-License-Agreement.txt
@@ -252,6 +262,8 @@ fi
 %dir %attr(0700,root,root) %{_localstatedir}/log/basalt-assistant
 %dir %attr(0700,root,root) %{_localstatedir}/cache/basalt-assistant
 %dir %attr(2750,root,wheel) %{_sharedstatedir}/basalt-assistant-reports
+%dir %attr(0755,root,root) %{_sharedstatedir}/basalt-assistant-published
+%ghost %attr(0644,root,root) %{_sharedstatedir}/basalt-assistant-published/update-check.json
 
 %files selinux
 %{_datadir}/selinux/packages/%{selinuxtype}/%{modulename}.pp.bz2

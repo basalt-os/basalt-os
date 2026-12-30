@@ -9,3 +9,6 @@ h /var/log/basalt-assistant/audit.jsonl - - - - +a
 # report): readable by the group wheel without root. The setgid bit gives
 # new files the group wheel, so the daemon needs no CAP_CHOWN.
 d /var/lib/basalt-assistant-reports 2750 root wheel -
+# Published, non-sensitive state (the outcome of the last check for
+# updates) for readers without access to the assistant's state.
+d /var/lib/basalt-assistant-published 0755 root root -

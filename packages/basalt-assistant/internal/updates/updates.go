@@ -148,6 +148,10 @@ type Sys struct {
 	AuditPath string
 	Store     proposal.Store
 	CachePath string // the Cache
+	// PublishPath: where the check's outcome is published for readers
+	// without access to the assistant's state (DefaultPublishPath on the
+	// system; "" publishes nothing, as in tests).
+	PublishPath string
 	BootID    func() string
 	AppsDir   string // desktop entries (apps group)
 	BootTime  func() time.Time
@@ -617,7 +621,14 @@ func writeCache(s Sys, update func(Cache) Cache) error {
 		_ = os.Remove(name)
 		return err
 	}
-	return os.Rename(name, s.CachePath)
+	if err := os.Rename(name, s.CachePath); err != nil {
+		return err
+	}
+	// The published outcome follows the report; a failure there leaves
+	// the report itself written (a reader then sees an older outcome or
+	// none, never a wrong "checked").
+	_ = Publish(s.PublishPath, c)
+	return nil
 }
 
 // WriteCheck records a check's outcome (or its "running" state) without
