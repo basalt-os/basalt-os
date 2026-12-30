@@ -1,6 +1,7 @@
 package steps
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -516,6 +517,65 @@ func TestRelabelScopeAdoptedHome(t *testing.T) {
 	}
 	mustFind(t, list, "chroot /mnt/sysroot restorecon -R -F /home/edimar-basalt")
 	mustFind(t, list, "chroot /mnt/sysroot restorecon -F /home")
+}
+
+// A kept /home is labeled by the installed system, once, in the
+// background: the installation writes the request into the new system
+// before its relabel (which then labels the request file itself), never on
+// the kept /home, and passes the safety check. Installations that create
+// /home write no request.
+func TestKeptHomeAsksForTheBackgroundRelabel(t *testing.T) {
+	f := facts("kvm", true)
+	f.Disks = append(f.Disks, homeDisk())
+	p := basePlan("/dev/vda")
+	p.Encryption.Enabled, p.Encryption.Scope = plan.Bool(false), ""
+	p.Home.Existing = &plan.ExistingHome{Device: "/dev/sda1", Passphrase: "home passphrase 1"}
+	p.Accounts.User = &plan.User{Name: "edimar", Password: "pw-1234567", HomeDir: "/home/edimar-basalt"}
+	p.Layout.Subvolumes = nil
+	p.ApplyDefaults()
+	r, list := generate(t, p, f)
+	want := "/mnt/sysroot" + HomeRelabelPending
+	pending, setfiles := -1, -1
+	for i, s := range list {
+		if s.Write != nil && s.Write.Path == want {
+			pending = i
+			if !strings.HasPrefix(s.Write.Content, "installer: kept /home /dev/sda1") || s.Write.Mode != 0o644 {
+				t.Errorf("request file: %q mode %o", s.Write.Content, s.Write.Mode)
+			}
+		}
+		if len(s.Argv) > 2 && s.Argv[2] == "setfiles" {
+			setfiles = i
+		}
+	}
+	if pending < 0 {
+		t.Fatal("no request for the background relabel of the kept /home")
+	}
+	if setfiles < pending {
+		t.Errorf("the request (step %d) is written after the relabel (step %d): it would stay unlabeled", pending, setfiles)
+	}
+	if !strings.HasPrefix(HomeRelabelPending, "/var/lib/") {
+		t.Errorf("the request lives in %s, not in the system's state", HomeRelabelPending)
+	}
+	if err := CheckSafety(r, list); err != nil {
+		t.Fatal(err)
+	}
+	install, _ := Packages(r)
+	if !slices.Contains(install, "basalt-release-server") {
+		t.Error("basalt-release-server (the unit that labels /home) is not installed")
+	}
+
+	for _, scope := range []string{"system", "home"} {
+		p := basePlan("/dev/vda")
+		p.Encryption.Scope = scope
+		p.Layout.Subvolumes = nil
+		p.ApplyDefaults()
+		_, list := generate(t, p, facts("kvm", true))
+		for _, s := range list {
+			if s.Write != nil && strings.HasSuffix(s.Write.Path, HomeRelabelPending) {
+				t.Errorf("scope %s: a new /home asks for a relabel", scope)
+			}
+		}
+	}
 }
 
 // A /home encrypted by this installation is new: relabeled and scanned.

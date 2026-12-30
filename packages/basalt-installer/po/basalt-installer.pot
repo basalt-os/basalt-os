@@ -923,7 +923,7 @@ msgid "Which partition holds the existing /home?"
 msgstr ""
 
 #: internal/tui/storage.go:216
-msgid "It is never formatted: it is opened, mounted on /home and set up to open at boot. Only the new user's directory is created on it."
+msgid "It is never formatted: it is opened, mounted on /home and set up to open at boot. Only the new user's directory is created on it; from the first start, its files get the SELinux labels of this system in the background."
 msgstr ""
 
 #: internal/tui/storage.go:225
@@ -964,7 +964,7 @@ msgid "Home directory"
 msgstr ""
 
 #: internal/tui/storage.go:243
-msgid "A directory of its own keeps Basalt OS settings apart from the other system's. Nothing in the other directories is changed."
+msgid "A directory of its own keeps Basalt OS settings apart from the other system's. The files in the other directories keep their contents, owners and permissions."
 msgstr ""
 
 #: internal/tui/storage.go:244

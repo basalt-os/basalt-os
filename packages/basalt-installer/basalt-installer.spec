@@ -3,7 +3,7 @@
 # and a graphical frontend (Quickshell) in the -gui subpackage.
 
 Name:           basalt-installer
-Version:        0.2.8
+Version:        0.2.9
 Release:        1%{?dist}
 Summary:        Basalt OS installer: plan engine, text and graphical frontends
 
@@ -113,6 +113,15 @@ done
 %{_datadir}/basalt-installer/gui/
 
 %changelog
+* Tue Dec 29 2026 Basalt OS project <noreply@basalt-os.org> - 0.2.9-1
+- A kept /home gets the SELinux labels the policy assigns: the
+  installation writes /var/lib/basalt-release/home-relabel/pending into
+  the new system, and basalt-home-relabel.service (basalt-release-server
+  44-16) labels every file under /home once, in the background from the
+  first boot. The installation itself still never walks the kept /home,
+  so it takes no longer; contents, owners and modes are not changed. Both
+  installers say so on the /home pages.
+
 * Tue Dec 29 2026 Basalt OS project <noreply@basalt-os.org> - 0.2.8-1
 - The SSH server follows the edition: a desktop install leaves sshd off
   (disabled again after openssh-server's preset enabled it) and writes a

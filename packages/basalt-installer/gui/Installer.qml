@@ -449,7 +449,7 @@ Item {
                     Choice { width: pageCol.width; title: qsTr("A new /home on this disk"); checked: root.plan && !(root.plan.home && root.plan.home.existing)
                         onPicked: root.edit(p => { p.home = {}; root.fixSubvols(p); }) }
                     Choice { width: pageCol.width; title: qsTr("An existing /home partition: keep its files")
-                        detail: qsTr("It is never formatted: it is opened, mounted on /home and set up to open at boot")
+                        detail: qsTr("It is never formatted: it is opened, mounted on /home and set up to open at boot; from the first start, its files get the SELinux labels of this system in the background")
                         checked: root.plan && !!(root.plan.home && root.plan.home.existing)
                         onPicked: { root.loadHomeCands(); root.edit(p => { p.home = { existing: { device: "", tpm2: false } }; if (p.encryption.scope === "home") p.encryption.scope = "system"; root.fixSubvols(p); }); } }
                     Repeater {
@@ -483,7 +483,7 @@ Item {
                     }
                     Field { width: parent.width; label: qsTr("Home directory of the new user")
                         visible: root.plan && root.plan.home && root.plan.home.existing && root.plan.accounts.user
-                        help: qsTr("A directory of its own keeps Basalt OS settings apart from the other system's. Nothing in the other directories is changed.")
+                        help: qsTr("A directory of its own keeps Basalt OS settings apart from the other system's. The files in the other directories keep their contents, owners and permissions.")
                         text: root.plan && root.plan.accounts.user ? (root.plan.accounts.user.home_dir || "") : ""
                         onTextChanged: if (root.plan && root.plan.accounts.user && text !== (root.plan.accounts.user.home_dir || "")) root.edit(p => { p.accounts.user.home_dir = text; }) }
                     Check { width: pageCol.width; visible: root.plan && root.plan.home && root.plan.home.existing && root.facts && root.facts.tpm2
