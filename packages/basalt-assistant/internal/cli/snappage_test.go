@@ -123,6 +123,9 @@ func snapApp(t *testing.T, argv []string, f *btrfsFake, n int) (*app, *bytes.Buf
 	env.R, env.Policy, env.Isolate = f, selinux.NewPolicy(f), nil
 	env.SnapshotDir = sd
 	env.CanList = nil
+	// The host's own snapper configuration and published snapshot list
+	// are never part of a test.
+	env.SnapperConfig, env.SnapshotIndexPath = filepath.Join(d, "snapper-root"), filepath.Join(d, "snapshots.json")
 	env.HistoryPath = filepath.Join(d, "history.jsonl")
 	out := &bytes.Buffer{}
 	a := &app{o: o, cfg: cfg, env: env, layer: layer, store: proposal.Store{Dir: filepath.Join(d, "proposals")},
