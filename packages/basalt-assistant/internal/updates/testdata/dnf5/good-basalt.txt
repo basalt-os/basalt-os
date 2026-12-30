@@ -1,0 +1,5 @@
+Updating and loading repositories:
+ Basalt OS 44 - x86_64                  100% | 548.6 KiB/s |   2.2 KiB |  00m00s
+Repositories loaded.
+Metadata cache created.
+exit=0

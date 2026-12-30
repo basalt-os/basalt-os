@@ -1,0 +1,6 @@
+Updating and loading repositories:
+ Basalt OS 44 - x86_64                  100% | 731.4 KiB/s |   2.2 KiB |  00m00s
+ Basalt OS 44 - x86_64                  100% | 731.4 KiB/s |   2.2 KiB |  00m00s
+>>> repomd.xml GPG signature verification error: Signing key not found
+Failed to download metadata (baseurl: "http://127.0.0.1:8088/") for repository "basalt": repomd.xml GPG signature verification error: Signing key not found
+exit=1

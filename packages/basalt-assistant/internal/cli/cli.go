@@ -310,6 +310,11 @@ func Main(argv []string, version string) int {
 		if errors.Is(err, errNotSent) {
 			return 1 // the reason was already shown
 		}
+		var ee exitError
+		if errors.As(err, &ee) {
+			fmt.Fprintln(os.Stderr, "basalt:", err)
+			return ee.code
+		}
 		if errors.Is(err, apply.ErrCancelled) {
 			fmt.Fprintln(os.Stderr, err)
 			return 1

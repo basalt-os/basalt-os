@@ -1,0 +1,9 @@
+Updating and loading repositories:
+ Lab http404                            100% |  30.3 KiB/s | 124.0   B |  00m00s
+>>> Status code: 404 for http://127.0.0.1:8404/repodata/repomd.xml (IP: 127.0.0.1) - http://127.0.0.1:8404/repodata/repomd.xml
+>>> Status code: 404 for http://127.0.0.1:8404/repodata/repomd.xml (IP: 127.0.0.1) - http://127.0.0.1:8404/repodata/repomd.xml
+>>> Status code: 404 for http://127.0.0.1:8404/repodata/repomd.xml (IP: 127.0.0.1) - http://127.0.0.1:8404/repodata/repomd.xml
+>>> Status code: 404 for http://127.0.0.1:8404/repodata/repomd.xml (IP: 127.0.0.1) - http://127.0.0.1:8404/repodata/repomd.xml
+>>> Usable URL not found
+Failed to download metadata (baseurl: "http://127.0.0.1:8404/") for repository "http404": Usable URL not found
+exit=1

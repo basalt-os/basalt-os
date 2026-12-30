@@ -134,19 +134,24 @@ func (e Exec) Run(ctx context.Context, cmd Command) Result {
 	return run(ctx, cmd.Argv, "", true)
 }
 
+// lookup finds a program in PATH, then in the system directories.
+func lookup(name string) (string, error) {
+	bin, err := exec.LookPath(name)
+	if err != nil {
+		for _, dir := range []string{"/usr/sbin", "/usr/bin", "/sbin", "/bin"} {
+			if st, e := os.Stat(dir + "/" + name); e == nil && !st.IsDir() {
+				return dir + "/" + name, nil
+			}
+		}
+	}
+	return bin, err
+}
+
 func run(ctx context.Context, argv []string, input string, mutation bool) Result {
 	if len(argv) == 0 {
 		return Result{Err: errors.New("empty command")}
 	}
-	bin, err := exec.LookPath(argv[0])
-	if err != nil {
-		for _, dir := range []string{"/usr/sbin", "/usr/bin", "/sbin", "/bin"} {
-			if st, e := os.Stat(dir + "/" + argv[0]); e == nil && !st.IsDir() {
-				bin, err = dir+"/"+argv[0], nil
-				break
-			}
-		}
-	}
+	bin, err := lookup(argv[0])
 	if err != nil {
 		return Result{Code: 127, Err: ErrNotFound}
 	}

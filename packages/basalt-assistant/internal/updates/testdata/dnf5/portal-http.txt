@@ -1,0 +1,5 @@
+Updating and loading repositories:
+ Lab portal-http                        100% |  86.9 KiB/s |  89.0   B |  00m00s
+>>> Parsing unsuccessful: Element <repomd> was not found - Bad repomd file
+Failed to download metadata (baseurl: "http://127.0.0.1:8200/") for repository "portal-http": Parsing unsuccessful: Element <repomd> was not found - Bad repomd file
+exit=1

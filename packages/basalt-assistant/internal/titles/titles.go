@@ -37,6 +37,13 @@ var forms = []string{
 	i18n.M("Applying \"%s\" did not finish"),
 	i18n.M("Applying a change you confirmed did not finish"),
 	i18n.M("Applying the change %s did not finish"),
+	// A check for updates that could not check some repositories
+	// (internal/report FromUpdatesCheck).
+	i18n.M("Updates from %s could not be checked: the signature of its package list expired"),
+	i18n.M("Updates from %s could not be checked: this computer's clock looks wrong"),
+	i18n.M("Updates from %s could not be checked: its package list does not match its signing key"),
+	i18n.M("Updates from %s could not be checked: it has not been reachable for %d days"),
+	i18n.M("Updates from %s could not be checked"),
 	// Updates and drivers (internal/updates, internal/drivers).
 	i18n.M("install %d updates (%s to download)"),
 	i18n.M("install %d security updates (%s to download)"),
@@ -109,6 +116,8 @@ var forms = []string{
 // values are phrases that appear only as a value inside a title: the
 // causes of internal/report and the update counts of the actions.
 var values = []string{
+	// The update check's "every repository" (internal/report).
+	i18n.M("the software sources"),
 	i18n.M("configuration error"),
 	i18n.M("blocked by SELinux"),
 	i18n.M("port already in use"),
@@ -266,6 +275,30 @@ var sentences = []string{
 	i18n.M("The log says: %s."),
 	i18n.M("The change itself (%s) still waits for you: open it to try again, or dismiss it."),
 	i18n.M("Nothing will be changed by this report."),
+	// A check for updates that could not check some repositories
+	// (internal/report FromUpdatesCheck).
+	i18n.M("The last check for updates, on %s, could not check %s, so this computer may not be up to date."),
+	i18n.M("The signature of the package list of %s expired on %s, and this computer's clock, which no time service keeps, may be ahead: it says %s."),
+	i18n.M("The signature of the package list of %s expired on %s and this computer's clock is kept by a time service, so the repository has not been signed again yet: its updates are not used until it is."),
+	i18n.M("The package list of %s was signed on %s, later than the date on this computer (%s): the clock of this computer is probably behind."),
+	i18n.M("The secure connection to %s failed because its certificate is not valid yet at the date on this computer (%s): the clock is probably behind."),
+	i18n.M("The secure connection to %s failed because its certificate looks expired at the date on this computer (%s): the clock is probably ahead."),
+	i18n.M("The secure connection to %s failed on its certificate's dates."),
+	i18n.M("The package list of %s does not match the signing key this computer trusts for it, so it was not used."),
+	i18n.M("This can be a damaged download or a mirror that serves other content; if it keeps happening, someone may have changed the list on its way, and no update from it is installed while it does not match."),
+	i18n.M("The repository %s could not be reached for %d days."),
+	i18n.M("For %s, dnf said: %s."),
+	i18n.M("The repository %s last worked on %s."),
+	i18n.M("The repository %s has not worked on this computer yet."),
+	i18n.M("Check the date and time (Settings, Date and time), then check for updates again."),
+	i18n.M("Check for updates again later (Settings, Updates and channels)."),
+	i18n.M("If it keeps failing, look for news at https://basalt-os.org."),
+	i18n.M("Updates from the other repositories still arrive."),
+	i18n.M("The signature of the package list of %s expired on %s, so the repository has not been signed again yet and its updates are not used until it is."),
+	i18n.M("This computer's clock is not kept by a time service yet: if its date is wrong, correct it first."),
+	i18n.M("The repository %s has not answered in time for %d days."),
+	i18n.M("The repository %s has not answered with its package list for %d days: a server error, a network sign-in page or a certificate for another name answered instead."),
+	i18n.M("The repository definitions on this computer could not be read for %d days."),
 }
 
 // A verb of a form: %s, %d, %.0f and the like; %% is a percent sign.

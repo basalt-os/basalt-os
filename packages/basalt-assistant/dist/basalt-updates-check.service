@@ -10,6 +10,12 @@ Wants=network-online.target
 # 50-basalt-assistant.rules). SELinux: basalt_apply_t.
 Type=oneshot
 ExecStart=/usr/libexec/basalt-assistant/basalt-apply-exec check
-TimeoutStartSec=10min
+# 75: the repositories could not be reached for a short while (no
+# connection). The report says it; it is not a failure of the unit, so
+# nothing reports it. Any other repository that could not be checked
+# fails the unit, and the assistant's daemon reports why from the check's
+# own outcome. basalt-updates-check.timer starts it once a day.
+TimeoutStartSec=15min
+SuccessExitStatus=75
 StandardOutput=journal
 StandardError=journal

@@ -1,0 +1,9 @@
+Updating and loading repositories:
+ Basalt OS tools $releasever - x86_64   ???% |   0.0   B/s |   0.0   B |  00m00s
+>>> Curl error (60): SSL peer certificate or SSH remote key was not OK for https://obpkg.org/basalt-tools/$releasever/x86_64/repodata/repomd.xml [SSL certificate OpenSSL verify result: certificate is not yet valid (9)] - https://obpkg.org/basalt-tools/$releasever/x86_64/repodata/repomd.xml
+>>> Curl error (60): SSL peer certificate or SSH remote key was not OK for https://obpkg.org/basalt-tools/$releasever/x86_64/repodata/repomd.xml [SSL certificate OpenSSL verify result: certificate is not yet valid (9)] - https://obpkg.org/basalt-tools/$releasever/x86_64/repodata/repomd.xml
+>>> Curl error (60): SSL peer certificate or SSH remote key was not OK for https://obpkg.org/basalt-tools/$releasever/x86_64/repodata/repomd.xml [SSL certificate OpenSSL verify result: certificate is not yet valid (9)] - https://obpkg.org/basalt-tools/$releasever/x86_64/repodata/repomd.xml
+>>> Curl error (60): SSL peer certificate or SSH remote key was not OK for https://obpkg.org/basalt-tools/$releasever/x86_64/repodata/repomd.xml [SSL certificate OpenSSL verify result: certificate is not yet valid (9)] - https://obpkg.org/basalt-tools/$releasever/x86_64/repodata/repomd.xml
+>>> Usable URL not found
+Failed to download metadata (baseurl: "https://obpkg.org/basalt-tools/$releasever/x86_64/") for repository "basalt-tools": Usable URL not found
+exit=1

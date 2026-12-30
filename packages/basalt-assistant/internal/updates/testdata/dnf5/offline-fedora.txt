@@ -1,0 +1,18 @@
+Updating and loading repositories:
+ Fedora 44 - x86_64                     ???% |   0.0   B/s |   0.0   B |  00m00s
+>>> Curl error (6): Could not resolve hostname for https://mirrors.fedoraproject.org/metalink?repo=fedora-44&arch=x86_64 [Could not resolve host: mirrors.fedoraproject.org] - https://mirrors.fedoraproject.org/metalink?repo=fedora-44&arch=x86_64
+>>> Curl error (6): Could not resolve hostname for https://mirrors.fedoraproject.org/metalink?repo=fedora-44&arch=x86_64 [Could not resolve host: mirrors.fedoraproject.org] - https://mirrors.fedoraproject.org/metalink?repo=fedora-44&arch=x86_64
+>>> Curl error (6): Could not resolve hostname for https://mirrors.fedoraproject.org/metalink?repo=fedora-44&arch=x86_64 [Could not resolve host: mirrors.fedoraproject.org] - https://mirrors.fedoraproject.org/metalink?repo=fedora-44&arch=x86_64
+>>> Curl error (6): Could not resolve hostname for https://mirrors.fedoraproject.org/metalink?repo=fedora-44&arch=x86_64 [Could not resolve host: mirrors.fedoraproject.org] - https://mirrors.fedoraproject.org/metalink?repo=fedora-44&arch=x86_64
+>>> Curl error (6): Could not resolve hostname for https://mirrors.fedoraproject.org/metalink?repo=fedora-44&arch=x86_64 [Could not resolve host: mirrors.fedoraproject.org] - https://mirrors.fedoraproject.org/metalink?repo=fedora-44&arch=x86_64
+>>> Curl error (6): Could not resolve hostname for https://mirrors.fedoraproject.org/metalink?repo=fedora-44&arch=x86_64 [Could not resolve host: mirrors.fedoraproject.org] - https://mirrors.fedoraproject.org/metalink?repo=fedora-44&arch=x86_64
+>>> Curl error (6): Could not resolve hostname for https://mirrors.fedoraproject.org/metalink?repo=fedora-44&arch=x86_64 [Could not resolve host: mirrors.fedoraproject.org] - https://mirrors.fedoraproject.org/metalink?repo=fedora-44&arch=x86_64
+>>> Curl error (6): Could not resolve hostname for https://mirrors.fedoraproject.org/metalink?repo=fedora-44&arch=x86_64 [Could not resolve host: mirrors.fedoraproject.org] - https://mirrors.fedoraproject.org/metalink?repo=fedora-44&arch=x86_64
+>>> Curl error (6): Could not resolve hostname for https://mirrors.fedoraproject.org/metalink?repo=fedora-44&arch=x86_64 [Could not resolve host: mirrors.fedoraproject.org] - https://mirrors.fedoraproject.org/metalink?repo=fedora-44&arch=x86_64
+>>> Curl error (6): Could not resolve hostname for https://mirrors.fedoraproject.org/metalink?repo=fedora-44&arch=x86_64 [Could not resolve host: mirrors.fedoraproject.org] - https://mirrors.fedoraproject.org/metalink?repo=fedora-44&arch=x86_64
+>>> Curl error (6): Could not resolve hostname for https://mirrors.fedoraproject.org/metalink?repo=fedora-44&arch=x86_64 [Could not resolve host: mirrors.fedoraproject.org] - https://mirrors.fedoraproject.org/metalink?repo=fedora-44&arch=x86_64
+>>> Curl error (6): Could not resolve hostname for https://mirrors.fedoraproject.org/metalink?repo=fedora-44&arch=x86_64 [Could not resolve host: mirrors.fedoraproject.org] - https://mirrors.fedoraproject.org/metalink?repo=fedora-44&arch=x86_64
+>>> Download failed: Curl error (6): Could not resolve hostname for https://mirrors.fedoraproject.org/metalink?repo=fedora-44&arch=x86_64 [Could not resolve host: mirrors.fedoraproject.org],Cannot prepare internal mirrorlist: Parse error at line: 1 (Document is empty
+)
+Failed to download metadata (metalink: "https://mirrors.fedoraproject.org/metalink?repo=fedora-44&arch=x86_64") for repository "fedora": Download failed: Curl error (6): Could not resolve hostname for https://mirrors.fedoraproject.org/metalink?repo=fedora-44&arch=x86_64 [Could not resolve host: mirrors.fedoraproject.org]
+exit=1

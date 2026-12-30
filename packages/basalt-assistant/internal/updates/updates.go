@@ -10,12 +10,14 @@ package updates
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/action"
@@ -114,6 +116,9 @@ type Report struct {
 	Core            []string `json:"core,omitempty"`
 	// Scheduled: an update prepared to install at the next start.
 	Scheduled string `json:"scheduled,omitempty"`
+	// Check: how the last check went, per repository (check.go). An
+	// empty list of updates is "up to date" only when Check.State is ok.
+	Check *CheckState `json:"check,omitempty"`
 }
 
 // Cache is what the last check found, kept by root in the assistant's
@@ -129,6 +134,9 @@ type Cache struct {
 	// The restart state when it was written, valid for that boot only.
 	BootID  string   `json:"boot_id"`
 	Restart []string `json:"restart,omitempty"`
+	// Check: the last check's outcome per repository (only the check
+	// writes it; every other refresh keeps it).
+	Check *CheckState `json:"check,omitempty"`
 }
 
 // Sys is what the report reads; tests feed fixtures.
@@ -547,10 +555,19 @@ func ReadCache(s Sys) Cache {
 // the Cache. Root only: the check, an apply and the start after an
 // offline update call it, never the desktop.
 func Refresh(ctx context.Context, s Sys, checked time.Time) Cache {
+	return RefreshChecked(ctx, s, checked, nil)
+}
+
+// RefreshChecked is Refresh that also records the check's outcome per
+// repository (nil keeps the one recorded).
+func RefreshChecked(ctx context.Context, s Sys, checked time.Time, chk *CheckState) Cache {
 	old := ReadCache(s)
 	us, errs := Query(ctx, s, true)
 	c := Cache{Checked: old.Checked, Updates: us, Errors: errs, Kernel: strings.TrimSpace(s.R.Read(ctx, "uname", "-r").Out),
-		Restart: restartReasons(ctx, s)}
+		Restart: restartReasons(ctx, s), Check: old.Check}
+	if chk != nil {
+		c.Check = chk
+	}
 	if !checked.IsZero() {
 		c.Checked = checked.UTC().Format(time.RFC3339)
 	}
@@ -560,12 +577,90 @@ func Refresh(ctx context.Context, s Sys, checked time.Time) Cache {
 	if c.Updates == nil {
 		c.Updates = []Update{}
 	}
+	_ = writeCache(s, func(Cache) Cache { return c })
+	return c
+}
+
+// writeCache rewrites the Cache under its lock: update gets what is on
+// disk now and returns what to write. The file is written to a temporary
+// file of its own and renamed over the old one, so two writers (the unit
+// and an administrator's `sudo basalt updates check`, an apply) never
+// share a temporary file and a reader never sees half a file.
+func writeCache(s Sys, update func(Cache) Cache) error {
+	dir := filepath.Dir(s.CachePath)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	lf, err := os.OpenFile(s.CachePath+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	defer lf.Close()
+	if err := syscall.Flock(int(lf.Fd()), syscall.LOCK_EX); err != nil {
+		return err
+	}
+	defer syscall.Flock(int(lf.Fd()), syscall.LOCK_UN) //nolint:errcheck
+	c := update(ReadCache(s))
 	b, _ := json.MarshalIndent(c, "", " ")
-	if err := os.MkdirAll(filepath.Dir(s.CachePath), 0o700); err == nil {
-		tmp := s.CachePath + ".tmp"
-		if os.WriteFile(tmp, b, 0o600) == nil {
-			_ = os.Rename(tmp, s.CachePath)
+	tmp, err := os.CreateTemp(dir, ".updates-*.tmp")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	_, werr := tmp.Write(b)
+	cerr := tmp.Close()
+	if werr != nil || cerr != nil {
+		_ = os.Remove(name)
+		return errors.Join(werr, cerr)
+	}
+	if err := os.Chmod(name, 0o600); err != nil {
+		_ = os.Remove(name)
+		return err
+	}
+	return os.Rename(name, s.CachePath)
+}
+
+// WriteCheck records a check's outcome (or its "running" state) without
+// touching the rest of the Cache.
+func WriteCheck(s Sys, chk CheckState) error {
+	return writeCache(s, func(c Cache) Cache {
+		c.Check = &chk
+		if c.Updates == nil {
+			c.Updates = []Update{}
 		}
+		return c
+	})
+}
+
+// LockCheck takes the lock that lets one check run at a time; it fails at
+// once when another check holds it.
+func LockCheck(s Sys) (unlock func(), err error) {
+	if err := os.MkdirAll(filepath.Dir(s.CachePath), 0o700); err != nil {
+		return nil, err
+	}
+	lf, err := os.OpenFile(s.CachePath+".check.lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(lf.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		lf.Close()
+		return nil, errors.New("another check for updates is running")
+	}
+	return func() { _ = syscall.Flock(int(lf.Fd()), syscall.LOCK_UN); lf.Close() }, nil
+}
+
+// effectiveCheck is the check as the report shows it: a "running" check
+// that has not written its outcome for longer than RunningStale did not
+// finish.
+func effectiveCheck(c *CheckState, now time.Time) *CheckState {
+	if c == nil || c.State != CheckRunning {
+		return c
+	}
+	t, err := time.Parse(time.RFC3339, c.At)
+	if err != nil || now.Sub(t) > RunningStale {
+		x := *c
+		x.State, x.Notice = CheckIncomplete, false
+		return &x
 	}
 	return c
 }
@@ -577,7 +672,7 @@ func Build(ctx context.Context, s Sys) Report {
 	r := Progress(ctx, s)
 	r.CacheOnly = true
 	r.AutoNote = "automatic security updates come with the approval gate's schedules (docs/gate.md); until then they are installed from here"
-	r.Updates, r.Errors, r.Kernel = c.Updates, c.Errors, c.Kernel
+	r.Updates, r.Errors, r.Kernel, r.Check = c.Updates, c.Errors, c.Kernel, effectiveCheck(c.Check, time.Now())
 	if r.Updates == nil {
 		r.Updates = []Update{}
 	}
