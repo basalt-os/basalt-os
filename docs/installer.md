@@ -600,7 +600,11 @@ the files in `packages/basalt-installer/live/desktop/`.
   basalt-testing and the live and installed systems have it on.
 - "Install Basalt OS" is the first icon of the live user's dock (the dock
   settings written for the live user, ahead of the dock's defaults), as
-  well as an app in the launcher.
+  well as an app in the launcher. Its window is its own icon's in the
+  dock: the entry sets `QS_APP_ID=basalt-installer` (the window's app id
+  from Quickshell 0.3 on), and with Quickshell 0.2.1, whose windows all
+  say `org.quickshell` like Settings', the shell's dock goes
+  by the unit and program of the window's process.
 
 ## Building
 
