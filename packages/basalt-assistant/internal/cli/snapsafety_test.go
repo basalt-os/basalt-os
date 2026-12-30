@@ -153,6 +153,30 @@ func TestGuard(t *testing.T) {
 	}
 }
 
+// TestGuardAcrossASecond is TestGuard's first step with a clock that
+// moves one second between the two apps (at midnight UTC, as in a CI run
+// that once failed with "snapshot 4 is no longer the snapshot this request
+// named"): the identity a request names is taken from one app and checked
+// by the next, and the fake snapshots must be the same snapshots in both.
+// With dates taken from the clock on every call it failed every time.
+func TestGuardAcrossASecond(t *testing.T) {
+	withSnapSystem(t)
+	clock := time.Date(2026, 12, 30, 23, 59, 58, 900_000_000, time.UTC).Add(48 * time.Hour)
+	old := snapNow
+	snapNow = func() time.Time { clock = clock.Add(time.Second); return clock }
+	defer func() { snapNow = old }()
+	f := &btrfsFake{running: "309", deflt: "309", uuid: map[string]string{"4": "11111111-2222-3333-4444-555555555555"}}
+	a, _, _ := snapApp(t, []string{"snapshots", "guard"}, f, 9)
+	id, err := a.identity(context.Background(), 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _, _ := snapApp(t, []string{"snapshots", "guard", "--idle", "--until", "9999999999", "--id", id}, f, 9)
+	if err := b.dispatch(context.Background()); err != nil {
+		t.Errorf("the same snapshot, one second later: %v", err)
+	}
+}
+
 // Layouts a rollback cannot work on, and a read-only start from the boot
 // menu: the page says so, and changes are refused.
 func TestUnsupportedAndReadOnly(t *testing.T) {

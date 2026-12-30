@@ -81,6 +81,7 @@ func TestReadHelperCommandsRunNoRPMOrDNF(t *testing.T) {
 		env.Glob = func(string) []string { return nil }
 		env.SnapshotDir = filepath.Join(d, "snap")
 		env.HistoryPath = filepath.Join(d, "history.jsonl")
+		env.SnapperConfig, env.SnapshotIndexPath = filepath.Join(d, "snapper-root"), filepath.Join(d, "snapshots.json")
 		a := &app{o: o, cfg: cfg, env: env, layer: layer, store: proposal.Store{Dir: filepath.Join(d, "proposals")},
 			audit: audit.New(cfg.AuditPath, "basalt"), out: &bytes.Buffer{}}
 		_ = a.dispatch(context.Background())
@@ -123,6 +124,8 @@ func TestDesktopDriverRequests(t *testing.T) {
 		env := diag.Real(false, layer)
 		g := &guard{}
 		env.R, env.Policy, env.Isolate = g, selinux.NewPolicy(g), nil
+		env.SnapperConfig, env.SnapshotIndexPath = filepath.Join(d, "snapper-root"), filepath.Join(d, "snapshots.json")
+		env.HistoryPath = filepath.Join(d, "history.jsonl")
 		var out bytes.Buffer
 		al := audit.New(cfg.AuditPath, "basalt")
 		al.Journal = false

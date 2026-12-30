@@ -323,6 +323,9 @@ func FromUnit(source string, r *diag.UnitReport) *proposal.Proposal {
 
 // SELinuxFacts are the facts of one denial group.
 func SELinuxFacts(it diag.SELinuxItem) *explain.Facts {
+	if it.Container != nil {
+		return ContainerFacts(*it.Container)
+	}
 	a := it.Fix.Group.AVC
 	f := explain.New("selinux", it.Decision.Answer.Top, a.SType())
 	avcFacts(f, it.Fix)
@@ -339,6 +342,9 @@ func SELinuxFacts(it diag.SELinuxItem) *explain.Facts {
 
 // FromSELinux builds a proposal from one denial group.
 func FromSELinux(source string, it diag.SELinuxItem) *proposal.Proposal {
+	if it.Container != nil {
+		return FromContainer(source, *it.Container)
+	}
 	a := it.Fix.Group.AVC
 	p := base(source, "selinux", a.SType()+" -> "+a.TType(), "avc:"+a.Key())
 	p.Facts = SELinuxFacts(it)

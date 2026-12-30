@@ -33,6 +33,13 @@ type Shown struct {
 
 // Localized is the view of p for a reader of tr's language.
 func Localized(tr i18n.Tr, p *proposal.Proposal) Shown {
+	if p.PersonOnly != nil && len(p.PersonOnly.Objects) > 0 {
+		// The object identities only count repeats; the examples stay
+		// (show --json is the person's view, as root).
+		q := *p
+		q.PersonOnly = &proposal.PersonOnly{Examples: p.PersonOnly.Examples}
+		p = &q
+	}
 	s := Shown{Proposal: p}
 	if tr.English() {
 		return s
@@ -86,7 +93,9 @@ func PendingJSON(tr i18n.Tr, ps []*proposal.Proposal) ([]byte, error) {
 	out := make([]Shown, len(ps))
 	var secrets []string
 	for i, p := range ps {
-		out[i] = Localized(tr, p)
+		// The published list carries no names of the person's files:
+		// the desktop shows them from `basalt show`, as root.
+		out[i] = Localized(tr, p.ForAgents())
 		secrets = append(secrets, proposalSecrets(p)...)
 	}
 	var b bytes.Buffer

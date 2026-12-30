@@ -328,6 +328,9 @@ func denialWhy(f *Facts, p phraser) string {
 // --- SELinux ---------------------------------------------------------------------
 
 func selinuxText(f *Facts, p phraser) Text {
+	if f.Cause == "container" {
+		return containerText(f, p)
+	}
 	d, obj := f.V("domain"), object(f, p)
 	var t Text
 	switch f.Cause {
@@ -378,6 +381,40 @@ func selinuxText(f *Facts, p phraser) Text {
 	if f.Review && f.Cause != "suspicious" && f.Cause != "unknown" && t.Next == "" {
 		t.Next = p.tr.T("The assistant is not confident enough to propose a change, so it needs a person to review it.")
 	}
+	return t
+}
+
+// containerText is the one report for denials of a container on files,
+// folders or devices of this computer (a bind mount without the relabel
+// option). It names no file: the person sees example names apart.
+func containerText(f *Facts, p phraser) Text {
+	var t Text
+	t.Headline = p.pick(i18n.M("A container was given a folder or device of this computer without permission to use it, and SELinux kept it out. Your files stay protected and nothing was changed."),
+		"SELinux kept a container out of a folder or device of this computer that it was given without permission to use it; the files stay protected.")
+	if f.V("permissive") == "yes" {
+		t.Headline = p.tr.T("A container used a folder or device of this computer without permission. SELinux is in permissive mode, so it only noted this; with SELinux enforcing, the container is kept out.")
+	}
+	n, objs := count(f.V("count")), count(f.V("objects"))
+	t.Why = fmt.Sprintf(p.tr.N("SELinux stopped %s %d time", "SELinux stopped %s %d times", n), f.V("domain"), n)
+	t.Why += " " + fmt.Sprintf(p.tr.N("on %d file, folder or device labeled %s", "on %d files, folders or devices labeled %s", objs), objs, f.V("target_types"))
+	if f.Has("comms") {
+		t.Why += " " + fmt.Sprintf(p.tr.T("(programs: %s)"), f.V("comms"))
+	}
+	t.Why += "."
+	var next []string
+	if f.Has("files") {
+		next = append(next, p.tr.T("If the container should use that folder, start it again with the relabel option on the volume: :z (for example -v /path:/data:z) when other containers share the folder, or :Z when only this container uses it."),
+			p.tr.T("Both change the folder's label for containers, and :Z makes it usable by that one container only: never use them on your home directory itself or on a system folder, give the container a folder of its own instead."))
+	}
+	if f.Has("files") {
+		next = append(next, p.tr.T("To let one container see the folders as they are, start that container with --security-opt label=disable (only that container runs without SELinux separation)."))
+	}
+	if f.Has("devices") {
+		next = append(next, p.tr.T("A device keeps its label: a container that must use it is started with --security-opt label=disable."))
+	}
+	next = append(next, p.tr.T("If the container was not meant to use them, nothing needs to be done."),
+		p.tr.T("The assistant proposes no label rule and no policy change for this."))
+	t.Next = joinSentences(next...)
 	return t
 }
 

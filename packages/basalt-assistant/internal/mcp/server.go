@@ -318,6 +318,11 @@ func (s *Server) denials(ctx context.Context, args map[string]any) (string, any,
 	if len(items) == 0 {
 		b.WriteString("No SELinux denials in that period.\n")
 	}
+	for i := range items {
+		// Names of the person's files a container was kept out of are
+		// for the person only.
+		items[i] = items[i].ForAgents()
+	}
 	for _, it := range items {
 		p := report.FromSELinux("mcp", it)
 		p.ID = "preview"
@@ -431,7 +436,8 @@ func (s *Server) pending(_ context.Context, args map[string]any) (string, any, e
 		return "", nil, fmt.Errorf("could not read the proposals: %v", err)
 	}
 	var b strings.Builder
-	for _, p := range ps {
+	for i, p := range ps {
+		ps[i] = p.ForAgents()
 		b.WriteString(report.Line(p) + "\n")
 	}
 	if len(ps) == 0 {
@@ -449,6 +455,9 @@ func (s *Server) show(_ context.Context, args map[string]any) (string, any, erro
 	if err != nil {
 		return "", nil, err
 	}
+	// Agents never read the details for the person only (names of the
+	// person's files).
+	p = p.ForAgents()
 	return mcpText(p), wrap(p), nil
 }
 
