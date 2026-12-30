@@ -1,4 +1,4 @@
-policy_module(basalt_assistant, 0.3.2)
+policy_module(basalt_assistant, 0.3.3)
 
 # Basalt OS system assistant.
 #
@@ -51,6 +51,14 @@ files_type(basalt_assistant_var_lib_t)
 # root:wheel.
 type basalt_assistant_report_t;
 files_type(basalt_assistant_report_t)
+
+# Published, non-sensitive state for readers that may not read the
+# assistant's own state: the outcome of the last check for updates
+# (/var/lib/basalt-assistant-published/update-check.json, mode 0644), read
+# by the Security and Activity app's status service. Written by whoever
+# writes the updates report (basalt_apply_t, an administrator's sudo).
+type basalt_assistant_published_t;
+files_type(basalt_assistant_published_t)
 
 type basalt_assistant_log_t;
 logging_log_file(basalt_assistant_log_t)
@@ -234,6 +242,16 @@ optional_policy(`
 
 optional_policy(`
 	unconfined_domain(basalt_apply_t)
+')
+# The published directory, when the writer makes it (it is shipped by the
+# package and tmpfiles; this keeps its type if it was removed). Files in it
+# take the directory's type.
+files_var_lib_filetrans(basalt_apply_t, basalt_assistant_published_t, dir, "basalt-assistant-published")
+optional_policy(`
+	gen_require(`
+		type unconfined_t;
+	')
+	files_var_lib_filetrans(unconfined_t, basalt_assistant_published_t, dir, "basalt-assistant-published")
 ')
 optional_policy(`
 	rpm_domtrans(basalt_apply_t)

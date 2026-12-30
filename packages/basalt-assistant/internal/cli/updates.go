@@ -17,6 +17,7 @@ import (
 	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/proposal"
 	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/runner"
 	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/sources"
+	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/config"
 	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/updates"
 )
 
@@ -26,8 +27,14 @@ func (a *app) updatesSys() updates.Sys {
 	if _, real := a.env.R.(runner.Exec); !real && a.env.R != nil {
 		r = a.env.R // tests
 	}
+	publish := ""
+	if a.root && a.cfg.StateDir == config.Defaults().StateDir {
+		// Only the system's own report is published (never a test's or
+		// another state directory's).
+		publish = updates.DefaultPublishPath
+	}
 	return updates.Sys{R: r, Store: a.store, AuditPath: a.cfg.AuditPath,
-		CachePath: a.cfg.StateDir + "/updates.json", BootID: bootID,
+		CachePath: a.cfg.StateDir + "/updates.json", PublishPath: publish, BootID: bootID,
 		AppsDir: "/usr/share/applications", BootTime: bootTime,
 		PreSnapshots: func() map[string]int {
 			m := map[string]int{}
@@ -85,6 +92,17 @@ func (a *app) updates(ctx context.Context) error {
 		}
 		a.writeUpdates(r)
 		return nil
+	case "publish":
+		// Publish the last check's outcome again from the report (the
+		// package runs it on upgrade, so a reader gets it before the next
+		// check).
+		if !a.root {
+			return errors.New("publishing the check's outcome writes a system file: run it with sudo")
+		}
+		if s.PublishPath == "" {
+			return errors.New("only the system's own report is published")
+		}
+		return updates.Publish(s.PublishPath, updates.ReadCache(s))
 	case "status":
 		// The running step and the history only (no dnf query): the
 		// desktop follows an update with it.

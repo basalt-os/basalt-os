@@ -12,6 +12,7 @@ it does). The desktop never runs dnf and never writes a repository file.
 ```
 basalt updates                     what the last check found, grouped; restart; history
 sudo basalt updates check          refresh the package lists (update.check)
+sudo basalt updates publish        publish the last check's outcome again (the package runs it on upgrade)
 sudo basalt updates install [--security] [--apply]
 sudo basalt updates rollback [--apply]
 basalt channels                    channels, added sources, other repositories, the catalog
@@ -166,6 +167,21 @@ why, when they last worked, what to do), never a unit report "stopped:
 cause unknown". It is closed only when every repository it names was
 checked and worked (a check without a connection leaves it open), so it
 is not filed again after a check without a connection.
+
+Published outcome: whoever writes the updates report (the check, an
+apply, the start after an offline update) also writes
+`/var/lib/basalt-assistant-published/update-check.json` (mode 0644, its own
+SELinux type `basalt_assistant_published_t`, interface
+`basalt_assistant_read_published`), for readers that may not read the
+assistant's state in `/var/lib/basalt-assistant` (root's alone, with the
+proposals): the Security and Activity app's status service. It holds the
+fields `checked` and `check` and nothing else: Basalt's and Fedora's
+repositories keep their id and cause; a source the person added keeps only
+whether it worked and why not; dnf's own words and the text of a list
+error are left out. An upgrade from a version that did not publish it
+runs `basalt updates publish` once, so readers get it before the next
+check. The full report stays where it was: Settings and `basalt updates`
+read it as before.
 
 The desktop: a basalt-shell that shows this report itself installs
 `/usr/share/basalt-shell/features/update-check`; it shows the report once
