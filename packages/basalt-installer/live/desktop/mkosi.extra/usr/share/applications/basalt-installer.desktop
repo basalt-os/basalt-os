@@ -2,7 +2,14 @@
 Type=Application
 Name=Install Basalt OS
 Comment=Install Basalt OS on this computer
-Exec=quickshell -p /usr/share/basalt-installer/gui
+# QS_APP_ID names the window after this entry (app id basalt-installer)
+# from Quickshell 0.3 on; Quickshell 0.2.1 ignores it and names every
+# program's window org.quickshell, and the shell's dock tells the
+# installer from Settings by the window's process (its unit and program).
+# No StartupWMClass=org.quickshell here: Settings' entry gives that class,
+# and a shell that predates the process rule would show Settings' window
+# under this icon.
+Exec=env QS_APP_ID=basalt-installer quickshell -p /usr/share/basalt-installer/gui
 Icon=system-software-install
 Terminal=false
 Categories=System;
