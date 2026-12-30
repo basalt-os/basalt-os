@@ -15,11 +15,13 @@
 # debuginfo, debugsource and devel subpackages of scenefx and swayfx stay in
 # basalt-testing.
 # Versions brought to the specs and the pinned shell on 2026-12-30: the shell
-# set 0.12.0-1 (basalt-shell v0.12.0) and basalt-assistant 0.14.1-1; both
-# need their basalt-testing build before the promotion.
+# set 0.12.0-1 (basalt-shell v0.12.0), basalt-assistant 0.14.1-1 and the
+# basalt-apps set (basalt-security-activity, basalt-security-activity-selinux,
+# basalt-apps-selinux) 0.2.3-1; all three need their basalt-testing build
+# before the promotion.
 basalt-agent 0.4.1-3.fc44 x86_64
 basalt-agent-selinux 0.4.1-3.fc44 noarch
-basalt-apps-selinux 0.2.2-2.fc44 noarch
+basalt-apps-selinux 0.2.3-1.fc44 noarch
 basalt-assistant 0.14.1-1.fc44 x86_64
 basalt-assistant-selinux 0.14.1-1.fc44 noarch
 basalt-audit-suite 0.1.0-1.fc44 noarch
@@ -41,8 +43,8 @@ basalt-prompt 0.1.0-2.fc44 noarch
 basalt-resolver 0.1.2-1.fc44 x86_64
 basalt-resolver-selinux 0.1.2-1.fc44 noarch
 basalt-security 0.1.0-4.fc44 noarch
-basalt-security-activity 0.2.2-2.fc44 x86_64
-basalt-security-activity-selinux 0.2.2-2.fc44 noarch
+basalt-security-activity 0.2.3-1.fc44 x86_64
+basalt-security-activity-selinux 0.2.3-1.fc44 noarch
 basalt-shell 0.12.0-1.fc44 x86_64
 basalt-shell-niri 0.12.0-1.fc44 noarch
 basalt-shell-selinux 0.12.0-1.fc44 noarch
