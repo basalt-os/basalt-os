@@ -34,6 +34,9 @@ func main() {
 		os.Exit(2)
 	}
 	al := audit.New(cfg.AuditPath, "basalt-mcp")
+	// tmpfiles.d and basalt audit init create the log; this domain
+	// only appends to it.
+	al.NoCreate = true
 	layer := decide.FromConfigFull(cfg.DecideConfig(), al, cfg.Thresholds, cfg.DefaultThreshold)
 	env := diag.Real(true, layer)
 	env.HistoryPath = cfg.StateDir + "/disk-history.jsonl"

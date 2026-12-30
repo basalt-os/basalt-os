@@ -289,6 +289,23 @@ restorecon -R %{_sharedstatedir}/basalt-assistant-published >/dev/null 2>&1 || :
   this computer, with what to do (:z or :Z, --security-opt
   label=disable), never a label rule, boolean or policy change.
 - basalt answer: the spoken processor name without (R) and (TM).
+- Correct permissions for the assistant's log folder: the daemon and the
+  MCP server open the existing audit log without O_CREAT, which asked
+  for the right to create files in /var/log/basalt-assistant whenever
+  the name had left the dentry cache (a denial after an idle while; the
+  record was still written). basalt_assistant_t keeps read, append and
+  lock on the log and only lists its folder (the unused add_name is
+  gone). basalt audit init (root) creates a missing log, append-only;
+  basalt-assistantd.service runs it before the daemon starts.
+  A record that cannot be written is said in the journal at priority
+  error, with its text.
+- Clearer reports: a denial of one of Basalt's own domains (basalt_*_t)
+  is one report per domain and object type that says it is a problem in
+  Basalt, not something the person did, and what to send when reporting
+  it, never "looks deliberate"; a denial of an agent says its
+  confinement held. pasta looking into a FUSE folder and a container
+  changing the owner or mode of its stdio pipes are one low note per
+  shape that says nothing is broken, never a proposal or "no known fix".
 
 * Fri Dec 04 2026 Basalt OS project <noreply@basalt-os.org> - 0.14.0-1
 - basalt answer: the time, the date, the day of the week, the time zone,

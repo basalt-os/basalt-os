@@ -305,6 +305,12 @@ func nextCommands(tr i18n.Tr, p *proposal.Proposal, fp string) []string {
 			cmds = append(cmds, "sudo systemctl restart "+f.Subject)
 		case f.Kind == "disk" && f.V("confined") == "yes" && !f.OK:
 			cmds = append(cmds, "sudo basalt disk")
+		case f.Kind == "selinux" && f.Cause == BasaltCause && p.ID != "" && p.ID != "preview":
+			// What to send with the defect report.
+			out = append(out, tr.T("To report it, send the output of:"))
+			for _, c := range []string{"basalt show " + p.ID + " --verbose", "rpm -qa 'basalt*' | sort", "cat /etc/os-release"} {
+				out = append(out, "  $ "+c)
+			}
 		}
 		if len(cmds) > 0 {
 			out = append(out, tr.T("Commands you may run yourself:"))

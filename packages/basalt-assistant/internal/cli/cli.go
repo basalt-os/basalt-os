@@ -92,6 +92,7 @@ Change (as root; you see the exact commands first and confirm them):
   basalt security accept|review ITEM  accept the risk of a warning, or count it again (risk.accept,
                                       risk.review; ITEM: encryption, secure_boot, tpm, audit, ledger)
   basalt audit rotate [--force]       seal the audit log and continue in a new file
+  basalt audit init                   create the audit log when it is missing, append-only (root)
   basalt why UNIT --apply, basalt fix selinux --apply, basalt disk --apply
                                       store the proposal and go straight to the confirmation
 
@@ -1132,6 +1133,9 @@ func (a *app) auditCmd() error {
 	if len(a.o.args) > 1 && a.o.args[1] == "rotate" {
 		return a.auditRotate()
 	}
+	if len(a.o.args) > 1 && a.o.args[1] == "init" {
+		return a.auditInit()
+	}
 	n := 20
 	if len(a.o.args) > 1 {
 		if v, err := strconv.Atoi(a.o.args[1]); err == nil {
@@ -1152,6 +1156,25 @@ func (a *app) auditCmd() error {
 		}
 		fmt.Fprintf(a.out, "#%-4d %s %-22s %-9s %s\n", r.Seq, r.Time.Local().Format("2006-01-02 15:04:05"), who, r.Type, r.Text)
 	}
+	return nil
+}
+
+// auditInit creates the audit log when it is missing and makes it
+// append-only (root only). basalt-assistantd.service runs it before the
+// daemon starts: the daemon's SELinux domain only appends to the log.
+func (a *app) auditInit() error {
+	if !a.root {
+		return errors.New("preparing the audit log needs root")
+	}
+	created, err := audit.Prepare(a.cfg.AuditPath)
+	if err != nil {
+		return fmt.Errorf("audit log %s: %w", a.cfg.AuditPath, err)
+	}
+	if created {
+		fmt.Fprintf(a.out, "The audit log %s was missing and was created again, append-only; its chain starts over, and basalt audit verify shows the break.\n", a.cfg.AuditPath)
+		return nil
+	}
+	fmt.Fprintf(a.out, "The audit log %s is in place and append-only.\n", a.cfg.AuditPath)
 	return nil
 }
 

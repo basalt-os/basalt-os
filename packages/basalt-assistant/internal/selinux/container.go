@@ -68,15 +68,39 @@ const ContainerExamples = 5
 // may be to belong to one report when the run is not known.
 const ContainerWindow = 30 * time.Minute
 
-// ContainerGroup is every denial of one container run (or, when the run
-// cannot be known, of one domain within ContainerWindow) on objects of
-// the host.
+// Kinds of grouped denials (ContainerGroup.Kind).
+const (
+	// GroupContainerHost: a container on files, folders or devices of the
+	// host (the default, empty).
+	GroupContainerHost = ""
+	// GroupRuntime: a container runtime helper or a container doing a
+	// harmless thing the policy does not allow (RuntimeShape): one note,
+	// never a proposal.
+	GroupRuntime = "runtime"
+	// GroupBasalt: a program of Basalt itself in one of its own domains
+	// (OwnDomain) was denied: a defect of Basalt to report, never
+	// something the person did or should allow.
+	GroupBasalt = "basalt"
+)
+
+// ContainerGroup is every denial reported as one: of one container run
+// (or, when the run cannot be known, of one domain within
+// ContainerWindow) on objects of the host; with Kind GroupRuntime, every
+// denial of one harmless runtime shape; with Kind GroupBasalt, every
+// denial of one Basalt domain on one class and type of object.
 type ContainerGroup struct {
-	Domain string    `json:"domain"`
-	Run    string    `json:"run,omitempty"` // the MCS level; "" when unknown
-	Count  int       `json:"count"`         // denials
-	First  time.Time `json:"first"`
-	Last   time.Time `json:"last"`
+	Kind string `json:"kind,omitempty"`
+	// Shape: the runtime shape (GroupRuntime), or the object class and
+	// target type (GroupBasalt).
+	Shape  string `json:"shape,omitempty"`
+	Domain string `json:"domain"`
+	// Sources are the source domains (a runtime note may gather pasta_t
+	// and passt_t), sorted, without repeats.
+	Sources []string  `json:"sources,omitempty"`
+	Run     string    `json:"run,omitempty"` // the MCS level; "" when unknown
+	Count   int       `json:"count"`         // denials
+	First   time.Time `json:"first"`
+	Last    time.Time `json:"last"`
 	// Comms, Classes, Perms and Targets: programs, object classes,
 	// permissions and target types, sorted, without repeats.
 	Comms   []string `json:"comms,omitempty"`
@@ -94,11 +118,21 @@ type ContainerGroup struct {
 	// Permissive: every denial was in permissive mode (nothing was
 	// actually stopped).
 	Permissive bool `json:"permissive,omitempty"`
+	// Raw is the first denial as the kernel logged it, kept for a denial
+	// of Basalt (GroupBasalt): what to send with a defect report.
+	Raw string `json:"raw,omitempty"`
 }
 
 // Key is the report's dedup key: the domain and the run, or the domain
-// and the start of the window when the run is not known.
+// and the start of the window when the run is not known; the shape for a
+// runtime note; the domain and the shape for a denial of Basalt.
 func (c ContainerGroup) Key() string {
+	switch c.Kind {
+	case GroupRuntime:
+		return "avc-runtime:" + c.Shape
+	case GroupBasalt:
+		return "avc-basalt:" + c.Domain + ":" + c.Shape
+	}
 	if c.Run != "" {
 		return "avc-container:" + c.Domain + ":" + c.Run
 	}
@@ -154,6 +188,9 @@ const MaxContainerObjects = 4096
 func (c *ContainerGroup) add(a AVC) {
 	if c.Count == 0 {
 		c.First, c.Last, c.Permissive = a.Time, a.Time, a.Permissive
+		if c.Kind == GroupBasalt {
+			c.Raw = a.Raw
+		}
 	}
 	c.Count++
 	if a.Time.Before(c.First) {
@@ -163,6 +200,7 @@ func (c *ContainerGroup) add(a AVC) {
 		c.Last = a.Time
 	}
 	c.Permissive = c.Permissive && a.Permissive
+	c.Sources = addSorted(c.Sources, a.SType())
 	c.Comms = addSorted(c.Comms, a.Comm)
 	c.Classes = addSorted(c.Classes, a.Class)
 	for _, p := range a.Perms {
@@ -189,6 +227,9 @@ func (c *ContainerGroup) Merge(o ContainerGroup) {
 		*c = o
 		return
 	}
+	if c.Raw == "" {
+		c.Raw = o.Raw
+	}
 	if o.Count == 0 {
 		return
 	}
@@ -200,6 +241,9 @@ func (c *ContainerGroup) Merge(o ContainerGroup) {
 		c.Last = o.Last
 	}
 	c.Permissive = c.Permissive && o.Permissive
+	for _, x := range o.Sources {
+		c.Sources = addSorted(c.Sources, x)
+	}
 	for _, x := range o.Comms {
 		c.Comms = addSorted(c.Comms, x)
 	}
@@ -233,14 +277,88 @@ func (c *ContainerGroup) Merge(o ContainerGroup) {
 	}
 }
 
-// SplitContainer takes the denials of unprivileged containers on objects
-// of the host out of avcs and groups them: one group per container run,
-// or per domain within window when the run is not known. The other
-// denials come back in their order.
+// Runtime shapes (ContainerGroup.Shape of a GroupRuntime group).
+const (
+	// ShapeFUSEProbe: a rootless networking helper (pasta) looked into a
+	// FUSE file system of the person (the document portal, gvfs, an
+	// AppImage) while it set itself up. It never needs those files.
+	ShapeFUSEProbe = "fuse-probe"
+	// ShapeStdioPipe: a container changed the owner or mode of the pipes
+	// its runtime gave it for its standard input and output (an entrypoint
+	// running chown or chmod on /dev/stdout). The pipes keep working.
+	ShapeStdioPipe = "stdio-pipe"
+)
+
+// runtimeHelpers are the domains of the helpers of rootless containers:
+// pasta and passt (passt-selinux: pasta_t, passt_t, passt_repair_t) and
+// the runtime itself (container-selinux: podman's conmon and the OCI
+// runtime run in container_runtime_t).
+var runtimeHelpers = map[string]bool{
+	"pasta_t": true, "passt_t": true, "passt_repair_t": true, "container_runtime_t": true,
+}
+
+// RuntimeHelper reports a domain of a rootless container helper.
+func RuntimeHelper(t string) bool { return runtimeHelpers[t] }
+
+// RuntimeShape names a denial that is harmless container runtime noise
+// (one of the Shape constants), or "". Only these exact shapes: anything
+// else of the same domains is analyzed like any denial.
+func (a AVC) RuntimeShape() string {
+	switch {
+	case runtimeHelpers[a.SType()] && a.TType() == "fusefs_t" && a.Class == "dir" && onlyPerms(a.Perms, "search", "getattr"):
+		return ShapeFUSEProbe
+	case ContainerDomain(a.SType()) && a.TType() == "container_runtime_t" && a.Class == "fifo_file" && onlyPerms(a.Perms, "setattr"):
+		return ShapeStdioPipe
+	}
+	return ""
+}
+
+// onlyPerms reports that every permission is one of allowed.
+func onlyPerms(perms []string, allowed ...string) bool {
+	if len(perms) == 0 {
+		return false
+	}
+	for _, p := range perms {
+		if !hasAny(allowed, p) {
+			return false
+		}
+	}
+	return true
+}
+
+// OwnDomain reports a domain of Basalt's own programs (basalt_*_t): the
+// assistant, the shell, the greeter, the gate. A denial there is a defect
+// of Basalt (its program or its policy), never something the person did.
+// The agents' domains (basalt_agent_*) are not: a denial there is an
+// agent kept out by its confinement, as designed.
+func OwnDomain(t string) bool {
+	return strings.HasPrefix(t, "basalt_") && strings.HasSuffix(t, "_t") && !agentDomain(t)
+}
+
+// groupOf says how a denial is reported when it is not analyzed alone:
+// its kind and shape, or ok false.
+func groupOf(a AVC) (kind, shape string, ok bool) {
+	switch {
+	case a.RuntimeShape() != "":
+		return GroupRuntime, a.RuntimeShape(), true
+	case OwnDomain(a.SType()):
+		return GroupBasalt, a.Class + ":" + a.TType(), true
+	case a.ContainerHost():
+		return GroupContainerHost, "", true
+	}
+	return "", "", false
+}
+
+// SplitContainer takes out of avcs the denials that are reported in
+// groups and groups them: harmless runtime noise (one group per shape),
+// denials of Basalt's own domains (one per domain, class and target
+// type), and denials of unprivileged containers on objects of the host
+// (one group per container run, or per domain within window when the run
+// is not known). The other denials come back in their order.
 func SplitContainer(avcs []AVC, window time.Duration) (groups []ContainerGroup, rest []AVC) {
 	var mine []AVC
 	for _, a := range avcs {
-		if a.ContainerHost() {
+		if _, _, ok := groupOf(a); ok {
 			mine = append(mine, a)
 		} else {
 			rest = append(rest, a)
@@ -250,17 +368,29 @@ func SplitContainer(avcs []AVC, window time.Duration) (groups []ContainerGroup, 
 		return nil, rest
 	}
 	sort.SliceStable(mine, func(i, j int) bool { return mine[i].Time.Before(mine[j].Time) })
-	byRun := map[string]int{}
+	byKey := map[string]int{}
 	lastWindow := map[string]int{} // domain -> the group of its open window
 	for _, a := range mine {
+		kind, shape, _ := groupOf(a)
 		dom, run := a.SType(), a.ContainerRun()
-		if run != "" {
-			k := dom + "\x00" + run
-			i, ok := byRun[k]
+		switch kind {
+		case GroupRuntime:
+			// One note per shape, whichever helper or container (the
+			// domains are in Sources).
+			dom, run = "", ""
+		case GroupBasalt:
+			run = ""
+		}
+		if kind != GroupContainerHost || run != "" {
+			k := kind + "\x00" + shape + "\x00" + dom + "\x00" + run
+			i, ok := byKey[k]
 			if !ok {
 				i = len(groups)
-				byRun[k] = i
-				groups = append(groups, ContainerGroup{Domain: dom, Run: run})
+				byKey[k] = i
+				groups = append(groups, ContainerGroup{Kind: kind, Shape: shape, Domain: dom, Run: run})
+				if kind == GroupRuntime {
+					groups[i].Domain = a.SType()
+				}
 			}
 			groups[i].add(a)
 			continue

@@ -140,3 +140,107 @@ func TestFromSELinuxContainerItem(t *testing.T) {
 		t.Error("ForAgents keeps names, or changed the original")
 	}
 }
+
+// groupsOf splits the denials of a fixture into its groups.
+func groupsOf(t *testing.T, name string) []selinux.ContainerGroup {
+	t.Helper()
+	b, err := os.ReadFile("../../testdata/" + name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var avcs []selinux.AVC
+	for _, l := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		var e struct {
+			Message string `json:"MESSAGE"`
+			TS      string `json:"__REALTIME_TIMESTAMP"`
+		}
+		if err := json.Unmarshal([]byte(l), &e); err != nil {
+			t.Fatal(err)
+		}
+		a, _ := selinux.ParseAVC(e.Message)
+		us, _ := strconv.ParseInt(e.TS, 10, 64)
+		a.Time = time.UnixMicro(us).UTC()
+		avcs = append(avcs, a)
+	}
+	gs, rest := selinux.SplitContainer(avcs, selinux.ContainerWindow)
+	if len(rest) != 0 {
+		t.Fatalf("%s: %d denials not grouped", name, len(rest))
+	}
+	return gs
+}
+
+// A denial of the assistant itself says plainly that Basalt has a problem,
+// never "looks deliberate", proposes nothing, and says what to send.
+func TestBasaltDenialReport(t *testing.T) {
+	gs := groupsOf(t, "assistant-log-dir.audit.json")
+	p := FromContainer("daemon", gs[0])
+	p.ID = "p-0a1b2c"
+	if p.Kind != BasaltKind || len(p.Actions) != 0 || len(p.Hints) != 0 || p.Subject != "basalt_assistant_t" {
+		t.Fatalf("%+v", p)
+	}
+	// Wrapped text, compared with single spaces.
+	en := strings.Join(strings.Fields(RenderWith(p, Options{}).String()), " ")
+	for _, want := range []string{
+		"A Basalt component (basalt_assistant_t) was blocked by SELinux: a problem in Basalt",
+		"This is a problem in Basalt, not something you did.",
+		"SELinux denied it the permission write on dir labeled basalt_assistant_log_t 5 times",
+		"https://github.com/basalt-os/basalt-os/issues",
+		"To report it, send the output of:",
+		"$ basalt show p-0a1b2c --verbose",
+		"$ cat /etc/os-release",
+		"$ rpm -qa 'basalt*' | sort",
+	} {
+		if !strings.Contains(en, want) {
+			t.Errorf("missing %q in:\n%s", want, en)
+		}
+	}
+	if strings.Contains(strings.ToLower(en), "deliberate") || strings.Contains(en, "no known fix") {
+		t.Errorf("a denial of Basalt reported as deliberate or unknown:\n%s", en)
+	}
+	pt := strings.Join(strings.Fields(RenderWith(p, Options{Tr: ptBR(t)}).String()), " ")
+	for _, want := range []string{
+		"Um componente do Basalt (basalt_assistant_t) foi bloqueado pelo SELinux: um problema no Basalt",
+		"É um problema no Basalt, não algo que você fez.",
+		"Para informar, envie a saída de:",
+	} {
+		if !strings.Contains(pt, want) {
+			t.Errorf("pt_BR: missing %q in:\n%s", want, pt)
+		}
+	}
+	// Repeats fold into the same report.
+	id := p.ID
+	FoldContainer(p, gs[0])
+	if p.ID != id || p.Seen != 10 || ContainerGroupOf(p).Kind != selinux.GroupBasalt || ContainerGroupOf(p).Raw == "" {
+		t.Errorf("folded: %+v", p)
+	}
+}
+
+// Runtime noise is one low note per shape that says nothing is broken:
+// no proposal, no "no known fix", no review.
+func TestRuntimeNoiseNote(t *testing.T) {
+	for _, c := range []struct{ fixture, title, says, pt string }{
+		{"pasta-fuse-probe.audit.json", "Container networking looked into a FUSE folder and was stopped; nothing is broken",
+			"container networking works and the helper never needs those files", "a rede dos contêineres funciona"},
+		{"container-stdio-pipe.audit.json", "A container could not change the owner of its output pipes; nothing is broken",
+			"the container keeps reading and writing them as before", "o contêiner continua lendo e escrevendo neles"},
+	} {
+		gs := groupsOf(t, c.fixture)
+		if len(gs) != 1 {
+			t.Fatalf("%s: %d groups", c.fixture, len(gs))
+		}
+		p := FromContainer("daemon", gs[0])
+		if p.Kind != RuntimeKind || len(p.Actions) != 0 || p.Severity != 1 || p.Facts.Review {
+			t.Errorf("%s: kind %s actions %d severity %v review %v", c.fixture, p.Kind, len(p.Actions), p.Severity, p.Facts.Review)
+		}
+		en := strings.Join(strings.Fields(RenderWith(p, Options{}).String()), " ")
+		if !strings.Contains(en, c.title) || !strings.Contains(en, c.says) || !strings.Contains(en, "Nothing needs to be done") {
+			t.Errorf("%s:\n%s", c.fixture, en)
+		}
+		if strings.Contains(en, "no known fix") || strings.Contains(en, "review") {
+			t.Errorf("%s: runtime noise asks for a review:\n%s", c.fixture, en)
+		}
+		if pt := strings.Join(strings.Fields(RenderWith(p, Options{Tr: ptBR(t)}).String()), " "); !strings.Contains(pt, c.pt) {
+			t.Errorf("%s pt_BR:\n%s", c.fixture, pt)
+		}
+	}
+}

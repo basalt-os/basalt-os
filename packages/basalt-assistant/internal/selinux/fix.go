@@ -600,6 +600,9 @@ func agentDomain(dom string) bool {
 	return strings.HasPrefix(dom, "basalt_agent_")
 }
 
+// AgentDomain reports a domain of an agent (basalt_agent_*).
+func AgentDomain(dom string) bool { return agentDomain(dom) }
+
 // PseudoPath reports a path on a kernel pseudo file system (/proc, /sys):
 // its labels come from the kernel and the policy (genfscon, the owning
 // process), never from file contexts, so no relabel or file context rule

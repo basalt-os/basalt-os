@@ -34,6 +34,11 @@ var forms = []string{
 	// container run (internal/report FromContainer).
 	i18n.M("A container (%s) could not use a folder or device of this computer"),
 	i18n.M("A container (%s) could not use %d files, folders or devices of this computer"),
+	// Harmless container runtime noise and denials of Basalt's own
+	// domains, one report per group (internal/report FromContainer).
+	i18n.M("A container could not change the owner of its output pipes; nothing is broken"),
+	i18n.M("Container networking looked into a FUSE folder and was stopped; nothing is broken"),
+	i18n.M("A Basalt component (%s) was blocked by SELinux: a problem in Basalt"),
 	i18n.M("root file system %.0f %% full: %s"),
 	i18n.M("root file system %.0f %% full"),
 	i18n.M("package transaction failed: %s"),
@@ -140,6 +145,7 @@ var values = []string{
 	i18n.M("a boolean is off"),
 	i18n.M("no known fix"),
 	i18n.M("looks deliberate"),
+	i18n.M("an agent was kept out"),
 	i18n.M("snapshots hold the space"),
 	i18n.M("large journal"),
 	i18n.M("large package cache"),
