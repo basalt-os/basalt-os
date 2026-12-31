@@ -23,9 +23,12 @@
 # defects): basalt-assistant 0.14.2-1, basalt-agent 0.4.2-1 and the
 # basalt-apps set 0.2.4-1 (basalt-apps commit 2283a558dd70), all built into
 # basalt-testing before the promotion.
+# Brought again on 2026-12-31 after the second staging image test: the
+# basalt-apps set 0.2.5-1 (basalt-apps commit 674b9c7c5847), built into
+# basalt-testing before the promotion.
 basalt-agent 0.4.2-1.fc44 x86_64
 basalt-agent-selinux 0.4.2-1.fc44 noarch
-basalt-apps-selinux 0.2.4-1.fc44 noarch
+basalt-apps-selinux 0.2.5-1.fc44 noarch
 basalt-assistant 0.14.2-1.fc44 x86_64
 basalt-assistant-selinux 0.14.2-1.fc44 noarch
 basalt-audit-suite 0.1.0-1.fc44 noarch
@@ -47,8 +50,8 @@ basalt-prompt 0.1.0-2.fc44 noarch
 basalt-resolver 0.1.2-1.fc44 x86_64
 basalt-resolver-selinux 0.1.2-1.fc44 noarch
 basalt-security 0.1.0-4.fc44 noarch
-basalt-security-activity 0.2.4-1.fc44 x86_64
-basalt-security-activity-selinux 0.2.4-1.fc44 noarch
+basalt-security-activity 0.2.5-1.fc44 x86_64
+basalt-security-activity-selinux 0.2.5-1.fc44 noarch
 basalt-shell 0.12.0-1.fc44 x86_64
 basalt-shell-niri 0.12.0-1.fc44 noarch
 basalt-shell-selinux 0.12.0-1.fc44 noarch
