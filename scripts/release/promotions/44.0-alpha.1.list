@@ -24,7 +24,7 @@
 # basalt-apps set 0.2.4-1 (basalt-apps commit 2283a558dd70), all built into
 # basalt-testing before the promotion.
 # Brought again on 2026-12-31 after the second staging image test: the
-# basalt-apps set 0.2.5-1 (basalt-apps commit c9fbaae179e6), built into
+# basalt-apps set 0.2.5-1 (basalt-apps commit 674b9c7c5847), built into
 # basalt-testing before the promotion.
 basalt-agent 0.4.2-1.fc44 x86_64
 basalt-agent-selinux 0.4.2-1.fc44 noarch
