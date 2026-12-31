@@ -7,13 +7,16 @@
 #                                   has the tools (what CI does)
 #
 # Checks: `make lint` (shell and Python syntax, ShellCheck, ksvalidator),
-# the basalt-nvidia tests, the basalt-dev tests (scripts/dev/tests),
+# the basalt-nvidia tests, the NVIDIA kernel module alert tests, the basalt-dev tests (scripts/dev/tests),
 # ShellCheck on the CI scripts, the basalt-llm model selection tests, the upload.sh tests
-# (a local fake S3 endpoint), the repository metadata expiry tests, the AppStream metadata
+# (a local fake S3 endpoint), the repository metadata expiry and renewal tests, the AppStream metadata
 # and catalog tests, rpmlint on every package spec (filters in
 # scripts/ci/rpmlint.toml), ksvalidator on the kickstart for this Fedora
 # release, actionlint on the workflows, the security controls catalog
-# (scripts/ci/security-controls-check.sh, docs/security/).
+# (scripts/ci/security-controls-check.sh, docs/security/), the renewal
+# Worker (obpkg/renew-worker: its embedded key matches the release key,
+# and its offline tests, which need node and npm; skipped without them
+# except in CI).
 source "$(dirname "$0")/../lib.sh"
 
 # actionlint, pinned by version and SHA-256 of the release archive.
@@ -40,9 +43,10 @@ if [[ "${1:-}" == --container ]]; then
   fi
   in_fedora "${sandbox[@]}" -v "$REPO_ROOT:/src:ro" -w /src \
     -e FEDORA_RELEASE="$FEDORA_RELEASE" -e ACTIONLINT_VERSION="$ACTIONLINT_VERSION" -e ACTIONLINT_SHA256="$ACTIONLINT_SHA256" \
+    -e CI="${CI:-}" \
     "$FEDORA_IMAGE" bash -euc '
       dnf -q -y install make ShellCheck rpmlint pykickstart python3 python3-pyyaml tar gzip git zsh fish openssl libxml2 awscli2 bc createrepo_c gnupg2 util-linux-core \
-        appstream-compose cpio rpm-build >/dev/null 2>&1 ||
+        appstream-compose cpio rpm-build nodejs npm >/dev/null 2>&1 ||
         { echo "dnf install failed" >&2; exit 1; }
       tmp=$(mktemp -d)
       url="https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
@@ -112,6 +116,38 @@ scripts/release/tests/metadata-expiry-test.sh || fail=1
 python3 -m py_compile scripts/release/tests/fake-s3.py && rm -rf scripts/release/tests/__pycache__ || fail=1
 scripts/release/tests/upload-test.sh || fail=1
 
+step "Image release: signed SHA256SUMS (throwaway keys), verify-iso.sh, the image upload against the fake S3 endpoint"
+shellcheck -x -S warning scripts/release/tests/iso-release-test.sh || fail=1
+scripts/release/tests/iso-release-test.sh || fail=1
+
+step "Release checks: promotion list versions (closure --expect), promote.sh, the basalt-release stage in sign.sh"
+shellcheck -x -S warning scripts/release/tests/closure-expect-test.sh scripts/release/tests/promote-test.sh \
+  scripts/release/tests/sign-stage-test.sh scripts/release/tests/fake-rpm.sh || fail=1
+scripts/release/tests/closure-expect-test.sh || fail=1
+scripts/release/tests/promote-test.sh || fail=1
+scripts/release/tests/sign-stage-test.sh || fail=1
+
+step "Repository metadata renewal: signature schedules, metadata-renew.sh and renewal uploads against a local fake S3 endpoint"
+shellcheck -x -S warning scripts/release/tests/metadata-renew-test.sh || fail=1
+scripts/release/tests/metadata-renew-test.sh || fail=1
+
+step "Renewal Worker: ShellCheck, the embedded release key, the offline tests (obpkg/renew-worker)"
+shellcheck -x -S warning obpkg/renew-worker/embed-key.sh || fail=1
+obpkg/renew-worker/embed-key.sh --check || fail=1
+if command -v npm >/dev/null; then
+  # In a copy, with the runtime dependency only (OpenPGP.js, from the lockfile).
+  wtmp="$(mktemp -d)"
+  cp -a obpkg/renew-worker/. "$wtmp/"
+  rm -rf "$wtmp/node_modules"
+  (cd "$wtmp" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund >/dev/null && npm test) || fail=1
+  rm -rf "$wtmp"
+elif [[ -n "${CI:-}" ]]; then
+  echo "npm is not installed, and CI must run the renewal Worker tests" >&2
+  fail=1
+else
+  log "npm not installed, renewal Worker tests not run"
+fi
+
 step "AppStream: the metadata of the packages validates, the catalog step builds a catalog dnf reads"
 shellcheck -x -S warning scripts/release/tests/appstream-test.sh || fail=1
 scripts/release/tests/appstream-test.sh || fail=1
@@ -120,13 +156,15 @@ step "basalt-dev (scripts/dev/dev-repo.sh): ShellCheck, version ordering, Releas
 shellcheck -x -S warning scripts/dev/tests/dev-repo-test.sh || fail=1
 scripts/dev/tests/dev-repo-test.sh || fail=1
 
-step "basalt-release: ShellCheck, the dnf keys of a session without root, the desktop's serial console and Bluetooth repairs"
+step "basalt-release: ShellCheck, the dnf keys of a session without root, the desktop's serial console and Bluetooth repairs, the kept /home labels"
 shellcheck -x -S warning packages/basalt-release/basalt-dnf-user-keys packages/basalt-release/tests/dnf-user-keys-test.sh \
   packages/basalt-release/basalt-serial-console-repair packages/basalt-release/tests/serial-console-repair-test.sh \
-  packages/basalt-release/basalt-desktop-bluetooth packages/basalt-release/tests/desktop-bluetooth-test.sh || fail=1
+  packages/basalt-release/basalt-desktop-bluetooth packages/basalt-release/tests/desktop-bluetooth-test.sh \
+  packages/basalt-release/basalt-home-relabel packages/basalt-release/tests/home-relabel-test.sh || fail=1
 packages/basalt-release/tests/dnf-user-keys-test.sh || fail=1
 packages/basalt-release/tests/serial-console-repair-test.sh || fail=1
 packages/basalt-release/tests/desktop-bluetooth-test.sh || fail=1
+packages/basalt-release/tests/home-relabel-test.sh || fail=1
 
 step "basalt-snapshots: ShellCheck, basalt-rollback tests (kernels, the switch, relabel, prepared updates, the shutdown check, the dnf hook)"
 shellcheck -x -S warning packages/basalt-snapshots/basalt-rollback packages/basalt-snapshots/basalt-rollback-pending \
@@ -150,6 +188,10 @@ shellcheck -x -S warning packages/nvidia/check-identical.sh packages/nvidia/basa
   packages/nvidia/basalt-nvidia/99-zz-basalt-nvidia.install packages/nvidia/basalt-nvidia/basalt-nvidia-run \
   packages/nvidia/tests/basalt-nvidia-test.sh scripts/lab/nvidia-test.sh scripts/release/nonfree-kernels.sh || fail=1
 packages/nvidia/tests/basalt-nvidia-test.sh || fail=1
+
+step "NVIDIA kernel module alert: nonfree-kernel-check.sh against fake signed channels, the issue logic with a stub gh"
+shellcheck -x -S warning scripts/release/tests/nonfree-kernel-check-test.sh || fail=1
+scripts/release/tests/nonfree-kernel-check-test.sh || fail=1
 
 step "Python syntax: evaluation suite tools, ledger and gate lab fixtures"
 python3 -m py_compile eval/tools/*.py && rm -rf eval/tools/__pycache__ || fail=1
@@ -186,8 +228,10 @@ step "basalt-installer: ShellCheck and Python syntax (build, live image, lab tes
 shellcheck -x -S warning packages/basalt-installer/build.sh packages/basalt-installer/live/build-live.sh \
   packages/basalt-installer/live/mkosi.finalize.chroot packages/basalt-installer/live/mkosi.extra/usr/libexec/basalt-installer/ui-select packages/basalt-installer/live/mkosi.extra/usr/libexec/basalt-installer/ui-start \
   packages/basalt-installer/live/mkosi.extra/usr/libexec/basalt-installer/gui-session \
-  packages/basalt-installer/tests/*.sh || fail=1
+  packages/basalt-installer/tests/*.sh packages/basalt-installer/live/tests/*.sh \
+  packages/basalt-installer/live/desktop/mkosi.extra/usr/libexec/basalt-live/finalize-desktop || fail=1
 packages/basalt-installer/tests/gui-display-test.sh || fail=1
+packages/basalt-installer/live/tests/release-gate-test.sh || fail=1
 python3 -m py_compile packages/basalt-installer/tests/*.py && rm -rf packages/basalt-installer/tests/__pycache__ || fail=1
 
 [[ $fail == 0 ]] || die "lint failed"

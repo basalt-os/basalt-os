@@ -122,7 +122,10 @@ func (z Analyzer) AnalyzePath(ctx context.Context, dom, p string, write bool, la
 		if genericTypes[actual] || genericTypes[def] {
 			f.Features["generic_target"] = true
 		}
-		if want := z.candidateType(ctx, dom, class, perm, p, write); want != "" {
+		if TransientPath(c) {
+			f.Features["transient_path"] = true
+			f.Explanation = fmt.Sprintf("%s is in a temporary directory, which gets no permanent label rule; the program that uses it should keep its files in a place labeled for it", c)
+		} else if want := z.candidateType(ctx, dom, class, perm, p, write); want != "" {
 			f.Features["candidate_type"] = true
 			dir := labelDir(c, class)
 			f.Actions = []action.Action{{Kind: action.SELinuxFcontext, Params: map[string]string{"path": dir, "type": want}}}

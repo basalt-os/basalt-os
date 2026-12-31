@@ -328,6 +328,14 @@ func denialWhy(f *Facts, p phraser) string {
 // --- SELinux ---------------------------------------------------------------------
 
 func selinuxText(f *Facts, p phraser) Text {
+	switch f.Cause {
+	case "container":
+		return containerText(f, p)
+	case "runtime":
+		return runtimeText(f, p)
+	case "basalt":
+		return basaltText(f, p)
+	}
 	d, obj := f.V("domain"), object(f, p)
 	var t Text
 	switch f.Cause {
@@ -356,6 +364,9 @@ func selinuxText(f *Facts, p phraser) Text {
 		} else {
 			t.Headline = fmt.Sprintf(p.tr.T("SELinux blocked %s because a boolean that would allow this is off."), d)
 		}
+	case "agent":
+		t.Headline = fmt.Sprintf(p.tr.T("SELinux kept the agent %s out of %s: its confinement held, as designed."), d, obj)
+		t.Next = p.tr.T("Nothing needs to be done. An agent gets more access only through its own grants, never from a label or policy change.")
 	case "suspicious":
 		t.Headline = fmt.Sprintf(p.tr.T("SELinux stopped %s from touching %s, which is security sensitive. This looks like the policy doing its job."), d, obj)
 		t.Next = p.pick(i18n.M("Do not loosen the policy. Find out why the program tried this."),
@@ -375,9 +386,86 @@ func selinuxText(f *Facts, p phraser) Text {
 	} else {
 		t.Why = joinSentences(denialWhy(f, p), t.Why)
 	}
-	if f.Review && f.Cause != "suspicious" && f.Cause != "unknown" && t.Next == "" {
+	if f.Review && f.Cause != "suspicious" && f.Cause != "unknown" && f.Cause != "agent" && t.Next == "" {
 		t.Next = p.tr.T("The assistant is not confident enough to propose a change, so it needs a person to review it.")
 	}
+	return t
+}
+
+// containerText is the one report for denials of a container on files,
+// folders or devices of this computer (a bind mount without the relabel
+// option). It names no file: the person sees example names apart.
+func containerText(f *Facts, p phraser) Text {
+	var t Text
+	t.Headline = p.pick(i18n.M("A container was given a folder or device of this computer without permission to use it, and SELinux kept it out. Your files stay protected and nothing was changed."),
+		"SELinux kept a container out of a folder or device of this computer that it was given without permission to use it; the files stay protected.")
+	if f.V("permissive") == "yes" {
+		t.Headline = p.tr.T("A container used a folder or device of this computer without permission. SELinux is in permissive mode, so it only noted this; with SELinux enforcing, the container is kept out.")
+	}
+	n, objs := count(f.V("count")), count(f.V("objects"))
+	t.Why = fmt.Sprintf(p.tr.N("SELinux stopped %s %d time", "SELinux stopped %s %d times", n), f.V("domain"), n)
+	t.Why += " " + fmt.Sprintf(p.tr.N("on %d file, folder or device labeled %s", "on %d files, folders or devices labeled %s", objs), objs, f.V("target_types"))
+	if f.Has("comms") {
+		t.Why += " " + fmt.Sprintf(p.tr.T("(programs: %s)"), f.V("comms"))
+	}
+	t.Why += "."
+	var next []string
+	if f.Has("files") {
+		next = append(next, p.tr.T("If the container should use that folder, start it again with the relabel option on the volume: :z (for example -v /path:/data:z) when other containers share the folder, or :Z when only this container uses it."),
+			p.tr.T("Both change the folder's label for containers, and :Z makes it usable by that one container only: never use them on your home directory itself or on a system folder, give the container a folder of its own instead."))
+	}
+	if f.Has("files") {
+		next = append(next, p.tr.T("To let one container see the folders as they are, start that container with --security-opt label=disable (only that container runs without SELinux separation)."))
+	}
+	if f.Has("devices") {
+		next = append(next, p.tr.T("A device keeps its label: a container that must use it is started with --security-opt label=disable."))
+	}
+	next = append(next, p.tr.T("If the container was not meant to use them, nothing needs to be done."),
+		p.tr.T("The assistant proposes no label rule and no policy change for this."))
+	t.Next = joinSentences(next...)
+	return t
+}
+
+// runtimeText is the one note about harmless container runtime noise:
+// what was stopped, what it would have done, and that nothing is broken.
+func runtimeText(f *Facts, p phraser) Text {
+	var t Text
+	n := count(f.V("count"))
+	switch f.V("shape") {
+	case "stdio-pipe":
+		t.Headline = p.tr.T("A container tried to change the owner or mode of the pipes its runtime gave it for its output, and SELinux stopped that. Nothing is broken: the container keeps reading and writing them as before.")
+		t.Why = fmt.Sprintf(p.tr.N("SELinux stopped this %d time", "SELinux stopped this %d times", n), n)
+		if f.Has("comms") {
+			t.Why += " " + fmt.Sprintf(p.tr.T("(programs: %s)"), f.V("comms"))
+		}
+		t.Why += ". " + p.tr.T("Such a change (an entrypoint running chown or chmod on its standard output) would only have changed who owns those pipes; the program sees an error for that one step and goes on.")
+	default:
+		t.Headline = p.tr.T("The network helper of your containers (pasta) looked into a FUSE folder of yours, such as the document portal, while it set itself up, and SELinux stopped that. Nothing is broken: container networking works and the helper never needs those files.")
+		t.Why = fmt.Sprintf(p.tr.N("SELinux stopped this %d time", "SELinux stopped this %d times", n), n)
+		if f.Has("domains") {
+			t.Why += " " + fmt.Sprintf(p.tr.T("(domains: %s)"), f.V("domains"))
+		}
+		t.Why += "."
+	}
+	t.Next = joinSentences(p.tr.T("Nothing needs to be done, and the assistant proposes no change for this."),
+		p.tr.T("Later repeats are counted in this same note."))
+	return t
+}
+
+// basaltText is the report about a denial of one of Basalt's own domains:
+// a defect of Basalt, said plainly, with what to send when reporting it.
+func basaltText(f *Facts, p phraser) Text {
+	var t Text
+	t.Headline = fmt.Sprintf(p.tr.T("A Basalt component (%s) was blocked by SELinux. This is a problem in Basalt, not something you did."), f.V("domain"))
+	n := count(f.V("count"))
+	t.Why = fmt.Sprintf(p.tr.N("SELinux denied it the permission %s on %s labeled %s %d time", "SELinux denied it the permission %s on %s labeled %s %d times", n),
+		f.V("perm"), f.V("classes"), f.V("target_types"), n)
+	if f.Has("comms") {
+		t.Why += " " + fmt.Sprintf(p.tr.T("(programs: %s)"), f.V("comms"))
+	}
+	t.Why += "."
+	t.Next = joinSentences(p.tr.T("Please report it to the Basalt project (https://github.com/basalt-os/basalt-os/issues) with the output of the commands below: they show this report with its denials and the versions of the Basalt packages."),
+		p.tr.T("Do not change the policy for it yourself; the assistant proposes no change. Later repeats are counted in this same report."))
 	return t
 }
 

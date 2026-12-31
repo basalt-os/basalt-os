@@ -33,7 +33,7 @@
 
 Name:           basalt-release
 Version:        %{dist_version}
-Release:        14%{?dist}
+Release:        16%{?dist}
 Summary:        Basalt OS release files
 # Apache-2.0: Basalt OS files. MIT: systemd preset files taken from fedora-release.
 License:        Apache-2.0 AND MIT
@@ -66,6 +66,8 @@ Source29:       org.basalt-os.basalt.metainfo.xml.in
 Source30:       basalt-serial-console-repair
 Source31:       basalt-desktop-bluetooth
 Source32:       60-basalt-hardening.conf
+Source33:       basalt-home-relabel
+Source34:       basalt-home-relabel.service
 
 Provides:       basalt-release-identity = %{version}-%{release}
 Provides:       system-release
@@ -80,6 +82,8 @@ Conflicts:      generic-release
 Conflicts:      generic-release-common
 # %%check validates the AppStream metadata.
 BuildRequires:  appstream
+# %%{_unitdir} for basalt-home-relabel.service.
+BuildRequires:  systemd-rpm-macros
 # Fedora's repository definitions and package signing keys stay in use.
 Requires:       fedora-repos(%{dist_version})
 # No dependency on libdnf5 for /usr/share/dnf5/repos.override.d: this
@@ -112,14 +116,19 @@ Requires:       policycoreutils
 # presets of this package enable chronyd when it is installed.
 Requires:       chrony
 Requires(posttrans): coreutils
+# basalt-home-relabel: restorecon, find, flock and logger.
+Requires:       findutils
+Requires:       util-linux
+Requires(posttrans): policycoreutils findutils util-linux
 
 %description server
 Server defaults for Basalt OS: SSH with public keys only, a firewalld zone
 that only lets SSH in (made the default zone on first install), LLMNR and
 multicast DNS off in systemd-resolved, time synchronisation with chrony,
-Yama ptrace scope 1 (a process may only attach to its own children).
-SELinux is expected to be enforcing; installing this package warns when
-it is not.
+Yama ptrace scope 1 (a process may only attach to its own children),
+and a one-time background pass that gives the files of a kept /home the
+SELinux labels the policy assigns. SELinux is expected to be enforcing;
+installing this package warns when it is not.
 
 %prep
 %setup -q -c -T
@@ -253,6 +262,16 @@ install -Dpm 0644 10-basalt-resolved.conf %{buildroot}%{_prefix}/lib/systemd/res
 # Kernel settings: Yama ptrace scope 1 (only a parent may attach to its
 # children). Sorts after elfutils' 10-default-yama-scope.conf, which sets 0.
 install -Dpm 0644 60-basalt-hardening.conf %{buildroot}%{_prefix}/lib/sysctl.d/60-basalt-hardening.conf
+# SELinux labels of a kept /home, once, in the background (the script says
+# what it changes). Enabled statically: the unit runs only while
+# /var/lib/basalt-release/home-relabel/pending exists, which the installer
+# writes when it keeps a /home and %%posttrans writes when it finds entries
+# without the policy's label on an installed system.
+install -Dpm 0755 basalt-home-relabel %{buildroot}%{_libexecdir}/basalt-release/basalt-home-relabel
+install -Dpm 0644 basalt-home-relabel.service %{buildroot}%{_unitdir}/basalt-home-relabel.service
+install -d %{buildroot}%{_unitdir}/multi-user.target.wants
+ln -s ../basalt-home-relabel.service %{buildroot}%{_unitdir}/multi-user.target.wants/basalt-home-relabel.service
+install -d %{buildroot}%{_sharedstatedir}/basalt-release/home-relabel
 
 # AppStream metadata of the operating system (docs/appstream.md): the
 # component AppStream derives from os-release (HOME_URL and ID), with the
@@ -344,6 +363,10 @@ fi
 if [ -r %{_sysconfdir}/selinux/config ] && ! grep -qE '^SELINUX=enforcing' %{_sysconfdir}/selinux/config; then
     echo "basalt-release-server: warning: SELinux is not set to enforcing in /etc/selinux/config" >&2
 fi
+# Systems installed with a kept /home before 44-16: when a sample of /home
+# finds entries without the policy's label, label /home once in the
+# background (never again after a finished pass; nothing in a chroot).
+%{_libexecdir}/basalt-release/basalt-home-relabel schedule || :
 :
 
 %files
@@ -401,8 +424,30 @@ fi
 %dir %{_prefix}/lib/systemd/resolved.conf.d
 %{_prefix}/lib/systemd/resolved.conf.d/10-basalt.conf
 %{_prefix}/lib/sysctl.d/60-basalt-hardening.conf
+%{_libexecdir}/basalt-release/basalt-home-relabel
+%{_unitdir}/basalt-home-relabel.service
+%{_unitdir}/multi-user.target.wants/basalt-home-relabel.service
+%dir %{_sharedstatedir}/basalt-release
+%dir %{_sharedstatedir}/basalt-release/home-relabel
 
 %changelog
+* Tue Dec 29 2026 Basalt OS project <noreply@basalt-os.org> - 44-16
+- A kept /home gets the SELinux labels the policy assigns: the server
+  package ships basalt-home-relabel and its unit, which label every file
+  under /home once, in the background at idle CPU and IO priority
+  (restorecon -R without -F: customizable types stay; contents, owners
+  and modes never change). The installer asks for it when it keeps a
+  /home; on systems installed before, this update samples /home and
+  starts it when entries lack the policy's label. A stopped pass carries
+  on at the next boot; a finished one never runs again.
+  basalt-home-relabel status shows where it is.
+
+* Tue Dec 29 2026 Basalt OS project <noreply@basalt-os.org> - 44-15
+- New build for the first published image, 44.0-alpha.1: built with
+  BASALT_STAGE=alpha.1, os-release says VERSION="44.0 (alpha.1)" and
+  BASALT_STAGE=alpha.1. Nothing else changes; a build with the default
+  stage still says dev.
+
 * Fri Dec 04 2026 Basalt OS project <noreply@basalt-os.org> - 44-14
 - Desktop edition, once per system on update: console=ttyS0,115200n8
   comes off the kernel command line (/etc/kernel/cmdline,

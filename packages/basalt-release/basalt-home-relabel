@@ -1,0 +1,322 @@
+#!/usr/bin/bash
+# One-time SELinux labelling of a kept /home (basalt-release-server).
+#
+# When the installer keeps an existing /home partition, its files keep the
+# labels they had: files written by a system that did not label them (no
+# security.selinux attribute) or labelled with types this policy does not
+# know read as unlabeled_t, and so do files created later inside such a
+# directory. Confined programs are then denied access to them. This tool
+# gives every file under /home the label the policy assigns, once, in the
+# background:
+#
+#   basalt-home-relabel run       the pass (basalt-home-relabel.service)
+#   basalt-home-relabel detect    a cheap sample of /home: exit 0 when some
+#                                 entries do not carry the policy's label,
+#                                 1 when the sample is clean, 2 when SELinux
+#                                 is off or /home is missing
+#   basalt-home-relabel schedule  package scriptlet: on a running system
+#                                 with no finished pass, detect and, when
+#                                 needed, mark the pass pending and start it
+#   basalt-home-relabel status    the state, for people
+#
+# The pass is restorecon -R without -F: an entry whose type differs from
+# the policy's default (no label, unlabeled_t, a type this policy does not
+# know or does not give it) gets the default; types the policy lists as
+# customizable (container_file_t on a volume, for example) stay as they
+# are, and so do the SELinux user, role and level of an entry that already
+# has a valid type. Contents, owners, modes and the other attributes are
+# never changed (setting the label changes the entry's change time, as for
+# any relabel), nothing is deleted, and other file systems mounted below
+# /home are entered only when they carry SELinux labels (restorecon skips
+# the others). /home/.snapshots (read-only snapshots) is left out.
+# Immutable entries cannot be relabelled and are reported.
+#
+# Resumable: /home is split into units (each entry of /home on its own,
+# then each directory one level below with its whole tree, and the other
+# entries of each home directory together); finished units are recorded,
+# and a pass that is stopped (shutdown, systemctl stop) carries on from the
+# next unit at the next boot. Labelling an entry that already has the
+# right label only reads it, so repeating a unit is cheap and safe.
+#
+# State: /var/lib/basalt-release/home-relabel/
+#   pending      present while a pass is due (the unit's condition); the
+#                installer writes it when it keeps a /home
+#   units.done   finished units (NUL separated)
+#   state        progress, key=value (also the unit's status text)
+#   done         written once the pass has finished; nothing runs again
+#
+# Test hooks: BASALT_ROOT (a fixture tree instead of /, for state and
+# /home), BASALT_RESTORECON, BASALT_SYSTEMCTL, BASALT_NOTIFY (systemd-notify),
+# BASALT_SELINUXENABLED, BASALT_NO_LOGGER=1, BASALT_SAMPLE (entries sampled
+# per level, default 2000).
+set -u
+
+root=${BASALT_ROOT:-}
+home=$root/home
+state=$root/var/lib/basalt-release/home-relabel
+restorecon_cmd=${BASALT_RESTORECON:-restorecon}
+systemctl_cmd=${BASALT_SYSTEMCTL:-systemctl}
+notify_cmd=${BASALT_NOTIFY:-systemd-notify}
+selinuxenabled_cmd=${BASALT_SELINUXENABLED:-selinuxenabled}
+sample=${BASALT_SAMPLE:-2000}
+unit=basalt-home-relabel.service
+as_unit=0
+
+log() {
+  echo "basalt-home-relabel: $*"
+  # The unit's output already reaches the journal with this tag.
+  if [ -z "${BASALT_NO_LOGGER:-}" ] && [ "$as_unit" = 0 ] && command -v logger >/dev/null 2>&1; then
+    logger -t basalt-home-relabel -- "$*" 2>/dev/null || :
+  fi
+}
+
+# notify TEXT: the unit's status line (systemctl status), when run by systemd.
+notify() {
+  if [ -n "${NOTIFY_SOCKET:-}" ] && command -v "$notify_cmd" >/dev/null 2>&1; then
+    "$notify_cmd" --status="$1" 2>/dev/null || :
+  fi
+}
+
+usable() {
+  "$selinuxenabled_cmd" 2>/dev/null && [ -d "$home" ] && [ ! -L "$home" ]
+}
+
+# --- detect ---------------------------------------------------------------------
+# Up to $sample entries at each of the first three levels below /home (the
+# home directories, what they hold, one level more), checked with
+# restorecon -n -v: it names every entry it would relabel. find stops as
+# soon as head has enough, so a huge directory costs no more than the
+# sample.
+detect() {
+  usable || return 2
+  local level n=0 out e
+  local -a tops=()
+  while IFS= read -r -d '' e; do
+    tops+=("$e")
+  done < <(find "$home" -mindepth 1 -maxdepth 1 ! -path "$home/.snapshots" -print0 2>/dev/null)
+  [ ${#tops[@]} -gt 0 ] || { echo 0; return 1; }
+  for level in 0 1 2; do
+    out=$(find "${tops[@]}" -mindepth "$level" -maxdepth "$level" -print0 2>/dev/null |
+      head -z -n "$sample" | "$restorecon_cmd" -n -v -0 -f - 2>/dev/null | grep -c '^Would relabel')
+    n=$((n + ${out:-0}))
+  done
+  echo "$n"
+  [ "$n" -gt 0 ]
+}
+
+# --- the pass ---------------------------------------------------------------------
+declare -A finished=()
+
+load_done() {
+  local p
+  [ -f "$state/units.done" ] || return 0
+  while IFS= read -r -d '' p; do
+    finished[$p]=1
+  done <"$state/units.done"
+}
+
+mark_done() {
+  printf '%s\0' "$1" >>"$state/units.done"
+  finished[$1]=1
+}
+
+# Counters for the progress line.
+units_total=0 units_done=0 entries=0 failed=0 started=0
+
+write_state() {
+  local now elapsed rate eta="" used
+  now=$(date +%s)
+  elapsed=$((now - started))
+  [ "$elapsed" -gt 0 ] || elapsed=1
+  rate=$((entries / elapsed))
+  # Used inodes of the /home file system: the number of entries to visit on
+  # ext4 and xfs (btrfs reports none, then there is no estimate).
+  used=$(stat -f -c '%c %d' "$home" 2>/dev/null | awk '$1 > 0 { print $1 - $2 }')
+  if [ -n "$used" ] && [ "$rate" -gt 0 ] && [ "$used" -gt "$entries" ]; then
+    eta=$(((used - entries) / rate))
+  fi
+  {
+    echo "phase=$1"
+    echo "started=$started"
+    echo "units_done=$units_done"
+    echo "units_total=$units_total"
+    echo "entries=$entries"
+    echo "entries_estimate=${used:-}"
+    echo "rate_per_second=$rate"
+    echo "eta_seconds=$eta"
+    echo "failed_units=$failed"
+  } >"$state/state.tmp" && mv -f "$state/state.tmp" "$state/state"
+  local text="labelling /home: $units_done of $units_total parts, $entries entries checked"
+  [ -n "$eta" ] && text="$text, about $(((eta + 59) / 60)) min left"
+  notify "$text"
+}
+
+# relabel ARGS...: restorecon over the given paths, counting the entries it
+# visits as it goes (its -p counter, redrawn with a carriage return every
+# thousand entries: "\r 12k"), so the state and the unit's status line move
+# during a long part too.
+relabel() {
+  local base=$entries line k=0 last=$SECONDS rc pid
+  : >"$state/last.err"
+  while IFS= read -r -d $'\r' line || [ -n "$line" ]; do
+    line=${line//[[:space:]]/}
+    case $line in
+      *[0-9]k) k=${line%k} ;;
+    esac
+    if [ $((SECONDS - last)) -ge 5 ]; then
+      entries=$((base + k * 1000))
+      write_state running
+      last=$SECONDS
+    fi
+  done < <("$restorecon_cmd" -p "$@" 2>"$state/last.err" 9>&-)
+  pid=$!
+  rc=0
+  wait "$pid" 2>/dev/null || rc=$?
+  entries=$((base + k * 1000))
+  if [ "$rc" -ne 0 ] || [ -s "$state/last.err" ]; then
+    failed=$((failed + 1))
+    sed 's/^/  /' "$state/last.err" | head -n 20 >>"$state/errors"
+  fi
+  return 0
+}
+
+on_term() {
+  write_state stopped
+  log "stopped after $units_done of $units_total parts; the next start carries on"
+  exit 143
+}
+
+run() {
+  usable || { log "SELinux is off or there is no /home: nothing to label"; return 0; }
+  [ -e "$state/pending" ] || return 0
+  [ -e "$state/done" ] && { rm -f "$state/pending"; return 0; }
+  # One pass at a time (the unit, or someone running it by hand). The
+  # commands it starts do not inherit the lock (9>&-).
+  exec 9>"$state/lock"
+  flock -n 9 || { log "a pass is already running"; return 0; }
+  trap on_term TERM INT
+  load_done
+  started=$(date +%s)
+  : >"$state/errors"
+
+  # The units, in order: /home and its entries (the home directories first,
+  # so new files in them get the right label at once), then the trees one
+  # level below each home directory.
+  local -a top=() trees=() batch_dirs=()
+  local e c
+  while IFS= read -r -d '' e; do
+    top+=("$e")
+  done < <(find "$home" -mindepth 1 -maxdepth 1 ! -path "$home/.snapshots" -print0 2>/dev/null | sort -z)
+  for e in "${top[@]}"; do
+    [ -d "$e" ] && [ ! -L "$e" ] || continue
+    batch_dirs+=("$e")
+    while IFS= read -r -d '' c; do
+      trees+=("$c")
+    done < <(find "$e" -mindepth 1 -maxdepth 1 -type d -print0 2>/dev/null | sort -z)
+  done
+  units_total=$((1 + ${#batch_dirs[@]} + ${#trees[@]}))
+  units_done=${#finished[@]}
+  [ "$units_done" -gt 0 ] && log "carrying on: $units_done of $units_total parts were done before"
+  [ "$units_done" -eq 0 ] && log "labelling every file under /home for SELinux (once, in the background)"
+  write_state running
+
+  # 1. /home itself and each of its entries, without their contents.
+  if [ -z "${finished[@top]:-}" ]; then
+    relabel "$home" "${top[@]}"
+    mark_done @top
+    units_done=$((units_done + 1))
+    write_state running
+  fi
+  # 2. The entries of each home directory that are not directories.
+  for e in "${batch_dirs[@]}"; do
+    [ -z "${finished[@files:$e]:-}" ] || continue
+    find "$e" -mindepth 1 -maxdepth 1 ! -type d -print0 2>/dev/null |
+      "$restorecon_cmd" -0 -f - 2>>"$state/last.err.files" 9>&- || :
+    if [ -s "$state/last.err.files" ]; then
+      failed=$((failed + 1))
+      sed 's/^/  /' "$state/last.err.files" | head -n 20 >>"$state/errors"
+    fi
+    rm -f "$state/last.err.files"
+    mark_done "@files:$e"
+    units_done=$((units_done + 1))
+    write_state running
+  done
+  # 3. Each directory one level below a home directory, with its tree.
+  local last=0 now
+  for c in "${trees[@]}"; do
+    [ -z "${finished[$c]:-}" ] || continue
+    relabel -R "$c"
+    mark_done "$c"
+    units_done=$((units_done + 1))
+    now=$(date +%s)
+    if [ $((now - last)) -ge 5 ]; then
+      write_state running
+      last=$now
+    fi
+  done
+  rm -f "$state/last.err"
+
+  local took=$(($(date +%s) - started))
+  write_state finished
+  {
+    echo "finished=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    echo "seconds=$took"
+    echo "entries=$entries"
+    echo "failed_units=$failed"
+  } >"$state/done"
+  rm -f "$state/pending"
+  if [ "$failed" -gt 0 ]; then
+    log "finished in ${took}s; $failed part(s) had entries that could not be labelled (see $state/errors)"
+  else
+    log "finished in ${took}s: every file under /home has the label the policy assigns"
+  fi
+  notify "finished: /home is labelled"
+  return 0
+}
+
+# --- schedule (package scriptlet) ---------------------------------------------------
+schedule() {
+  # Only on a running system (an installer's chroot writes pending itself).
+  [ -d "$root/run/systemd/system" ] || return 0
+  [ -e "$state/done" ] && return 0
+  if [ ! -e "$state/pending" ]; then
+    local n
+    n=$(detect) || return 0
+    mkdir -p "$state" || return 0
+    printf 'update %s: %s sampled entries without the policy label\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$n" >"$state/pending"
+    log "$n sampled entries under /home do not carry the policy's label: labelling /home in the background"
+  fi
+  "$systemctl_cmd" daemon-reload >/dev/null 2>&1 || :
+  "$systemctl_cmd" start --no-block "$unit" >/dev/null 2>&1 || :
+  return 0
+}
+
+status() {
+  if [ -e "$state/done" ]; then
+    echo "The files under /home have the labels the policy assigns (one-time pass finished)."
+    sed 's/^/  /' "$state/done"
+  elif [ -e "$state/pending" ]; then
+    echo "A one-time labelling pass of /home is due or running (basalt-home-relabel.service)."
+    [ -f "$state/state" ] && sed 's/^/  /' "$state/state"
+  else
+    echo "No labelling pass of /home is due."
+  fi
+  if [ -s "$state/errors" ]; then
+    echo "Entries that could not be labelled:"
+    head -n 40 "$state/errors"
+  fi
+}
+
+case "${1:-}" in
+  run)
+    [ -n "${INVOCATION_ID:-}" ] && as_unit=1
+    run
+    ;;
+  detect) detect ;;
+  schedule) schedule ;;
+  status) status ;;
+  *)
+    echo "usage: basalt-home-relabel run|detect|schedule|status" >&2
+    exit 2
+    ;;
+esac

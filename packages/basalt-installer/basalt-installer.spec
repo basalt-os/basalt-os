@@ -3,7 +3,7 @@
 # and a graphical frontend (Quickshell) in the -gui subpackage.
 
 Name:           basalt-installer
-Version:        0.2.7
+Version:        0.2.10
 Release:        1%{?dist}
 Summary:        Basalt OS installer: plan engine, text and graphical frontends
 
@@ -113,6 +113,27 @@ done
 %{_datadir}/basalt-installer/gui/
 
 %changelog
+* Wed Dec 30 2026 Basalt OS project <noreply@basalt-os.org> - 0.2.10-1
+- The repositories page describes basalt as the official Basalt OS
+  channel (the Basalt OS packages and their updates), in both
+  installers, instead of "security and identity updates".
+
+* Tue Dec 29 2026 Basalt OS project <noreply@basalt-os.org> - 0.2.9-1
+- A kept /home gets the SELinux labels the policy assigns: the
+  installation writes /var/lib/basalt-release/home-relabel/pending into
+  the new system, and basalt-home-relabel.service (basalt-release-server
+  44-16) labels every file under /home once, in the background from the
+  first boot. The installation itself still never walks the kept /home,
+  so it takes no longer; contents, owners and modes are not changed. Both
+  installers say so on the /home pages.
+
+* Tue Dec 29 2026 Basalt OS project <noreply@basalt-os.org> - 0.2.8-1
+- The SSH server follows the edition: a desktop install leaves sshd off
+  (disabled again after openssh-server's preset enabled it) and writes a
+  firewall zone basalt without SSH; a server keeps sshd on and SSH open.
+  The plan's ssh.enabled sets it either way, the graphical installer has
+  a "Start the SSH server" choice, and the review says whether it is on.
+
 * Fri Dec 04 2026 Basalt OS project <noreply@basalt-os.org> - 0.2.7-1
 - The serial console (console=ttyS0,115200n8 and GRUB's serial
   terminal) goes on a desktop only when the installing machine has a

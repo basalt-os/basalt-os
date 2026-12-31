@@ -1,0 +1,9 @@
+Updating and loading repositories:
+ Lab selfsigned                         ???% |   0.0   B/s |   0.0   B |  00m00s
+>>> Curl error (60): SSL peer certificate or SSH remote key was not OK for https://repo.lab.invalid:8444/repodata/repomd.xml [SSL certificate OpenSSL verify result: self-signed certificate (18)] - https://repo.lab.invalid:8444/repodata/repomd.xml
+>>> Curl error (60): SSL peer certificate or SSH remote key was not OK for https://repo.lab.invalid:8444/repodata/repomd.xml [SSL certificate OpenSSL verify result: self-signed certificate (18)] - https://repo.lab.invalid:8444/repodata/repomd.xml
+>>> Curl error (60): SSL peer certificate or SSH remote key was not OK for https://repo.lab.invalid:8444/repodata/repomd.xml [SSL certificate OpenSSL verify result: self-signed certificate (18)] - https://repo.lab.invalid:8444/repodata/repomd.xml
+>>> Curl error (60): SSL peer certificate or SSH remote key was not OK for https://repo.lab.invalid:8444/repodata/repomd.xml [SSL certificate OpenSSL verify result: self-signed certificate (18)] - https://repo.lab.invalid:8444/repodata/repomd.xml
+>>> Usable URL not found
+Failed to download metadata (baseurl: "https://repo.lab.invalid:8444/") for repository "selfsigned": Usable URL not found
+exit=1

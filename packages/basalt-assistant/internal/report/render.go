@@ -25,6 +25,10 @@ type Options struct {
 	// daemon's log, MCP clients), i18n.Local() the reader's language (the
 	// command line). Commands, ids, codes and evidence stay as they are.
 	Tr i18n.Tr
+	// PersonOnly shows the details for the person only (example names of
+	// the person's files, proposal.PersonOnly): `basalt show` at the
+	// command line and the desktop, never the daemon's log or MCP clients.
+	PersonOnly bool
 }
 
 // Parts is a rendered proposal in three pieces, so the prose in the
@@ -125,6 +129,13 @@ func RenderWith(p *proposal.Proposal, o Options) Parts {
 		}
 		for _, l := range next {
 			b.WriteString("  " + l + "\n")
+		}
+	}
+
+	if o.PersonOnly && p.PersonOnly != nil && len(p.PersonOnly.Examples) > 0 {
+		b.WriteString("\n" + tr.T("Some of them (shown to you only, never to agents)") + "\n")
+		for _, e := range p.PersonOnly.Examples {
+			b.WriteString("  - " + e + "\n")
 		}
 	}
 
@@ -294,6 +305,12 @@ func nextCommands(tr i18n.Tr, p *proposal.Proposal, fp string) []string {
 			cmds = append(cmds, "sudo systemctl restart "+f.Subject)
 		case f.Kind == "disk" && f.V("confined") == "yes" && !f.OK:
 			cmds = append(cmds, "sudo basalt disk")
+		case f.Kind == "selinux" && f.Cause == BasaltCause && p.ID != "" && p.ID != "preview":
+			// What to send with the defect report.
+			out = append(out, tr.T("To report it, send the output of:"))
+			for _, c := range []string{"basalt show " + p.ID + " --verbose", "rpm -qa 'basalt*' | sort", "cat /etc/os-release"} {
+				out = append(out, "  $ "+c)
+			}
 		}
 		if len(cmds) > 0 {
 			out = append(out, tr.T("Commands you may run yourself:"))

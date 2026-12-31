@@ -55,6 +55,21 @@ var avcClasses = map[string]string{
 	selinux.ClassMislabeled: "wrong file label", selinux.ClassMissingFcontext: "no label rule for this place",
 	selinux.ClassPort: "port not labeled for it", selinux.ClassBoolean: "a boolean is off",
 	selinux.ClassUnknown: "no known fix", selinux.ClassSuspicious: "looks deliberate",
+	AgentCause: "an agent was kept out",
+}
+
+// AgentCause is the cause of a denial of an agent (basalt_agent_*): its
+// confinement held, as designed. Never "looks deliberate": the agents'
+// domains are Basalt's own.
+const AgentCause = "agent"
+
+// avcCause is the cause a denial group is reported with: the decision's
+// class, or AgentCause for an agent.
+func avcCause(it diag.SELinuxItem) string {
+	if selinux.AgentDomain(it.Fix.Group.AVC.SType()) {
+		return AgentCause
+	}
+	return it.Decision.Answer.Top
 }
 
 var diskCauses = map[string]string{"snapshots": "snapshots hold the space", "journal": "large journal",
@@ -323,10 +338,13 @@ func FromUnit(source string, r *diag.UnitReport) *proposal.Proposal {
 
 // SELinuxFacts are the facts of one denial group.
 func SELinuxFacts(it diag.SELinuxItem) *explain.Facts {
+	if it.Container != nil {
+		return ContainerFacts(*it.Container)
+	}
 	a := it.Fix.Group.AVC
-	f := explain.New("selinux", it.Decision.Answer.Top, a.SType())
+	f := explain.New("selinux", avcCause(it), a.SType())
 	avcFacts(f, it.Fix)
-	f.Review = !it.Decision.Confident || f.Cause == selinux.ClassUnknown || f.Cause == selinux.ClassSuspicious
+	f.Review = f.Cause != AgentCause && (!it.Decision.Confident || f.Cause == selinux.ClassUnknown || f.Cause == selinux.ClassSuspicious)
 	if !it.Decision.Confident {
 		f.Set("confidence", pct2(it.Decision.Answer.Confidence)).Set("threshold", pct2(it.Decision.Threshold))
 	}
@@ -339,13 +357,18 @@ func SELinuxFacts(it diag.SELinuxItem) *explain.Facts {
 
 // FromSELinux builds a proposal from one denial group.
 func FromSELinux(source string, it diag.SELinuxItem) *proposal.Proposal {
+	if it.Container != nil {
+		return FromContainer(source, *it.Container)
+	}
 	a := it.Fix.Group.AVC
 	p := base(source, "selinux", a.SType()+" -> "+a.TType(), "avc:"+a.Key())
 	p.Facts = SELinuxFacts(it)
+	cause := avcCause(it)
 	p.Title = fmt.Sprintf("SELinux blocked %s (%s) on %s: %s", a.SType(), strings.Join(a.Perms, " "),
-		objectOf(it.Fix), phrase(avcClasses, it.Decision.Answer.Top))
+		objectOf(it.Fix), phrase(avcClasses, cause))
 	p.Report = it.Fix.Explanation + "."
-	switch it.Decision.Answer.Top {
+	switch cause {
+	case AgentCause:
 	case selinux.ClassSuspicious:
 		p.Report += " The target is security sensitive: this looks like the policy doing its job. No change is proposed; find out why the program tried this."
 	case selinux.ClassUnknown:

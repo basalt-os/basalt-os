@@ -82,7 +82,7 @@ func TestRecheckClosesStaleProposals(t *testing.T) {
 // limit never closes a problem that is still there.
 func TestStillFailedUnitIsSeenAgain(t *testing.T) {
 	g, st, _ := newEngine(t, 20)
-	g.Env.R = &runner.Fake{Answers: map[string]runner.Result{"systemctl is-active nginx.service": {Out: "failed\n"}}}
+	g.Env.R = &runner.Fake{Answers: map[string]runner.Result{"systemctl is-active -- nginx.service": {Out: "failed\n"}}}
 	stored(t, st, "p-000007", "unit", "daemon", 2*time.Hour)
 	p := status(t, st, "p-000007")
 	p.Subject = "nginx.service"

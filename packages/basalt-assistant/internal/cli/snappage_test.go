@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -59,12 +60,35 @@ func (f *btrfsFake) Read(ctx context.Context, argv ...string) runner.Result {
 	return runner.Result{Code: 1}
 }
 
+// snapNow is the clock the fake snapshots' dates come from (a test of the
+// clock replaces it).
+var snapNow = time.Now
+
+// snapBases holds the time each test's fake snapshots start from.
+var snapBases sync.Map
+
+// snapBase is the time the fake snapshots of one test start from, the same
+// for every snapApp call of that test: info.xml dates have whole seconds
+// and are part of a snapshot's identity (diag.SnapIdentity), so an
+// identity taken from one app is the identity of the same snapshot in the
+// next one, wherever the clock is between the two calls.
+func snapBase(t *testing.T) time.Time {
+	t.Helper()
+	if v, ok := snapBases.Load(t); ok {
+		return v.(time.Time)
+	}
+	at := snapNow().Add(-48 * time.Hour).UTC().Truncate(time.Second)
+	snapBases.Store(t, at)
+	t.Cleanup(func() { snapBases.Delete(t) })
+	return at
+}
+
 func snapApp(t *testing.T, argv []string, f *btrfsFake, n int) (*app, *bytes.Buffer, string) {
 	t.Helper()
 	d := t.TempDir()
 	sd := filepath.Join(d, "snap")
 	var sub strings.Builder
-	at := time.Now().Add(-48 * time.Hour).UTC()
+	at := snapBase(t)
 	for i := 1; i <= n; i++ {
 		typ, pre, ud := "single", "", ""
 		if i > 1 && i%2 == 0 {
@@ -99,6 +123,9 @@ func snapApp(t *testing.T, argv []string, f *btrfsFake, n int) (*app, *bytes.Buf
 	env.R, env.Policy, env.Isolate = f, selinux.NewPolicy(f), nil
 	env.SnapshotDir = sd
 	env.CanList = nil
+	// The host's own snapper configuration and published snapshot list
+	// are never part of a test.
+	env.SnapperConfig, env.SnapshotIndexPath = filepath.Join(d, "snapper-root"), filepath.Join(d, "snapshots.json")
 	env.HistoryPath = filepath.Join(d, "history.jsonl")
 	out := &bytes.Buffer{}
 	a := &app{o: o, cfg: cfg, env: env, layer: layer, store: proposal.Store{Dir: filepath.Join(d, "proposals")},

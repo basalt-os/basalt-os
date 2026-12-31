@@ -213,7 +213,7 @@ func (m *model) enterStorage(s screen) {
 		m.picker = ui.NewPicker(i18n.T("Where /home (the users' files) lives"), []string{fresh, existing}, cur)
 	case scHomePick:
 		m.homePick = kit.RowPicker{Title: i18n.T("Which partition holds the existing /home?"),
-			Body:    i18n.T("It is never formatted: it is opened, mounted on /home and set up to open at boot. Only the new user's directory is created on it."),
+			Body:    i18n.T("It is never formatted: it is opened, mounted on /home and set up to open at boot. Only the new user's directory is created on it; from the first start, its files get the SELinux labels of this system in the background."),
 			Columns: []ui.Column{{Title: i18n.T("Partition"), Width: 16}, {Title: i18n.T("Size"), Width: 10}, {Title: i18n.T("Contents"), Width: 14}, {Title: i18n.T("Label"), Width: 12, Flex: true}}}
 		for i, c := range m.homeCands {
 			m.homePick.Rows = append(m.homePick.Rows, kit.Row{Cells: []string{c.Path, probe.HumanSize(c.Bytes), c.FSType, c.Label}})
@@ -240,7 +240,7 @@ func (m *model) enterStorage(s screen) {
 		}
 		n := kit.TextField(i18n.T("User name"), name, "")
 		h := kit.TextField(i18n.T("Home directory"), home, "/home/"+name+"-basalt")
-		h.Help = i18n.T("A directory of its own keeps Basalt OS settings apart from the other system's. Nothing in the other directories is changed.")
+		h.Help = i18n.T("A directory of its own keeps Basalt OS settings apart from the other system's. The files in the other directories keep their contents, owners and permissions.")
 		m.form = kit.NewForm(i18n.T("Your user on the existing /home"), "", n, h)
 		m.form.Fields[1].Validate = func(v string) string {
 			if !strings.HasPrefix(v, "/home/") || len(v) <= len("/home/") || strings.Contains(v, "..") {

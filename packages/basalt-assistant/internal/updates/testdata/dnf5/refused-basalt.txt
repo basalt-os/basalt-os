@@ -1,0 +1,9 @@
+Updating and loading repositories:
+ Basalt OS 44 - x86_64                  ???% |   0.0   B/s |   0.0   B |  00m00s
+>>> Curl error (7): Could not connect to server for http://127.0.0.1:8088/repodata/repomd.xml [Failed to connect to 127.0.0.1 port 8088 after 0 ms: Could not connect to server] - http://127.0.0.1:8088/repodata/repomd.xml
+>>> Curl error (7): Could not connect to server for http://127.0.0.1:8088/repodata/repomd.xml [Failed to connect to 127.0.0.1 port 8088 after 0 ms: Could not connect to server] - http://127.0.0.1:8088/repodata/repomd.xml
+>>> Curl error (7): Could not connect to server for http://127.0.0.1:8088/repodata/repomd.xml [Failed to connect to 127.0.0.1 port 8088 after 0 ms: Could not connect to server] - http://127.0.0.1:8088/repodata/repomd.xml
+>>> Curl error (7): Could not connect to server for http://127.0.0.1:8088/repodata/repomd.xml [Failed to connect to 127.0.0.1 port 8088 after 0 ms: Could not connect to server] - http://127.0.0.1:8088/repodata/repomd.xml
+>>> Usable URL not found
+Failed to download metadata (baseurl: "http://127.0.0.1:8088/") for repository "basalt": Usable URL not found
+exit=1

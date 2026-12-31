@@ -15,7 +15,8 @@
 # checksum in the signed primary metadata. Anything else stops the mirror.
 # An existing OUT_DIR/<releasever>/<arch> is replaced. dnf then checks the
 # signatures again when it installs from the mirror (gpgcheck=1,
-# repo_gpgcheck=1).
+# repo_gpgcheck=1). OB_MIRROR_SUB=source mirrors the source RPMs
+# (<releasever>/source/) instead of the binary tree.
 source "$(dirname "$0")/../lib.sh"
 
 : "${OB_REPO:=basalt}"
@@ -24,6 +25,9 @@ case "$OB_REPO" in basalt | basalt-tools | basalt-testing | basalt-nonfree | bas
 : "${OB_SIGNING_SUBKEY:=302461D26520E077D07FFCA9AA27C62C36CCFC4B}"
 : "${OB_RELEASE_PUBKEY:=$REPO_ROOT/packages/basalt-release/RPM-GPG-KEY-basalt}"
 : "${OB_PUBKEY_URL:=$OB_PUBLIC_URL/keys/openbasalt-release-key.asc}"
+: "${OB_MIRROR_SUB:=$ARCH}"
+[[ "$OB_MIRROR_SUB" == "$ARCH" || "$OB_MIRROR_SUB" == source ]] || die "OB_MIRROR_SUB must be $ARCH or source"
+sub="$OB_MIRROR_SUB"
 out="${1:?usage: OB_REPO=basalt $0 OUT_DIR}"
 for c in curl gpg python3 zstd; do command -v "$c" >/dev/null || die "$c not installed"; done
 mkdir -p "$out"
@@ -43,7 +47,7 @@ fetch() {
   [[ "$code" == 200 ]] || die "$1: HTTP $code"
 }
 
-url="$OB_PUBLIC_URL/$OB_REPO/$FEDORA_RELEASE/$ARCH"
+url="$OB_PUBLIC_URL/$OB_REPO/$FEDORA_RELEASE/$sub"
 tmp="$work/tree"
 mkdir -p "$tmp/repodata"
 fetch "$url/repodata/repomd.xml?v=$(date +%s)" "$tmp/repodata/repomd.xml"
@@ -90,8 +94,8 @@ PY
 n=0
 while read -r sum name; do
   # Reuse an identical file from a previous mirror.
-  if [[ -f "$out/$FEDORA_RELEASE/$ARCH/$name" && "$(sha256sum "$out/$FEDORA_RELEASE/$ARCH/$name" | cut -d' ' -f1)" == "$sum" ]]; then
-    cp -p "$out/$FEDORA_RELEASE/$ARCH/$name" "$tmp/$name"
+  if [[ -f "$out/$FEDORA_RELEASE/$sub/$name" && "$(sha256sum "$out/$FEDORA_RELEASE/$sub/$name" | cut -d' ' -f1)" == "$sum" ]]; then
+    cp -p "$out/$FEDORA_RELEASE/$sub/$name" "$tmp/$name"
   else
     fetch "$url/$name" "$tmp/$name"
     [[ "$(sha256sum "$tmp/$name" | cut -d' ' -f1)" == "$sum" ]] || die "$url/$name: checksum mismatch"
@@ -99,8 +103,8 @@ while read -r sum name; do
   n=$((n + 1))
 done <"$work/list"
 
-rm -rf "${out:?}/${FEDORA_RELEASE:?}/${ARCH:?}"
+rm -rf "${out:?}/${FEDORA_RELEASE:?}/${sub:?}"
 mkdir -p "$out/$FEDORA_RELEASE"
-mv "$tmp" "$out/$FEDORA_RELEASE/$ARCH"
+mv "$tmp" "$out/$FEDORA_RELEASE/$sub"
 cp "$OB_RELEASE_PUBKEY" "$out/RPM-GPG-KEY-basalt"
-log "mirrored $url: $n packages, metadata signed by subkey ${OB_SIGNING_SUBKEY^^}, in $out/$FEDORA_RELEASE/$ARCH"
+log "mirrored $url: $n packages, metadata signed by subkey ${OB_SIGNING_SUBKEY^^}, in $out/$FEDORA_RELEASE/$sub"

@@ -449,7 +449,7 @@ Item {
                     Choice { width: pageCol.width; title: qsTr("A new /home on this disk"); checked: root.plan && !(root.plan.home && root.plan.home.existing)
                         onPicked: root.edit(p => { p.home = {}; root.fixSubvols(p); }) }
                     Choice { width: pageCol.width; title: qsTr("An existing /home partition: keep its files")
-                        detail: qsTr("It is never formatted: it is opened, mounted on /home and set up to open at boot")
+                        detail: qsTr("It is never formatted: it is opened, mounted on /home and set up to open at boot; from the first start, its files get the SELinux labels of this system in the background")
                         checked: root.plan && !!(root.plan.home && root.plan.home.existing)
                         onPicked: { root.loadHomeCands(); root.edit(p => { p.home = { existing: { device: "", tpm2: false } }; if (p.encryption.scope === "home") p.encryption.scope = "system"; root.fixSubvols(p); }); } }
                     Repeater {
@@ -483,7 +483,7 @@ Item {
                     }
                     Field { width: parent.width; label: qsTr("Home directory of the new user")
                         visible: root.plan && root.plan.home && root.plan.home.existing && root.plan.accounts.user
-                        help: qsTr("A directory of its own keeps Basalt OS settings apart from the other system's. Nothing in the other directories is changed.")
+                        help: qsTr("A directory of its own keeps Basalt OS settings apart from the other system's. The files in the other directories keep their contents, owners and permissions.")
                         text: root.plan && root.plan.accounts.user ? (root.plan.accounts.user.home_dir || "") : ""
                         onTextChanged: if (root.plan && root.plan.accounts.user && text !== (root.plan.accounts.user.home_dir || "")) root.edit(p => { p.accounts.user.home_dir = text; }) }
                     Check { width: pageCol.width; visible: root.plan && root.plan.home && root.plan.home.existing && root.facts && root.facts.tpm2
@@ -618,7 +618,7 @@ Item {
                 Section {
                     title: "Repositories"
                     detail: "Packages and metadata are signature checked. basalt and Fedora are always on."
-                    Check { width: pageCol.width; title: "basalt"; detail: "Basalt OS packages: security and identity updates"; checked: true; locked: true }
+                    Check { width: pageCol.width; title: "basalt"; detail: "The official Basalt OS channel: the Basalt OS packages and their updates"; checked: true; locked: true }
                     Check { width: pageCol.width; title: "basalt-tools"; detail: "OpenBasalt tools: metadata only, nothing installed unless chosen"; checked: root.plan && root.plan.repos.tools !== false; onToggled: on => root.edit(p => { p.repos.tools = on; }) }
                     Check { width: pageCol.width; title: qsTr("tui-tools (third party, off by default)"); detail: qsTr("Terminal tools with a command preview. A third-party repository: its packages are signed by a separate key that Basalt OS does not hold, and they run as root when installed or updated. The installer pins the key's fingerprint and limits the repository to the tui-tools package names."); checked: !!(root.plan && root.plan.repos.third_party && root.plan.repos.third_party.tui_tools === true); onToggled: on => root.edit(p => { p.repos.third_party.tui_tools = on; }) }
                     Field { label: "Basalt repository for the install"; help: "\"media\" is the repository on this installer image"; text: root.plan ? root.plan.repos.basalt.url : ""; onTextChanged: if (root.plan && text !== root.plan.repos.basalt.url) root.edit(p => { p.repos.basalt.url = text; }) }
@@ -645,7 +645,13 @@ Item {
                 }
                 Field { mono: true; visible: root.plan && root.plan.accounts.user; label: "Administrator SSH public key (optional)"
                     onTextChanged: if (root.plan && root.plan.accounts.user) root.edit(p => { p.accounts.user.ssh_keys = root.keys(text); }) }
-                Check { width: parent.width; title: "Allow password logins over SSH"; detail: "Not recommended: Basalt OS accepts public keys only"; checked: root.plan && root.plan.ssh.password_auth === true
+                // The SSH server: on for a server, off for the desktop unless
+                // the plan says otherwise (plan.SSHServer in the engine).
+                Check { width: parent.width; title: qsTr("Start the SSH server")
+                    detail: qsTr("Lets other computers log in over the network. Off by default on the desktop")
+                    checked: root.plan && (root.plan.ssh.enabled === true || (root.plan.ssh.enabled === undefined && root.plan.edition !== "desktop"))
+                    onToggled: on => root.edit(p => { p.ssh.enabled = on; }) }
+                Check { width: parent.width; title: qsTr("Allow password logins over SSH"); detail: qsTr("Not recommended: Basalt OS accepts public keys only"); checked: root.plan && root.plan.ssh.password_auth === true
                     onToggled: on => root.edit(p => { p.ssh.password_auth = on; }) }
             }
 

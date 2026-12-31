@@ -63,7 +63,16 @@ type Log struct {
 	Path    string
 	Program string
 	Journal bool // also send to journald
-	now     func() time.Time
+	// NoCreate: never create the file. The confined programs
+	// (basalt-assistantd, basalt-mcp) set it: tmpfiles.d and basalt audit
+	// init create the log (append-only) and their SELinux domain may not
+	// add a file to its directory. A missing log is then reported, not
+	// recreated.
+	NoCreate bool
+	// Warn receives the warnings that would go to the journal (a record
+	// that could not be written, a log file created again); tests set it.
+	Warn func(msg string)
+	now  func() time.Time
 }
 
 // New returns a log at path for program.
@@ -110,27 +119,92 @@ func (l *Log) Append(typ, text string, data any) (Record, error) {
 	// old one. A writer that opened the old file and waited for the lock
 	// finds that it no longer is the file at l.Path, and opens it again.
 	for attempt := 0; ; attempt++ {
-		f, err := os.OpenFile(l.Path, os.O_RDWR|os.O_APPEND|os.O_CREATE, 0o600)
+		f, created, err := l.open()
 		if err != nil {
+			l.lost(typ, text, err)
 			return Record{}, err
 		}
 		if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
 			f.Close()
+			l.lost(typ, text, err)
 			return Record{}, err
 		}
 		if !isCurrent(f, l.Path) {
 			f.Close()
 			if attempt >= 10 {
-				return Record{}, fmt.Errorf("audit log %s keeps being replaced", l.Path)
+				err := fmt.Errorf("audit log %s keeps being replaced", l.Path)
+				l.lost(typ, text, err)
+				return Record{}, err
 			}
 			continue
 		}
+		if created {
+			l.warn(fmt.Sprintf("basalt-assistant audit: %s was missing and was created again; its chain starts over at record 1, "+
+				"and basalt audit verify reports the break when sealed files of the old chain remain", l.Path))
+		}
 		r, err := l.appendLocked(f, typ, text, raw)
 		f.Close() // also releases the lock
-		if err == nil && l.Journal {
+		if err != nil {
+			l.lost(typ, text, err)
+			return r, err
+		}
+		if l.Journal {
 			_ = sendJournal(r)
 		}
-		return r, err
+		return r, nil
+	}
+}
+
+// openFile is os.OpenFile; tests see the flags through it.
+var openFile = os.OpenFile
+
+// open opens the log for appending. An existing file is opened without
+// O_CREAT: with O_CREAT the kernel checks the right to create a file in
+// the directory (SELinux dir write) whenever the name has left the dentry
+// cache, before it finds that the file exists, so a confined writer that
+// may not create files there is denied that check after an idle while
+// (the open still succeeds, but the denial looks like a failure). Only a
+// missing file is created, unless NoCreate (O_EXCL: two writers never
+// both create it).
+func (l *Log) open() (f *os.File, created bool, err error) {
+	for range 3 {
+		f, err = openFile(l.Path, os.O_RDWR|os.O_APPEND, 0)
+		if err == nil || !errors.Is(err, os.ErrNotExist) {
+			return f, false, err
+		}
+		if l.NoCreate {
+			return nil, false, fmt.Errorf("%w (sudo basalt audit init creates it again; restarting basalt-assistantd runs it)", err)
+		}
+		f, err = openFile(l.Path, os.O_RDWR|os.O_APPEND|os.O_CREATE|os.O_EXCL, 0o600)
+		if err == nil {
+			return f, true, nil
+		}
+		if !errors.Is(err, os.ErrExist) {
+			return nil, false, err
+		}
+		// Another writer created it in between: open that one.
+	}
+	return nil, false, err
+}
+
+// lost says loudly, in the journal, that a record could not be written to
+// the file, and keeps its text there: callers of Append do not stop for
+// an audit error, so without this the record would be lost silently.
+func (l *Log) lost(typ, text string, err error) {
+	l.warn(fmt.Sprintf("basalt-assistant audit: a %s record could not be written to %s (%v); it is kept only in this message: %s",
+		typ, l.Path, err, text))
+}
+
+// warn sends a warning to the journal (Warn, when set: tests) and to
+// standard error.
+func (l *Log) warn(msg string) {
+	if l.Warn != nil {
+		l.Warn(msg)
+		return
+	}
+	fmt.Fprintln(os.Stderr, msg)
+	if l.Journal {
+		_ = sendJournalMessage(msg, "3")
 	}
 }
 
@@ -219,6 +293,16 @@ func sendJournal(r Record) error {
 	if len(r.Data) > 0 && len(r.Data) < 48*1024 {
 		fields = append(fields, [2]string{"BASALT_AUDIT_DATA", string(r.Data)})
 	}
+	return sendJournalFields(fields)
+}
+
+// sendJournalMessage sends one plain message with a priority.
+func sendJournalMessage(msg, prio string) error {
+	return sendJournalFields([][2]string{{"MESSAGE", msg}, {"PRIORITY", prio}, {"SYSLOG_IDENTIFIER", "basalt-assistant"}})
+}
+
+// sendJournalFields writes fields to the journal with the native protocol.
+func sendJournalFields(fields [][2]string) error {
 	var buf bytes.Buffer
 	for _, kv := range fields {
 		if strings.ContainsRune(kv[1], '\n') {

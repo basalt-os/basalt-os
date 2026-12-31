@@ -44,7 +44,7 @@ const (
 	JournalVacuum     = "journal.vacuum"     // journalctl --vacuum-size
 	DnfClean          = "dnf.clean"          // dnf clean packages
 	DriverInstall     = "driver.install"     // a basalt-nonfree channel on, NVIDIA driver installed, trial boot armed
-	UpdateCheck       = "update.check"       // dnf -y makecache --refresh (look: run without a proposal)
+	UpdateCheck       = "update.check"       // dnf -y makecache --refresh, one repository at a time (look: run without a proposal)
 	UpdateInstall     = "update.install"     // download, then install exactly the previewed updates
 	UpdateRollback    = "update.rollback"    // basalt-rollback to the snapshot taken before an update
 	RepoEnable        = "repo.enable"        // dnf config-manager setopt REPO.enabled=1
@@ -86,6 +86,37 @@ func MOKCheck(hash string) string {
 // ModuleCAName is the one certificate mok.enroll queues: the Basalt kernel
 // module CA that basalt-security ships (docs/secure-boot.md).
 const ModuleCAName = "basalt-module-ca"
+
+// update.check, one repository at a time (internal/updates checkrun.go):
+// reCheckRepo is a repository id it runs dnf with (the same rule as
+// internal/updates ValidRepoID: no option, glob or separator), and dnf
+// gives up on a server that sends nothing after CheckDNFTimeout seconds
+// per try (dnf 5.4 tries a silent server four times: with its default of
+// 30 seconds one repository took 120 s in the lab, six of them more than
+// the unit's limit; with 20, 80 s), CheckDNFRetries retries for other
+// failures.
+var reCheckRepo = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$`)
+
+const (
+	CheckDNFTimeout = 20
+	CheckDNFRetries = 2
+)
+
+// UpdateCheckAllArgv is update.check over every enabled repository at
+// once with skip_if_unavailable=0, leaving out the ids in exclude: the
+// check's fallback when the list of repositories cannot be read.
+func UpdateCheckAllArgv(exclude []string) []string {
+	// "*.": a repository file's own skip_if_unavailable=True wins over the
+	// global option; the glob sets it on every repository.
+	argv := []string{"dnf", "-y", "makecache", "--refresh", "--setopt=*.skip_if_unavailable=0",
+		"--setopt=timeout=" + strconv.Itoa(CheckDNFTimeout), "--setopt=retries=" + strconv.Itoa(CheckDNFRetries)}
+	for _, id := range exclude {
+		if reCheckRepo.MatchString(id) {
+			argv = append(argv, "--disablerepo="+id)
+		}
+	}
+	return argv
+}
 
 // reSHA512Crypt is a SHA-512 crypt hash with the default rounds, the form
 // mokutil --hash-file reads: the one-time password itself is never stored.
@@ -212,14 +243,19 @@ type Hint struct {
 var SnapshotDir = "/.snapshots"
 
 var (
-	reUnit    = regexp.MustCompile(`^[A-Za-z0-9@._:\\-]{1,200}\.(service|socket|timer|mount|path|target)$`)
+	// reUnit: never a leading "-", so a unit name is never read as an
+	// option of the systemctl command it goes into ("-.mount" and
+	// "-.slice" are never restarted).
+	reUnit    = regexp.MustCompile(`^[A-Za-z0-9@_:\\][A-Za-z0-9@._:\\-]{0,199}\.(service|socket|timer|mount|path|target)$`)
 	reType    = regexp.MustCompile(`^[a-z][a-z0-9_]{0,120}_t$`)
 	reBoolean = regexp.MustCompile(`^[a-z][a-z0-9_]{0,120}$`)
 	reSize    = regexp.MustCompile(`^[0-9]{1,6}[KMG]$`)
 	rePathOK  = regexp.MustCompile(`^/[A-Za-z0-9._@+,:/ -]{1,1000}$`)
 	reKernel  = regexp.MustCompile(`^[0-9][0-9A-Za-z._+-]{0,100}\.x86_64$`)
 	// reNEVRA: name-[epoch:]version-release.arch, as dnf repoquery prints it.
-	reNEVRA  = regexp.MustCompile(`^[A-Za-z0-9_.+-]{1,200}-([0-9]{1,10}:)?[A-Za-z0-9._+~^]{1,100}-[A-Za-z0-9._+~^]{1,100}\.(x86_64|noarch|i686|aarch64)$`)
+	// The name starts with a letter, digit or "_": never read as an option
+	// of the dnf command it goes into.
+	reNEVRA  = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.+-]{0,199}-([0-9]{1,10}:)?[A-Za-z0-9._+~^]{1,100}-[A-Za-z0-9._+~^]{1,100}\.(x86_64|noarch|i686|aarch64)$`)
 	reProp   = regexp.MustCompile(`^p-[0-9a-f]{6}$`)
 	reDigest = regexp.MustCompile(`^[0-9a-f]{16}$`)
 )
@@ -464,6 +500,10 @@ func (a Action) Validate() error {
 			return errors.New("check is not the code of this hash")
 		}
 	case UpdateCheck:
+		// One repository at a time (repo=ID), or every enabled one.
+		if r, ok := p["repo"]; ok && !reCheckRepo.MatchString(r) {
+			return fmt.Errorf("repo %q is not a repository id", r)
+		}
 	case UpdateInstall:
 		if p["scope"] != "all" && p["scope"] != "security" {
 			return fmt.Errorf("scope %q (all or security)", p["scope"])
@@ -671,6 +711,19 @@ func (a Action) Commands() ([]runner.Command, error) {
 		// skipped (skip_if_unavailable) and dnf still exits 0. The keys it
 		// adds come only from the repositories' gpgkey files on this
 		// system (basalt-release's for the Basalt repositories).
+		//
+		// repo=ID: that repository alone, with skip_if_unavailable=0 for
+		// this run, so that a repository dnf cannot verify or reach fails
+		// the command instead of being left out with exit status 0 (the
+		// check runs it for each enabled repository, internal/updates
+		// check.go).
+		// timeout and retries bound how long dnf waits on a server that
+		// sends nothing (internal/updates checkrun.go).
+		if r := p["repo"]; r != "" {
+			return []runner.Command{{Argv: []string{"dnf", "-y", "makecache", "--refresh", "--repo=" + r, "--setopt=" + r + ".skip_if_unavailable=0",
+				"--setopt=timeout=" + strconv.Itoa(CheckDNFTimeout), "--setopt=retries=" + strconv.Itoa(CheckDNFRetries)},
+				Description: "download the newest list of packages of the " + r + " repository (nothing is installed)"}}, nil
+		}
 		return []runner.Command{{Argv: []string{"dnf", "-y", "makecache", "--refresh"},
 			Description: "download the newest list of packages from every enabled repository (nothing is installed)"}}, nil
 	case UpdateInstall:

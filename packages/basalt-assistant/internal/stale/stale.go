@@ -221,7 +221,7 @@ func Check(ctx context.Context, r runner.Reader, p *proposal.Proposal, o Options
 	quiet := o.Now.Sub(last)
 	switch p.Kind {
 	case "unit":
-		if p.Subject != "" && strings.TrimSpace(r.Read(ctx, "systemctl", "is-active", p.Subject).Out) == "active" {
+		if p.Subject != "" && strings.TrimSpace(r.Read(ctx, "systemctl", "is-active", "--", p.Subject).Out) == "active" {
 			v.Verdict, v.Reason = Resolved, p.Subject+" is active again"
 			return v
 		}
@@ -233,6 +233,14 @@ func Check(ctx context.Context, r runner.Reader, p *proposal.Proposal, o Options
 				v.Verdict, v.Reason = Resolved, "no denial for "+hours(quiet)+" and the fix is in place"
 				return v
 			}
+		}
+	case "selinux-container", "selinux-runtime", "selinux-basalt":
+		// Denials of one container run, harmless runtime noise, or a
+		// denial of a Basalt domain (internal/report FromContainer):
+		// nothing to apply; a group that stays quiet is over.
+		if quiet >= o.SELinuxQuiet {
+			v.Verdict, v.Reason = NoLonger, "no such denial for "+hours(quiet)
+			return v
 		}
 	case "disk", "dnf":
 		// The engine's own checks (disk usage, the post snapshot).

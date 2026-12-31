@@ -10,7 +10,7 @@
 %global debug_package %{nil}
 
 Name:           basalt-assistant
-Version:        0.14.0
+Version:        0.14.2
 Release:        1%{?dist}
 Summary:        Basalt OS system assistant: diagnosis, proposals, confirmed changes, audit
 # The command runner is adapted from tui-kit (MIT).
@@ -137,6 +137,8 @@ install -Dpm 0644 dist/basalt-gate-exec@.service %{buildroot}%{_unitdir}/basalt-
 install -Dpm 0755 bin/basalt-apply-exec %{buildroot}%{_libexecdir}/basalt-assistant/basalt-apply-exec
 install -Dpm 0644 dist/basalt-apply@.service %{buildroot}%{_unitdir}/basalt-apply@.service
 install -Dpm 0644 dist/basalt-updates-check.service %{buildroot}%{_unitdir}/basalt-updates-check.service
+install -Dpm 0644 dist/basalt-updates-check.timer %{buildroot}%{_unitdir}/basalt-updates-check.timer
+install -Dpm 0644 dist/basalt-updates-first-check.timer %{buildroot}%{_unitdir}/basalt-updates-first-check.timer
 install -Dpm 0644 dist/basalt-offline-finish.service %{buildroot}%{_unitdir}/basalt-offline-finish.service
 install -d %{buildroot}%{_unitdir}/multi-user.target.wants
 ln -s ../basalt-offline-finish.service %{buildroot}%{_unitdir}/multi-user.target.wants/basalt-offline-finish.service
@@ -157,6 +159,7 @@ install -dm 0700 %{buildroot}%{_sharedstatedir}/basalt-assistant/proposals
 install -dm 0700 %{buildroot}%{_localstatedir}/log/basalt-assistant
 install -dm 0700 %{buildroot}%{_localstatedir}/cache/basalt-assistant
 install -dm 2750 %{buildroot}%{_sharedstatedir}/basalt-assistant-reports
+install -dm 0755 %{buildroot}%{_sharedstatedir}/basalt-assistant-published
 install -Dpm 0644 selinux/%{modulename}.pp.bz2 %{buildroot}%{_datadir}/selinux/packages/%{selinuxtype}/%{modulename}.pp.bz2
 install -Dpm 0644 selinux/%{modulename}.if %{buildroot}%{_datadir}/selinux/devel/include/distributed/%{modulename}.if
 install -d licenses && install -pm 0644 LICENSE third_party/tui-kit.LICENSE internal/drivers/nvidia-gpus.LICENSE licenses/
@@ -170,14 +173,27 @@ done
 
 %post
 %tmpfiles_create %{name}.conf
-%systemd_post basalt-assistantd.service basalt-notify.service basalt-audit-rotate.timer
+%systemd_post basalt-assistantd.service basalt-notify.service basalt-audit-rotate.timer basalt-updates-check.timer basalt-updates-first-check.timer
+# The daily update check came with 0.14: an upgrade from an older version
+# applies its preset once (a later "systemctl disable" by an administrator
+# stays as it is).
+if [ ! -e %{_sharedstatedir}/basalt-assistant/.updates-check-timer-preset ]; then
+  if [ "$1" -gt 1 ]; then systemctl --no-reload preset basalt-updates-check.timer >/dev/null 2>&1 || :; fi
+  touch %{_sharedstatedir}/basalt-assistant/.updates-check-timer-preset 2>/dev/null || :
+fi
+# On an upgrade the timer starts now when it is enabled (by the preset
+# above, or still enabled from before), not only at the next start; a
+# timer an administrator disabled stays off.
+if [ "$1" -gt 1 ] && systemctl -q is-enabled basalt-updates-check.timer 2>/dev/null; then
+  systemctl start basalt-updates-check.timer >/dev/null 2>&1 || :
+fi
 
 %preun
-%systemd_preun basalt-assistantd.service basalt-notify.service basalt-audit-rotate.service basalt-audit-rotate.timer
+%systemd_preun basalt-assistantd.service basalt-notify.service basalt-audit-rotate.service basalt-audit-rotate.timer basalt-updates-check.timer basalt-updates-first-check.timer
 
 %postun
 %systemd_postun_with_restart basalt-assistantd.service basalt-notify.service
-%systemd_postun basalt-audit-rotate.service basalt-audit-rotate.timer
+%systemd_postun basalt-audit-rotate.service basalt-audit-rotate.timer basalt-updates-check.timer basalt-updates-first-check.timer
 
 %pre selinux
 %selinux_relabel_pre -s %{selinuxtype}
@@ -201,6 +217,15 @@ fi
 if [ -d /run/systemd/system ] && ! systemd-detect-virt -q --chroot 2>/dev/null; then
     %{_bindir}/basalt snapshots keep-migrate >/dev/null 2>&1 || :
 fi
+# The outcome of the last check for updates, published for readers without
+# access to the assistant's state (an upgrade from a version that did not
+# publish it: readers get it now, not at the next check). The module and
+# its file contexts are loaded by now (%%post selinux), so the directory
+# and the file get their type.
+if [ -e %{_sharedstatedir}/basalt-assistant/updates.json ]; then
+    %{_bindir}/basalt updates publish >/dev/null 2>&1 || :
+fi
+restorecon -R %{_sharedstatedir}/basalt-assistant-published >/dev/null 2>&1 || :
 
 %files -f %{name}.lang
 %license licenses/LICENSE licenses/tui-kit.LICENSE licenses/nvidia-gpus.LICENSE licenses/NVIDIA-Driver-License-Agreement.txt
@@ -217,6 +242,8 @@ fi
 %{_libexecdir}/basalt-assistant/basalt-apply-exec
 %{_unitdir}/basalt-apply@.service
 %{_unitdir}/basalt-updates-check.service
+%{_unitdir}/basalt-updates-check.timer
+%{_unitdir}/basalt-updates-first-check.timer
 %{_unitdir}/basalt-offline-finish.service
 %{_unitdir}/multi-user.target.wants/basalt-offline-finish.service
 %{_unitdir}/basalt-offline-reboot.service
@@ -237,6 +264,8 @@ fi
 %dir %attr(0700,root,root) %{_localstatedir}/log/basalt-assistant
 %dir %attr(0700,root,root) %{_localstatedir}/cache/basalt-assistant
 %dir %attr(2750,root,wheel) %{_sharedstatedir}/basalt-assistant-reports
+%dir %attr(0755,root,root) %{_sharedstatedir}/basalt-assistant-published
+%ghost %attr(0644,root,root) %{_sharedstatedir}/basalt-assistant-published/update-check.json
 
 %files selinux
 %{_datadir}/selinux/packages/%{selinuxtype}/%{modulename}.pp.bz2
@@ -244,6 +273,61 @@ fi
 %ghost %verify(not md5 size mode mtime) %{_sharedstatedir}/selinux/%{selinuxtype}/active/modules/200/%{modulename}
 
 %changelog
+* Wed Dec 30 2026 Basalt OS project <noreply@basalt-os.org> - 0.14.2-1
+- A new installation is checked for updates a few minutes after its
+  first start (basalt-updates-first-check.timer, the same
+  basalt-updates-check.service as the daily timer) instead of at the
+  next daily run, so basalt updates no longer says "never checked" for
+  up to a day. The timer runs only while
+  /var/lib/basalt-assistant/updates-checked is missing; basalt updates
+  check writes it once a check has had an answer from the repositories
+  (ok, or a lasting failure). A first check that could not reach them
+  writes nothing there, says "offline" as before and is tried again at
+  the next start. The timer is turned on for new installations only.
+- The diagnosis of a failed unit reads the state of its dependencies
+  again when one of them is the root mount: unit names go to systemctl
+  after "--", so "-.mount" is no longer read as options. The same for
+  the unit state checks of stale proposals.
+- unit.restart and update.install refuse a unit or package name that
+  starts with "-", so no name can be read as an option of systemctl or
+  dnf.
+
+* Wed Dec 30 2026 Basalt OS project <noreply@basalt-os.org> - 0.14.1-1
+- The check for updates loads each enabled repository on its own and
+  says which one it could not check, and why: an expired signature, a
+  signature not valid yet or certificate dates (the clock), a list that
+  does not match its signing key, an unreachable repository. Every run
+  has a deadline; a passing transport problem (an HTTP error, a sign-in
+  page, a time-out) is said only when it lasts. The outcome per
+  repository is kept in the updates report and shown by basalt updates.
+- An upgrade from an assistant without basalt-updates-check.timer turns
+  the daily check on once.
+- The outcome of the last check is also published in
+  /var/lib/basalt-assistant-published/update-check.json (type
+  basalt_assistant_published_t, interface basalt_assistant_read_published)
+  for readers that may not read the assistant's state.
+- One report per container run kept out of files, folders or devices of
+  this computer, with what to do (:z or :Z, --security-opt
+  label=disable), never a label rule, boolean or policy change.
+- basalt answer: the spoken processor name without (R) and (TM).
+- Correct permissions for the assistant's log folder: the daemon and the
+  MCP server open the existing audit log without O_CREAT, which asked
+  for the right to create files in /var/log/basalt-assistant whenever
+  the name had left the dentry cache (a denial after an idle while; the
+  record was still written). basalt_assistant_t keeps read, append and
+  lock on the log and only lists its folder (the unused add_name is
+  gone). basalt audit init (root) creates a missing log, append-only;
+  basalt-assistantd.service runs it before the daemon starts.
+  A record that cannot be written is said in the journal at priority
+  error, with its text.
+- Clearer reports: a denial of one of Basalt's own domains (basalt_*_t)
+  is one report per domain and object type that says it is a problem in
+  Basalt, not something the person did, and what to send when reporting
+  it, never "looks deliberate"; a denial of an agent says its
+  confinement held. pasta looking into a FUSE folder and a container
+  changing the owner or mode of its stdio pipes are one low note per
+  shape that says nothing is broken, never a proposal or "no known fix".
+
 * Fri Dec 04 2026 Basalt OS project <noreply@basalt-os.org> - 0.14.0-1
 - basalt answer: the time, the date, the day of the week, the time zone,
   the battery, uptime, free disk space, the network, the system's

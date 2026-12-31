@@ -1,0 +1,3 @@
+Error in configuration file "/etc/yum.repos.d/broken-vendor.repo"
+ Missing '=' on line 4
+exit=1

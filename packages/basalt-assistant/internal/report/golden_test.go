@@ -152,6 +152,16 @@ func scenarios() map[string]*proposal.Proposal {
 		Path: "/etc/shadow"}, 0.92)
 	ps["selinux-unknown"] = sel(selinux.ClassUnknown, selinux.Fix{Group: avc("myapp_t", "proc_t", "file", []string{"getattr"}, "kcore", 0, 1)}, 0.6)
 
+	// One report per container run: a bind mount of a home directory
+	// without the relabel option, and the tun device.
+	ct0 := time.Date(2026, 12, 29, 21, 10, 0, 0, time.UTC)
+	ps["selinux-container"] = FromContainer("daemon", selinux.ContainerGroup{Domain: "container_t", Run: "s0:c312,c521", Count: 301,
+		First: ct0, Last: ct0.Add(40 * time.Second), Comms: []string{"cat", "sh"}, Classes: []string{"file"}, Perms: []string{"append", "read"},
+		Targets: []string{"user_home_t"}, Objects: []string{"dm-0:1", "dm-0:2", "dm-0:3"}, Examples: []string{"notes-1.txt", "notes-2.txt", "notes-3.txt"}})
+	ps["selinux-container-device"] = FromContainer("daemon", selinux.ContainerGroup{Domain: "container_t", Run: "s0:c733,c995", Count: 3,
+		First: ct0, Last: ct0.Add(2 * time.Minute), Comms: []string{"tailscaled"}, Classes: []string{"chr_file"}, Perms: []string{"read", "write"},
+		Targets: []string{"tun_tap_device_t"}, Devices: true, Objects: []string{"devtmpfs:440"}, Examples: []string{"tun"}})
+
 	disk := func(top string, pct float64, crit bool) *diag.DiskReport {
 		return &diag.DiskReport{UsedPct: pct, Features: map[string]bool{"disk_warn": true, "disk_crit": crit}, Decision: dec("disk.cause", top, 0.9, 0.75),
 			Journal: 1610 << 20, PkgCache: 920 << 20, SnapshotTotal: 3 << 30, Forecast: diag.Forecast{Samples: 12, SpanHours: 6, DaysToFull: 3},

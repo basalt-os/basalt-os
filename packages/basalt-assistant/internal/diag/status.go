@@ -12,16 +12,36 @@ import (
 	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/selinux"
 )
 
-// SELinuxItem is one denial group with its fix and decision.
+// SELinuxItem is one denial group with its fix and decision, or the
+// denials of one container run on objects of this computer (Container:
+// then Fix and Decision are empty, nothing is analyzed or proposed).
 type SELinuxItem struct {
-	Fix      selinux.Fix     `json:"fix"`
-	Decision decide.Decision `json:"decision"`
+	Fix       selinux.Fix             `json:"fix"`
+	Decision  decide.Decision         `json:"decision"`
+	Container *selinux.ContainerGroup `json:"container,omitempty"`
 }
 
-// FixSELinux analyzes the denials since a time.
+// ForAgents is the item as agents may read it: a container group without
+// the names and identities of the person's files.
+func (it SELinuxItem) ForAgents() SELinuxItem {
+	if it.Container != nil {
+		c := *it.Container
+		c.Examples, c.Objects = nil, nil
+		it.Container = &c
+	}
+	return it
+}
+
+// FixSELinux analyzes the denials since a time. Denials of containers on
+// files, folders or devices of this computer come first, one item per
+// container run.
 func (e *Env) FixSELinux(ctx context.Context, since time.Time) []SELinuxItem {
 	var out []SELinuxItem
-	groups := selinux.GroupAVCs(e.CollectAVCs(ctx, since))
+	cgs, avcs := selinux.SplitContainer(e.CollectAVCs(ctx, since), selinux.ContainerWindow)
+	for i := range cgs {
+		out = append(out, SELinuxItem{Container: &cgs[i]})
+	}
+	groups := selinux.GroupAVCs(avcs)
 	e.PrefetchAVCs(ctx, groups)
 	for _, g := range groups {
 		f := e.AnalyzeAVC(ctx, g)

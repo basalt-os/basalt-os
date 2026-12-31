@@ -85,6 +85,11 @@ func installSummary(pv session.Preview, st session.Status, keyWhere []string, lo
 		net = fmt.Sprintf("static %s on %s", p.Network.Address, p.Network.Interface)
 	}
 	line(i18n.T("Network:      %s"), net)
+	if p.SSHServer() {
+		line("%s", i18n.T("SSH server:   on (public keys only unless passwords are allowed)"))
+	} else {
+		line("%s", i18n.T("SSH server:   off"))
+	}
 	basalt, tools := steps.InstalledRepoURLs(r)
 	line(i18n.T("Repositories: basalt %s"), basalt)
 	if p.Repos.Tools == nil || *p.Repos.Tools {

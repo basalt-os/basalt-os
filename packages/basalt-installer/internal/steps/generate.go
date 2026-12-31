@@ -32,6 +32,12 @@ const OpenBasaltReleaseFingerprint = "3601734842BD4E482D19DE4AE4EED5ECA395B302"
 // TUIToolsBaseURL is the upstream tui-tools RPM repository.
 const TUIToolsBaseURL = "https://pkgs.tui.tools/rpm/$basearch"
 
+// HomeRelabelPending is the file, in the installed system, that asks
+// basalt-home-relabel.service (basalt-release-server) for its one-time
+// SELinux labelling of /home; the installer writes it when it keeps an
+// existing /home.
+const HomeRelabelPending = "/var/lib/basalt-release/home-relabel/pending"
+
 // TUIToolsPackages are the only package names dnf takes from the tui-tools
 // repository (its includepkgs). They are the names that repository
 // publishes: one package per tool, the tui-tools launcher, the
@@ -79,8 +85,10 @@ func TUIToolsIncludePkgs() string {
 
 // Services enabled on the installed system (the same list as the kickstart).
 // chronyd: Anaconda adds chrony to every kickstart install by itself; this
-// installer names it (basalt-release's presets enable it too).
-var baseServices = []string{"sshd", "firewalld", "auditd", "chronyd", "basalt-snapshot-boot", "basalt-initial-snapshot",
+// installer names it (basalt-release's presets enable it too). sshd only
+// when the plan runs the SSH server (plan.SSHServer: the server edition by
+// default, not the desktop).
+var baseServices = []string{"firewalld", "auditd", "chronyd", "basalt-snapshot-boot", "basalt-initial-snapshot",
 	"basalt-grub-theme", "basalt-module-keys", "basalt-resolver", "basalt-ledger"}
 var assistantServices = []string{"basalt-assistantd", "basalt-notify", "basalt-audit-rotate.timer"}
 
@@ -505,7 +513,11 @@ func (g *gen) all() error {
 		return err
 	}
 	g.chroot("Use the Basalt boot splash", "plymouth-set-default-theme", SplashTheme(p.Locale)).Optional = true
-	svcs := append([]string{}, baseServices...)
+	var svcs []string
+	if p.SSHServer() {
+		svcs = append(svcs, "sshd")
+	}
+	svcs = append(svcs, baseServices...)
 	if a := p.Assistant; a == nil || *a {
 		svcs = append(svcs, assistantServices...)
 	}
@@ -517,6 +529,9 @@ func (g *gen) all() error {
 		"systemd's own default is graphical.target; Anaconda sets multi-user.target for a server (skipx), and so does this"
 	g.chroot("Enable the Basalt services", append([]string{"systemctl", "enable"}, svcs...)...).Note =
 		"the assistant's daemon only diagnoses and proposes; applying a change always needs a confirmation"
+	if !p.SSHServer() {
+		g.sshOff()
+	}
 	if p.Edition == "desktop" {
 		// Basalt's preset (basalt-release) leaves Bluetooth off, which suits
 		// a server; the desktop's Bluetooth page needs the service.
@@ -580,6 +595,17 @@ func (g *gen) all() error {
 	g.run("Create the install record directory", "mkdir", "-p", g.t("/var/log/basalt-installer"))
 	g.write("Record the plan (without secrets)", g.t("/var/log/basalt-installer/plan.json"), 0o600, p.Redacted().JSON())
 	g.write("Record the install summary", g.t("/var/log/basalt-installer/summary.log"), 0o644, g.summary()+"\n")
+	if r.Existing != nil {
+		// The kept /home is not walked here (see the relabel below): its
+		// files keep whatever labels they have, and those a system without
+		// SELinux wrote have none. The installed system labels it once, in
+		// the background, from the first boot (basalt-home-relabel.service
+		// of basalt-release-server); this file asks for that pass.
+		s := g.write("Ask the installed system to label the kept /home once, in the background",
+			g.t(HomeRelabelPending), 0o644, "installer: kept /home "+r.Existing.Device+"\n")
+		s.Note = "basalt-home-relabel.service gives every file under /home the label the policy assigns (restorecon -R, " +
+			"customizable types kept) at idle priority from the first boot; contents, owners and modes are not changed"
+	}
 	// Every subvolume and /boot is named as a starting point: setfiles does
 	// not descend into another file system (each btrfs subvolume counts as
 	// one) unless the kernel marks it "seclabel", which the live system,
@@ -627,7 +653,7 @@ func (g *gen) all() error {
 		s := g.run("Show the kernel's SELinux interface to the target", "mount", "-t", "selinuxfs", "selinuxfs", g.t("/sys/fs/selinux"))
 		s.ID, s.Undo = "selinuxfs", []string{"umount", g.t("/sys/fs/selinux")}
 		if r.Existing != nil {
-			g.chroot("Label the /home mount point (the existing files keep their labels)", "restorecon", "-F", "/home")
+			g.chroot("Label the /home mount point (the installed system labels the kept files in the background)", "restorecon", "-F", "/home")
 		}
 		if u != nil {
 			home := u.HomeDir
@@ -810,6 +836,32 @@ func (g *gen) accounts() {
 		g.write("Authorize SSH keys for "+u.Name, g.t(home+"/.ssh/authorized_keys"), 0o600, strings.Join(u.SSHKeys, "\n")+"\n")
 		g.chroot("Give "+u.Name+" its authorized_keys", "chown", u.Name+":"+u.Name, home+"/.ssh/authorized_keys")
 	}
+}
+
+// basaltZoneNoSSH is the firewalld zone "basalt" without the SSH service,
+// for a system without the SSH server. It overrides the zone that
+// basalt-release-server ships in /usr/lib/firewalld/zones (SSH only), the
+// way `firewall-offline-cmd --zone=basalt --remove-service=ssh` would.
+const basaltZoneNoSSH = `<?xml version="1.0" encoding="utf-8"?>
+<!-- Written by the Basalt OS installer: the SSH server is off (plan: ssh.enabled).
+     Nothing is reachable from the network; add services explicitly with
+     firewall-cmd (see docs/installer.md, ssh.enabled). -->
+<zone>
+  <short>Basalt</short>
+  <description>Basalt OS default zone. Nothing is allowed in; add services explicitly.</description>
+  <forward/>
+</zone>
+`
+
+// sshOff leaves the SSH server off: openssh-server's install scriptlet
+// enables sshd.service through basalt-release's presets (a server
+// default), so it is disabled again here, and the firewall zone no longer
+// lets SSH in.
+func (g *gen) sshOff() {
+	s := g.chroot("Leave the SSH server off (plan: ssh.enabled; the desktop default)", "systemctl", "disable", "sshd.service")
+	s.Note = "openssh-server stays installed; turn it on with: systemctl enable --now sshd and " +
+		"firewall-cmd --permanent --zone=basalt --add-service=ssh"
+	g.write("Close SSH in the firewall zone basalt", g.t("/etc/firewalld/zones/basalt.xml"), 0o644, basaltZoneNoSSH).Write.Parents = true
 }
 
 func (g *gen) repos() error {

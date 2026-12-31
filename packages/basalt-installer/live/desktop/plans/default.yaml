@@ -13,9 +13,11 @@ hostname: basalt
 repos:
   basalt:
     url: media
-  # The desktop shell is pre-release: basalt-testing at install time (from
-  # the media) and on the installed system.
-  testing: true
+  # The official channel only. A development build of the live desktop
+  # (build-live.sh, BASALT_STAGE=dev) puts a copy with testing: true on the
+  # media, so it installs from basalt-testing (the media's basalt/testing)
+  # and leaves it on; a release image never does.
+  testing: false
 # The desktop package set (the session, voice, the consented model
 # downloads, the local model service) comes with edition: desktop; list
 # more packages under packages.extra.

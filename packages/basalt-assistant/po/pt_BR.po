@@ -2925,3 +2925,223 @@ msgstr "não se aplica mais"
 
 msgid "No longer applies"
 msgstr "Não se aplica mais"
+
+#, c-format
+msgid "Updates from %s could not be checked: the signature of its package list expired"
+msgstr "Não foi possível verificar as atualizações de %s: a assinatura da lista de pacotes expirou"
+
+#, c-format
+msgid "Updates from %s could not be checked: this computer's clock looks wrong"
+msgstr "Não foi possível verificar as atualizações de %s: o relógio deste computador parece errado"
+
+#, c-format
+msgid "Updates from %s could not be checked: its package list does not match its signing key"
+msgstr "Não foi possível verificar as atualizações de %s: a lista de pacotes não confere com a chave que a assina"
+
+#, c-format
+msgid "Updates from %s could not be checked: it has not been reachable for %d days"
+msgstr "Não foi possível verificar as atualizações de %s: o repositório está inacessível há %d dias"
+
+#, c-format
+msgid "Updates from %s could not be checked"
+msgstr "Não foi possível verificar as atualizações de %s"
+
+#, c-format
+msgid "The last check for updates, on %s, could not check %s, so this computer may not be up to date."
+msgstr "A última verificação de atualizações, em %s, não conseguiu verificar %s, então este computador pode não estar atualizado."
+
+#, c-format
+msgid "The signature of the package list of %s expired on %s, and this computer's clock, which no time service keeps, may be ahead: it says %s."
+msgstr "A assinatura da lista de pacotes de %s expirou em %s, e o relógio deste computador, que nenhum serviço de hora mantém, pode estar adiantado: ele marca %s."
+
+#, c-format
+msgid "The signature of the package list of %s expired on %s and this computer's clock is kept by a time service, so the repository has not been signed again yet: its updates are not used until it is."
+msgstr "A assinatura da lista de pacotes de %s expirou em %s e o relógio deste computador é mantido por um serviço de hora, então o repositório ainda não foi assinado de novo: as atualizações dele não são usadas até que seja."
+
+#, c-format
+msgid "The package list of %s was signed on %s, later than the date on this computer (%s): the clock of this computer is probably behind."
+msgstr "A lista de pacotes de %s foi assinada em %s, depois da data deste computador (%s): o relógio deste computador provavelmente está atrasado."
+
+#, c-format
+msgid "The secure connection to %s failed because its certificate is not valid yet at the date on this computer (%s): the clock is probably behind."
+msgstr "A conexão segura com %s falhou porque o certificado dele ainda não vale na data deste computador (%s): o relógio provavelmente está atrasado."
+
+#, c-format
+msgid "The secure connection to %s failed because its certificate looks expired at the date on this computer (%s): the clock is probably ahead."
+msgstr "A conexão segura com %s falhou porque o certificado dele parece vencido na data deste computador (%s): o relógio provavelmente está adiantado."
+
+#, c-format
+msgid "The secure connection to %s failed on its certificate's dates."
+msgstr "A conexão segura com %s falhou nas datas do certificado dele."
+
+#, c-format
+msgid "The package list of %s does not match the signing key this computer trusts for it, so it was not used."
+msgstr "A lista de pacotes de %s não confere com a chave de assinatura que este computador aceita para ele, então ela não foi usada."
+
+msgid "This can be a damaged download or a mirror that serves other content; if it keeps happening, someone may have changed the list on its way, and no update from it is installed while it does not match."
+msgstr "Pode ser um download danificado ou um espelho com outro conteúdo; se continuar acontecendo, alguém pode ter alterado a lista no caminho, e nenhuma atualização dele é instalada enquanto ela não conferir."
+
+#, c-format
+msgid "The repository %s could not be reached for %d days."
+msgstr "O repositório %s está inacessível há %d dias."
+
+#, c-format
+msgid "For %s, dnf said: %s."
+msgstr "Sobre %s, o dnf disse: %s."
+
+#, c-format
+msgid "The repository %s last worked on %s."
+msgstr "O repositório %s funcionou pela última vez em %s."
+
+#, c-format
+msgid "The repository %s has not worked on this computer yet."
+msgstr "O repositório %s ainda não funcionou neste computador."
+
+msgid "Check the date and time (Settings, Date and time), then check for updates again."
+msgstr "Confira a data e a hora (Configurações, Data e hora) e verifique as atualizações de novo."
+
+msgid "Check for updates again later (Settings, Updates and channels)."
+msgstr "Verifique as atualizações de novo mais tarde (Configurações, Atualizações e canais)."
+
+msgid "If it keeps failing, look for news at https://basalt-os.org."
+msgstr "Se continuar falhando, procure notícias em https://basalt-os.org."
+
+msgid "Updates from the other repositories still arrive."
+msgstr "As atualizações dos outros repositórios continuam chegando."
+
+#, c-format
+msgid "The signature of the package list of %s expired on %s, so the repository has not been signed again yet and its updates are not used until it is."
+msgstr "A assinatura da lista de pacotes de %s expirou em %s, então o repositório ainda não foi assinado de novo e as atualizações dele não são usadas até que seja."
+
+msgid "This computer's clock is not kept by a time service yet: if its date is wrong, correct it first."
+msgstr "O relógio deste computador ainda não é mantido por um serviço de hora: se a data estiver errada, corrija primeiro."
+
+#, c-format
+msgid "The repository %s has not answered in time for %d days."
+msgstr "O repositório %s não responde a tempo há %d dias."
+
+#, c-format
+msgid "The repository %s has not answered with its package list for %d days: a server error, a network sign-in page or a certificate for another name answered instead."
+msgstr "O repositório %s não responde com a lista de pacotes há %d dias: em vez dela vieram um erro do servidor, uma página de login da rede ou um certificado de outro nome."
+
+#, c-format
+msgid "The repository definitions on this computer could not be read for %d days."
+msgstr "As definições de repositório deste computador não podem ser lidas há %d dias."
+
+msgid "the software sources"
+msgstr "as fontes de software"
+
+#, c-format
+msgid "A container (%s) could not use a folder or device of this computer"
+msgstr "Um contêiner (%s) não pôde usar uma pasta ou um dispositivo deste computador"
+
+#, c-format
+msgid "A container (%s) could not use %d files, folders or devices of this computer"
+msgstr "Um contêiner (%s) não pôde usar %d arquivos, pastas ou dispositivos deste computador"
+
+msgid "A container was given a folder or device of this computer without permission to use it, and SELinux kept it out. Your files stay protected and nothing was changed."
+msgstr "Um contêiner recebeu uma pasta ou um dispositivo deste computador sem permissão para usá-lo, e o SELinux o manteve de fora. Seus arquivos continuam protegidos e nada foi mudado."
+
+msgid "A container used a folder or device of this computer without permission. SELinux is in permissive mode, so it only noted this; with SELinux enforcing, the container is kept out."
+msgstr "Um contêiner usou uma pasta ou um dispositivo deste computador sem permissão. O SELinux está no modo permissivo, então só anotou isso; com o SELinux aplicando as regras, o contêiner fica de fora."
+
+#, c-format
+msgid "SELinux stopped %s %d time"
+msgid_plural "SELinux stopped %s %d times"
+msgstr[0] "O SELinux barrou %s %d vez"
+msgstr[1] "O SELinux barrou %s %d vezes"
+
+#, c-format
+msgid "on %d file, folder or device labeled %s"
+msgid_plural "on %d files, folders or devices labeled %s"
+msgstr[0] "em %d arquivo, pasta ou dispositivo com o rótulo %s"
+msgstr[1] "em %d arquivos, pastas ou dispositivos com o rótulo %s"
+
+#, c-format
+msgid "(programs: %s)"
+msgstr "(programas: %s)"
+
+msgid "If the container should use that folder, start it again with the relabel option on the volume: :z (for example -v /path:/data:z) when other containers share the folder, or :Z when only this container uses it."
+msgstr "Se o contêiner deve usar essa pasta, inicie-o de novo com a opção de rotular no volume: :z (por exemplo -v /caminho:/data:z) quando outros contêineres compartilham a pasta, ou :Z quando só este contêiner a usa."
+
+msgid "Both change the folder's label for containers, and :Z makes it usable by that one container only: never use them on your home directory itself or on a system folder, give the container a folder of its own instead."
+msgstr "As duas mudam o rótulo da pasta para contêineres, e :Z faz com que só aquele contêiner possa usá-la: nunca as use na sua pasta pessoal em si nem numa pasta do sistema; em vez disso, dê ao contêiner uma pasta só dele."
+
+msgid "A device keeps its label: a container that must use it is started with --security-opt label=disable."
+msgstr "Um dispositivo mantém o seu rótulo: um contêiner que precisa usá-lo é iniciado com --security-opt label=disable."
+
+msgid "To let one container see the folders as they are, start that container with --security-opt label=disable (only that container runs without SELinux separation)."
+msgstr "Para deixar um contêiner ver as pastas como elas são, inicie esse contêiner com --security-opt label=disable (só esse contêiner roda sem a separação do SELinux)."
+
+msgid "If the container was not meant to use them, nothing needs to be done."
+msgstr "Se o contêiner não devia usá-los, não é preciso fazer nada."
+
+msgid "The assistant proposes no label rule and no policy change for this."
+msgstr "O assistente não propõe regra de rótulo nem mudança de política para isso."
+
+msgid "Some of them (shown to you only, never to agents)"
+msgstr "Alguns deles (mostrados só para você, nunca para agentes)"
+
+#, c-format
+msgid "SELinux kept the agent %s out of %s: its confinement held, as designed."
+msgstr "O SELinux manteve o agente %s fora de %s: o confinamento dele funcionou como previsto."
+
+msgid "Nothing needs to be done. An agent gets more access only through its own grants, never from a label or policy change."
+msgstr "Não é preciso fazer nada. Um agente só ganha mais acesso pelas próprias permissões concedidas, nunca por uma mudança de rótulo ou de política."
+
+msgid "A container tried to change the owner or mode of the pipes its runtime gave it for its output, and SELinux stopped that. Nothing is broken: the container keeps reading and writing them as before."
+msgstr "Um contêiner tentou mudar o dono ou as permissões dos canais que o runtime deu a ele para a saída, e o SELinux impediu. Nada quebrou: o contêiner continua lendo e escrevendo neles como antes."
+
+#, c-format
+msgid "SELinux stopped this %d time"
+msgid_plural "SELinux stopped this %d times"
+msgstr[0] "O SELinux impediu isso %d vez"
+msgstr[1] "O SELinux impediu isso %d vezes"
+
+msgid "Such a change (an entrypoint running chown or chmod on its standard output) would only have changed who owns those pipes; the program sees an error for that one step and goes on."
+msgstr "Essa mudança (um entrypoint rodando chown ou chmod na saída padrão) só mudaria quem é o dono desses canais; o programa recebe um erro nesse único passo e segue em frente."
+
+msgid "The network helper of your containers (pasta) looked into a FUSE folder of yours, such as the document portal, while it set itself up, and SELinux stopped that. Nothing is broken: container networking works and the helper never needs those files."
+msgstr "O ajudante de rede dos seus contêineres (pasta) olhou dentro de uma pasta FUSE sua, como o portal de documentos, enquanto se configurava, e o SELinux impediu. Nada quebrou: a rede dos contêineres funciona e o ajudante nunca precisa desses arquivos."
+
+#, c-format
+msgid "(domains: %s)"
+msgstr "(domínios: %s)"
+
+msgid "Nothing needs to be done, and the assistant proposes no change for this."
+msgstr "Não é preciso fazer nada, e o assistente não propõe mudança para isso."
+
+msgid "Later repeats are counted in this same note."
+msgstr "As repetições seguintes são contadas nesta mesma nota."
+
+#, c-format
+msgid "A Basalt component (%s) was blocked by SELinux. This is a problem in Basalt, not something you did."
+msgstr "Um componente do Basalt (%s) foi bloqueado pelo SELinux. É um problema no Basalt, não algo que você fez."
+
+#, c-format
+msgid "SELinux denied it the permission %s on %s labeled %s %d time"
+msgid_plural "SELinux denied it the permission %s on %s labeled %s %d times"
+msgstr[0] "O SELinux negou a ele a permissão %s em %s com o rótulo %s %d vez"
+msgstr[1] "O SELinux negou a ele a permissão %s em %s com o rótulo %s %d vezes"
+
+msgid "Please report it to the Basalt project (https://github.com/basalt-os/basalt-os/issues) with the output of the commands below: they show this report with its denials and the versions of the Basalt packages."
+msgstr "Informe o projeto Basalt (https://github.com/basalt-os/basalt-os/issues) com a saída dos comandos abaixo: eles mostram este relatório com as negações e as versões dos pacotes do Basalt."
+
+msgid "Do not change the policy for it yourself; the assistant proposes no change. Later repeats are counted in this same report."
+msgstr "Não mude a política por conta própria por causa disso; o assistente não propõe mudança. As repetições seguintes são contadas neste mesmo relatório."
+
+msgid "To report it, send the output of:"
+msgstr "Para informar, envie a saída de:"
+
+msgid "an agent was kept out"
+msgstr "um agente foi mantido de fora"
+
+msgid "A container could not change the owner of its output pipes; nothing is broken"
+msgstr "Um contêiner não pôde mudar o dono dos canais de saída; nada quebrou"
+
+msgid "Container networking looked into a FUSE folder and was stopped; nothing is broken"
+msgstr "A rede dos contêineres olhou dentro de uma pasta FUSE e foi impedida; nada quebrou"
+
+#, c-format
+msgid "A Basalt component (%s) was blocked by SELinux: a problem in Basalt"
+msgstr "Um componente do Basalt (%s) foi bloqueado pelo SELinux: um problema no Basalt"

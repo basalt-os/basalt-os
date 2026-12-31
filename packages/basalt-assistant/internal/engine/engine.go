@@ -36,6 +36,7 @@ import (
 	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/runner"
 	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/selinux"
 	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/stale"
+	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/updates"
 )
 
 // Event kinds.
@@ -401,6 +402,18 @@ func (g *Engine) publish(ctx context.Context, p *proposal.Proposal, sevFeatures 
 	if notify.Answer.Top == "true" && notify.Confident {
 		nAct = "notify"
 	}
+	if p.Kind == report.UpdatesCheckKind {
+		// It is only filed when people must be told. A shell that shows it
+		// itself (one notification with the Updates page, withdrawn when a
+		// check works again) says so with a file of its package; then a
+		// second one from basalt-notify would only repeat it. Any other
+		// desktop (an older shell, the GNOME fallback without it) gets
+		// basalt-notify's.
+		nAct = "notify"
+		if report.ShellShowsUpdatesCheck() {
+			nAct = "list only"
+		}
+	}
 	sev = g.Decide.Record(sev, fmt.Sprintf("severity %.1f for %s", p.Severity, p.ID))
 	notify = g.Decide.Record(notify, nAct+" "+p.ID)
 	route = g.Decide.Record(route, "stay local (no bigger model configured)")
@@ -448,6 +461,10 @@ func (g *Engine) handleUnit(ctx context.Context, ev Event) {
 		g.handleExecutor(ctx, rep)
 		return
 	}
+	if ev.Subject == report.UpdatesCheckUnit {
+		g.handleUpdatesCheck(ctx)
+		return
+	}
 	p := report.FromUnit("daemon", rep)
 	if g.dedup(p.Key) {
 		return
@@ -488,6 +505,38 @@ func (g *Engine) handleExecutor(ctx context.Context, rep *diag.UnitReport) {
 	g.publish(ctx, p, map[string]bool{"unit_failed": true})
 }
 
+// updatesCheckState is the last check's outcome per repository, from the
+// updates report the check writes (internal/updates).
+func (g *Engine) updatesCheckState() (updates.CheckState, bool) {
+	c := updates.ReadCache(updates.Sys{CachePath: filepath.Join(g.Cfg.StateDir, "updates.json")})
+	if c.Check == nil {
+		return updates.CheckState{}, false
+	}
+	return *c.Check, true
+}
+
+// handleUpdatesCheck: the check for updates ended with an error. Its own
+// record says which repositories could not be checked and why; that is
+// the report, never a unit report "stopped: cause unknown". A short
+// outage (the repositories could not be reached for less than
+// updates.OfflineLimit) is no report at all.
+func (g *Engine) handleUpdatesCheck(ctx context.Context) {
+	st, ok := g.updatesCheckState()
+	if !ok {
+		g.logf("%s failed and left no outcome per repository; nothing to report", report.UpdatesCheckUnit)
+		return
+	}
+	p := report.FromUpdatesCheck("daemon", st)
+	if p == nil {
+		g.logf("%s: %s (%s); nothing to report", report.UpdatesCheckUnit, st.Summary(), st.State)
+		return
+	}
+	if g.dedup(p.Key) {
+		return
+	}
+	g.publish(ctx, p, map[string]bool{"unit_failed": true})
+}
+
 // executorLastLine is the last line the executor program itself wrote
 // (its _SYSTEMD_UNIT, not systemd's messages about the unit).
 func (g *Engine) executorLastLine(ctx context.Context, unit string) string {
@@ -509,6 +558,14 @@ func orDash(s string) string {
 }
 
 func (g *Engine) handleAVCs(ctx context.Context, avcs []selinux.AVC) {
+	// Grouped denials first: containers on files, folders or devices of
+	// this computer (one report per container run, never one per file),
+	// harmless container runtime noise (one note per shape) and denials
+	// of Basalt's own domains (one report per domain and object type).
+	cgs, avcs := selinux.SplitContainer(avcs, selinux.ContainerWindow)
+	for _, cg := range cgs {
+		g.handleContainer(ctx, cg)
+	}
 	for _, grp := range selinux.GroupAVCs(avcs) {
 		key := "avc:" + grp.AVC.Key()
 		g.mu.Lock()
@@ -529,6 +586,48 @@ func (g *Engine) handleAVCs(ctx context.Context, avcs []selinux.AVC) {
 		p.Seen = grp.Count
 		g.publish(ctx, p, map[string]bool{"avc": true, "enforcing": !grp.AVC.Permissive, "suspicious": d.Answer.Top == selinux.ClassSuspicious})
 	}
+}
+
+// handleContainer files, or updates, the one report of a container run
+// whose denials on objects of this computer were seen: a repeat of the
+// same run (or, when the run is not known, of the same domain within
+// selinux.ContainerWindow) adds to its counts and examples.
+func (g *Engine) handleContainer(ctx context.Context, cg selinux.ContainerGroup) {
+	key := cg.Key()
+	open := g.Store.FindOpen(key)
+	if open == nil && cg.Kind == selinux.GroupContainerHost && cg.Run == "" {
+		ps, _ := g.Store.List(proposal.Pending)
+		for _, p := range ps {
+			if p.Kind == report.ContainerKind && p.Subject == cg.Domain && p.Extra["run"] == "" &&
+				cg.First.Sub(report.ContainerGroupOf(p).Last) <= selinux.ContainerWindow {
+				open = p
+				break
+			}
+		}
+	}
+	if open != nil {
+		report.FoldContainer(open, cg)
+		if err := g.Store.Save(open); err != nil {
+			g.logf("cannot save proposal %s: %v", open.ID, err)
+			return
+		}
+		g.mu.Lock()
+		g.stats["deduplicated"]++
+		g.mu.Unlock()
+		g.logf("%s: %d more denials of the same group in %s (%d in all)", key, cg.Count, open.ID, open.Seen)
+		return
+	}
+	if g.dedup(key) {
+		return
+	}
+	p := report.FromContainer("daemon", cg)
+	ft := map[string]bool{"avc": true, "enforcing": !cg.Permissive}
+	if cg.Kind == selinux.GroupRuntime {
+		// Nothing was broken: rated like a denial that was only logged,
+		// so it is listed, never announced.
+		ft["enforcing"] = false
+	}
+	g.publish(ctx, p, ft)
 }
 
 func (g *Engine) checkDisk(ctx context.Context) {
@@ -640,7 +739,31 @@ func (g *Engine) resolveFinished(snaps []diag.Snapshot) {
 // by hand, or it recovered): their diagnosis is stale.
 func (g *Engine) resolveUnits(ctx context.Context) {
 	ps, _ := g.Store.List(proposal.Pending)
+	chk, haveChk := g.updatesCheckState()
 	for _, p := range ps {
+		if p.Kind == report.UpdatesCheckKind && strings.HasPrefix(p.Key, "updates-check:") {
+			// Closed when every repository it names was checked and
+			// worked, or when another lasting problem replaced it (its
+			// own report is filed). A check that could not reach them (no
+			// connection) or did not finish leaves it open.
+			cur := report.UpdatesCheckKey(chk)
+			if haveChk && (report.UpdatesCheckResolved(chk, report.ReportedRepos(p)) || (cur != "" && cur != p.Key)) {
+				p.Status = proposal.Resolved
+				if g.Store.Save(p) == nil && g.Audit != nil {
+					_, _ = g.Audit.Append("resolve", p.ID+": the check for updates no longer finds this ("+chk.State+"); proposal closed", map[string]any{"proposal": p.ID})
+				}
+			}
+			continue
+		}
+		if p.Kind == "unit" && p.Subject == report.UpdatesCheckUnit {
+			// Filed by an older assistant ("stopped: cause unknown"): the
+			// check's own outcome is the report now.
+			p.Status = proposal.Resolved
+			if g.Store.Save(p) == nil && g.Audit != nil {
+				_, _ = g.Audit.Append("resolve", p.ID+": "+p.Subject+" is reported from its own outcome; proposal closed", map[string]any{"proposal": p.ID})
+			}
+			continue
+		}
 		if p.Kind == "unit" && report.ExecutorUnit(p.Subject) {
 			// Filed by an older assistant about its own executor unit
 			// ("basalt-apply@...service stopped: cause unknown"): the
@@ -654,7 +777,7 @@ func (g *Engine) resolveUnits(ctx context.Context) {
 		if p.Kind != "unit" || time.Since(p.LastSeen) < 30*time.Second {
 			continue
 		}
-		state := strings.TrimSpace(g.Env.R.Read(ctx, "systemctl", "is-active", p.Subject).Out)
+		state := strings.TrimSpace(g.Env.R.Read(ctx, "systemctl", "is-active", "--", p.Subject).Out)
 		if state != "active" {
 			// Still failed: the problem is seen again (once an hour at
 			// most, so a long failure does not rewrite the file every

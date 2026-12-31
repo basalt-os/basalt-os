@@ -67,7 +67,7 @@ func indentBlock(s, ind string) string {
 // model's prose between the template's head and tail. Accepted sentences
 // are streamed to a terminal as they arrive.
 func (a *app) render(ctx context.Context, p *proposal.Proposal) {
-	parts := report.RenderWith(p, report.Options{Verbose: a.o.verbose, Tr: i18n.Local()})
+	parts := report.RenderWith(p, report.Options{Verbose: a.o.verbose, Tr: i18n.Local(), PersonOnly: true})
 	h := a.humanizer()
 	if h == nil || parts.Facts == nil {
 		fmt.Fprint(a.out, parts.String())

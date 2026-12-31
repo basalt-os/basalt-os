@@ -143,6 +143,7 @@ Read-only, no confirmation:
 | `basalt disk` | btrfs usage, the space each snapshot holds alone (`btrfs filesystem du`), journal and package cache size, a fullness forecast from stored samples |
 | `basalt pending [--all]`, `basalt show ID` | proposals |
 | `basalt audit [N]`, `basalt audit verify` | the audit log and its hash chain, checked across rotated files |
+| `basalt audit init` | root: create the audit log when it is missing, append-only (run before `basalt-assistantd` starts) |
 | `basalt drivers` | the display controllers by PCI id and their kernel driver, the driver that fits (the NVIDIA driver of basalt-nonfree for Turing and newer GPUs, from NVIDIA's list of supported GPUs), what installing it changes, the Secure Boot state, and the state of an installed NVIDIA driver (waiting for its first start, in use, fell back to nouveau and why, a kernel held back); `basalt drivers license nvidia` prints the NVIDIA Driver License Agreement (docs/nvidia.md) |
 | `basalt updates` | what the last check for updates found, grouped (security, Basalt OS components, apps, system) with sizes and advisories, whether a restart is needed, an update being installed, the history and the last update that can be undone ([updates.md](updates.md)) |
 | `basalt channels` | Basalt's channels and how each is signed, the sources added through Basalt, other repositories, the catalog of well-known sources |
@@ -423,6 +424,19 @@ append-only (`chattr +a`, set by tmpfiles.d): rewriting it needs
 `BASALT_AUDIT_HASH`, `BASALT_AUDIT_PREV`, `BASALT_AUDIT_DATA`). The log
 lives in `/var/log`, a separate subvolume, so it survives rollbacks.
 
+The confined writers (`basalt-assistantd` and `basalt-mcp`, domain
+`basalt_assistant_t`) may read, append to and lock the log and list its
+folder, nothing more: they never create, rename or remove a file there.
+They open the existing log without `O_CREAT` (with it, the kernel checks
+the right to create a file in the folder whenever the name has left the
+dentry cache, which showed up as a denial after an idle while). tmpfiles.d
+creates the log at boot, and `basalt audit init` (root; the unit runs it
+before the daemon starts) creates it again, append-only, when it is
+missing. A
+record that cannot be written (the log removed, a full disk) is said in the
+journal at priority error with its text, so it is never lost silently;
+`basalt audit verify` then shows where the chain stops.
+
 ### Sealed rotation
 
 The chain must survive rotation, so the log is never cut and restarted.
@@ -466,6 +480,64 @@ disk usage and the snapshot list:
 | SELinux denial | AVC records of the journal's audit transport | `basalt fix selinux` (folded into the unit's proposal when the denial explains a unit failure) |
 | disk filling | statfs every 5 minutes, warning and critical thresholds, the forecast; ENOSPC messages | `basalt disk` (without per-snapshot space, see confinement) |
 | package transaction failed | `SOFTWARE_UPDATE` audit records with `res=failed` (rpm-plugin-audit); scriptlet failures in `/var/log/dnf5.log` (a failing `%post` leaves the package installed and rpm reports success); a dnf `pre` snapshot without its `post` | what changed since the transaction's `pre` snapshot; rollback proposed when packages were installed but not set up |
+
+Containers and the files of this computer. A rootless container started
+with a folder of this computer (`podman run -v ~/project:/src`) without
+the volume's relabel option, or with a device, is kept out by the policy:
+an unprivileged container domain (the members of the attribute
+`container_domain` in container-selinux: `container_t`, `container_init_t`,
+`container_kvm_t`, `container_userns_t`, `container_logreader_t`,
+`container_logwriter_t`, `container_engine_t`, `container_device_t`,
+`container_device_plugin_t`, `container_device_plugin_init_t`) denied a
+file, directory or device whose type is not one of the container types
+(`user_home_t`, `user_tmp_t`, `unlabeled_t`, `tun_tap_device_t` and so
+on). Those denials make one report per container run: every container
+gets its own pair of MCS categories, so the level of the source context
+names the run; when it has no categories, the denials of one domain within
+30 minutes are one report. The report says, in plain words, that a
+container was given a folder or device of this computer without
+permission to use it and that the files stay protected, how many denials
+on how many files, folders or devices, the programs, permissions and
+types, and what the person can do: start the container again with `:z`
+(the folder is shared by several containers) or `:Z` (one container only;
+both relabel the folder, so never the home directory itself or a system
+folder), or with `--security-opt label=disable` for that one container
+(the only option for a device), or nothing when the access was not meant.
+It proposes nothing: no label rule, no boolean, no policy change. A
+repeat of the same run adds to its counts. A few example names (at most
+5) are shown to the person by `basalt show` and the desktop; the title,
+the text, the evidence, the audit log, the published pending list and
+what MCP clients read (`basalt_proposal`, `basalt_pending`,
+`basalt_selinux_denials`) name no file of the person. The report closes
+when that container has been quiet for `selinux_quiet`.
+
+Denials of Basalt itself. A denial whose source is one of Basalt's own
+domains (`basalt_*_t`: the assistant, the shell, the greeter, the gate)
+is a defect of Basalt, its program or its policy. It makes one report per
+domain, object class and target type, whose repeats add to its counts.
+The report says so plainly ("a Basalt component was blocked; this is a
+problem in Basalt, not something you did"), proposes nothing and lists
+what to send with a report to the project: `basalt show ID --verbose`,
+`rpm -qa 'basalt*'` and `/etc/os-release`. It is never "looks deliberate".
+A denial of an agent (`basalt_agent_*`) is its confinement holding, as
+designed, and says that.
+
+Harmless container runtime noise. Two shapes are one low note each, never
+a proposal and never "no known fix": pasta (`pasta_t`, also `passt_t`,
+`passt_repair_t` and `container_runtime_t`), the network helper of
+rootless podman, searching the root of a FUSE file system of the person
+(`fusefs_t`: the document portal, gvfs, an AppImage) while it sets itself
+up, and a container changing the owner or mode of the pipes its runtime
+gave it for its standard input and output (`setattr` on a `fifo_file` of
+`container_runtime_t`, an entrypoint running `chown` on `/dev/stdout`).
+Networking works and the pipes keep working in both cases; the denied
+step only fails for that program. Container policy is not widened for
+either: if a change belongs anywhere, it is in container-selinux.
+
+A file context rule (`selinux.fcontext`) is persistent, so it is never
+proposed for a path under a temporary directory (`/tmp`, `/var/tmp`,
+`/dev/shm`, `/run/user/UID`), and no label change is proposed for a path
+that no longer exists.
 
 Rate limiting and dedup: events of the same kind settle for a few seconds
 and are processed together (a unit failure first, so a denial that caused it
