@@ -196,6 +196,17 @@ metered connections too: a check that finds nothing new downloads only
 each repository's small index file, and missing security updates costs
 more than that.
 
+A new installation does not wait for the daily run:
+`basalt-updates-first-check.timer` (on for new installations) starts the
+same `basalt-updates-check.service` three to five minutes after the
+computer starts, but only while `/var/lib/basalt-assistant/updates-checked`
+is missing. `basalt updates check` writes that file once a check has had
+an answer from the repositories (every one checked, or a lasting failure
+that is reported as above). A first check that could not reach them (no
+connection yet) writes nothing there and says "offline" as any other such
+check; it is tried again at the next start, and the daily timer runs
+either way. Once a check has answered, no start adds one.
+
 ## Offline updates
 
 A set that replaces core packages (the kernel, systemd, dbus, glibc, the

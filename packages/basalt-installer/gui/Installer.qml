@@ -618,7 +618,7 @@ Item {
                 Section {
                     title: "Repositories"
                     detail: "Packages and metadata are signature checked. basalt and Fedora are always on."
-                    Check { width: pageCol.width; title: "basalt"; detail: "Basalt OS packages: security and identity updates"; checked: true; locked: true }
+                    Check { width: pageCol.width; title: "basalt"; detail: "The official Basalt OS channel: the Basalt OS packages and their updates"; checked: true; locked: true }
                     Check { width: pageCol.width; title: "basalt-tools"; detail: "OpenBasalt tools: metadata only, nothing installed unless chosen"; checked: root.plan && root.plan.repos.tools !== false; onToggled: on => root.edit(p => { p.repos.tools = on; }) }
                     Check { width: pageCol.width; title: qsTr("tui-tools (third party, off by default)"); detail: qsTr("Terminal tools with a command preview. A third-party repository: its packages are signed by a separate key that Basalt OS does not hold, and they run as root when installed or updated. The installer pins the key's fingerprint and limits the repository to the tui-tools package names."); checked: !!(root.plan && root.plan.repos.third_party && root.plan.repos.third_party.tui_tools === true); onToggled: on => root.edit(p => { p.repos.third_party.tui_tools = on; }) }
                     Field { label: "Basalt repository for the install"; help: "\"media\" is the repository on this installer image"; text: root.plan ? root.plan.repos.basalt.url : ""; onTextChanged: if (root.plan && text !== root.plan.repos.basalt.url) root.edit(p => { p.repos.basalt.url = text; }) }

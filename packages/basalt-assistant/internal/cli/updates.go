@@ -13,11 +13,11 @@ import (
 
 	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/action"
 	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/apply"
+	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/config"
 	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/drivers"
 	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/proposal"
 	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/runner"
 	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/sources"
-	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/config"
 	"github.com/basalt-os/basalt-os/packages/basalt-assistant/internal/updates"
 )
 
@@ -235,6 +235,11 @@ func (a *app) updatesCheck(ctx context.Context, s updates.Sys) error {
 		_ = updates.WriteCheck(s, st)
 		a.auditCheck(st, out, start, nil)
 		return exitError{code: exitOffline, err: errors.New("the check was stopped before it finished; nothing counts as checked")}
+	}
+	if updates.Answered(st) {
+		// The first check after an installation is done: no later start
+		// adds one (basalt-updates-first-check.timer).
+		_ = updates.MarkChecked(s)
 	}
 	checked := time.Time{}
 	if st.State == updates.CheckOK {

@@ -3,7 +3,7 @@
 # and a graphical frontend (Quickshell) in the -gui subpackage.
 
 Name:           basalt-installer
-Version:        0.2.9
+Version:        0.2.10
 Release:        1%{?dist}
 Summary:        Basalt OS installer: plan engine, text and graphical frontends
 
@@ -113,6 +113,11 @@ done
 %{_datadir}/basalt-installer/gui/
 
 %changelog
+* Wed Dec 30 2026 Basalt OS project <noreply@basalt-os.org> - 0.2.10-1
+- The repositories page describes basalt as the official Basalt OS
+  channel (the Basalt OS packages and their updates), in both
+  installers, instead of "security and identity updates".
+
 * Tue Dec 29 2026 Basalt OS project <noreply@basalt-os.org> - 0.2.9-1
 - A kept /home gets the SELinux labels the policy assigns: the
   installation writes /var/lib/basalt-release/home-relabel/pending into

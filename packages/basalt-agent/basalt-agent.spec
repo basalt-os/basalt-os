@@ -9,8 +9,8 @@
 %global debug_package %{nil}
 
 Name:           basalt-agent
-Version:        0.4.1
-Release:        3%{?dist}
+Version:        0.4.2
+Release:        1%{?dist}
 Summary:        Run AI coding agents confined by SELinux (container or native)
 License:        Apache-2.0
 URL:            https://github.com/basalt-os/basalt-os
@@ -189,6 +189,11 @@ fi
 %{_datadir}/selinux/devel/include/distributed/basalt_agent.if
 
 %changelog
+* Wed Dec 30 2026 Basalt OS project <noreply@basalt-os.org> - 0.4.2-1
+- A profile's install.package and install.packages refuse a name that
+  starts with "-", so no package name can be read as an option of npm,
+  pip or dnf.
+
 * Fri Dec 04 2026 Basalt OS project <noreply@basalt-os.org> - 0.4.1-3
 - AppStream metadata (org.basalt_os.Agent.metainfo.xml), so software
   centers describe the confined agent sessions.

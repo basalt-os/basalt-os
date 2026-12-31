@@ -152,9 +152,9 @@ type Sys struct {
 	// without access to the assistant's state (DefaultPublishPath on the
 	// system; "" publishes nothing, as in tests).
 	PublishPath string
-	BootID    func() string
-	AppsDir   string // desktop entries (apps group)
-	BootTime  func() time.Time
+	BootID      func() string
+	AppsDir     string // desktop entries (apps group)
+	BootTime    func() time.Time
 	// PreSnapshots: the "pre" snapshots basalt apply took, by proposal
 	// (snapper userdata basalt=apply, proposal=ID). An apply that never
 	// finished (the computer stopped, a command hung) has one but no
@@ -891,4 +891,40 @@ func preExists(s Sys, n int) bool {
 		}
 	}
 	return false
+}
+
+// CheckedStamp is the file, next to the Cache, that says a check for
+// updates has finished with an answer from the repositories at least once
+// (Answered). basalt-updates-first-check.timer starts the first check a
+// few minutes after the computer starts only while it is missing: a new
+// installation is checked soon after its first start instead of at the
+// next daily run, and once a check has answered no start adds one.
+const CheckedStamp = "updates-checked"
+
+// Answered reports a check whose repositories answered: every one was
+// checked (ok), or one gave a lasting answer that is not a passing
+// network problem (failed). A check that could not reach them (offline),
+// did not finish (incomplete) or is still running did not answer.
+func Answered(st CheckState) bool {
+	return st.State == CheckOK || st.State == CheckFailed
+}
+
+// StampPath is the CheckedStamp of s.
+func (s Sys) StampPath() string {
+	return filepath.Join(filepath.Dir(s.CachePath), CheckedStamp)
+}
+
+// MarkChecked writes the CheckedStamp (once; later calls leave it).
+func MarkChecked(s Sys) error {
+	if _, err := os.Stat(s.StampPath()); err == nil {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(s.CachePath), 0o700); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(s.StampPath(), os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	return f.Close()
 }

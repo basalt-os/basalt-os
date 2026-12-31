@@ -68,17 +68,19 @@ func TestUserOverridesSystem(t *testing.T) {
 
 func TestRejects(t *testing.T) {
 	bad := map[string]string{
-		"reserved env":  "[agent]\nname = x\ncommand = x\n[env]\nLD_PRELOAD = /tmp/x.so\n",
-		"proxy env":     "[agent]\nname = x\ncommand = x\n[env]\nHTTPS_PROXY = http://evil\n",
-		"command path":  "[agent]\nname = x\ncommand = /bin/sh\n",
-		"ip egress":     "[agent]\nname = x\ncommand = x\n[egress]\nallow = 10.0.0.1\n",
-		"bad section":   "[agent]\nname = x\ncommand = x\n[mounts]\nhome = /\n",
-		"bad secret":    "[agent]\nname = x\ncommand = x\n[secrets]\nenv = PATH\n",
-		"bad package":   "[agent]\nname = x\ncommand = x\n[install]\nmethod = npm\npackage = x; rm -rf /\n",
-		"no name":       "[agent]\ncommand = x\n",
-		"unknown key":   "[agent]\nname = x\ncommand = x\nmounts = /\n",
-		"bad method":    "[agent]\nname = x\ncommand = x\n[install]\nmethod = curl\n",
-		"wildcard host": "[agent]\nname = x\ncommand = x\n[egress]\nallow = *\n",
+		"reserved env":       "[agent]\nname = x\ncommand = x\n[env]\nLD_PRELOAD = /tmp/x.so\n",
+		"proxy env":          "[agent]\nname = x\ncommand = x\n[env]\nHTTPS_PROXY = http://evil\n",
+		"command path":       "[agent]\nname = x\ncommand = /bin/sh\n",
+		"ip egress":          "[agent]\nname = x\ncommand = x\n[egress]\nallow = 10.0.0.1\n",
+		"bad section":        "[agent]\nname = x\ncommand = x\n[mounts]\nhome = /\n",
+		"bad secret":         "[agent]\nname = x\ncommand = x\n[secrets]\nenv = PATH\n",
+		"bad package":        "[agent]\nname = x\ncommand = x\n[install]\nmethod = npm\npackage = x; rm -rf /\n",
+		"no name":            "[agent]\ncommand = x\n",
+		"option dnf package": "[agent]\nname = x\ncommand = x\n[install]\nmethod = none\npackages = -y\n",
+		"option package":     "[agent]\nname = x\ncommand = x\n[install]\nmethod = pip\npackage = --pre\n",
+		"unknown key":        "[agent]\nname = x\ncommand = x\nmounts = /\n",
+		"bad method":         "[agent]\nname = x\ncommand = x\n[install]\nmethod = curl\n",
+		"wildcard host":      "[agent]\nname = x\ncommand = x\n[egress]\nallow = *\n",
 	}
 	dir := t.TempDir()
 	for what, conf := range bad {
