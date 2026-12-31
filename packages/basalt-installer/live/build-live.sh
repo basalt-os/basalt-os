@@ -272,7 +272,14 @@ $PODMAN run --rm --privileged --network=host --security-opt label=disable \
     # The desktop runs from the medium (a desktop image is too large to
     # copy to memory on modest machines); the installer image from memory.
     live_args="rd.live.ram=1" menu=/live/grub.cfg.in
-    [ "$PROFILE" = desktop ] && live_args="" menu=/live/desktop/grub.cfg.in
+    # fbcon=nodefer on the desktop: the framebuffer console takes over the
+    # screen as soon as the GPU driver loads, not at the first text written
+    # to it. Deferred, that text was the start of the live session on tty1
+    # (the live user logs in automatically), and the takeover then reran
+    # systemd-vconsole-setup after tty1 already belonged to the live user:
+    # loadkeys, which may not override file permissions, could not open it
+    # and SELinux logged two dac_override denials at every boot.
+    [ "$PROFILE" = desktop ] && live_args="fbcon=nodefer" menu=/live/desktop/grub.cfg.in
     cmdline="root=live:CDLABEL=$LABEL quiet rd.live.image $live_args rd.live.overlay.overlayfs=1 enforcing=1 systemd.firstboot=off systemd.getty_auto=0 console=tty0 console=ttyS0,115200n8 $CMDLINE_EXTRA"
     cmdline="$(echo "$cmdline" | tr -s " ")"
     # The GRUB theme from the tree (basalt-grub2-theme) goes on the ISO, and

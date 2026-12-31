@@ -29,6 +29,14 @@ done
 install -d -m 0700 /home/basalt/.config /home/basalt/.config/basalt
 printf '{"version": 1, "pins": [%s]}\n' "$(printf '"%s",' "${pins[@]}" | sed 's/,$//')" >/home/basalt/.config/basalt/dock.json
 chmod 0600 /home/basalt/.config/basalt/dock.json
+# No lock and no screen off on idle in the live session: an installation
+# plus reading the recovery key takes longer than the default 15 minutes,
+# and the live user's password is shown nowhere on screen. The file is the
+# one Settings, Screen lock writes (basalt-shell internal/idlelock, read
+# by basalt-idle); it is the live user's only, so an installed system
+# keeps the shell's defaults. Locking before sleep stays on.
+printf 'lock_minutes = never\nscreen_off_minutes = never\n' >/home/basalt/.config/basalt/screen-lock.conf
+chmod 0600 /home/basalt/.config/basalt/screen-lock.conf
 # The image stores every file as root (mkfs.erofs --all-root); list the
 # packaged files that belong to someone else, for basalt-live-owners at boot.
 rpm -qa --qf '[%{FILEUSERNAME} %{FILEGROUPNAME} %{FILENAMES}\n]' |
