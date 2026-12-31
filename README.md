@@ -75,8 +75,8 @@ hear what broke, what confused you and what you wish it did.
   [install guide](docs/install-guide.md), the
   [hardware notes](docs/hardware.md) and the
   [known issues](docs/known-issues.md) first, and
-  [verify the download](docs/verify-download.md). It is pre-alpha, so use
-  a virtual machine or a spare computer, and back up first. You can also
+  [verify the download](docs/verify-download.md). It is an alpha for testers,
+  so use a virtual machine or a spare computer, and back up first. You can also
   build the installer ISO from this repository (see Build) and install it
   in a virtual machine (see Lab and [docs/lab.md](docs/lab.md)).
 - Tell us, three ways: the form at

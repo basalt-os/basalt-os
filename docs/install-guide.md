@@ -4,8 +4,9 @@ This guide is for people who want to try or install the Basalt OS desktop
 from the live image, starting with 44.0-alpha.1. The developer reference
 for the installer is [installer.md](installer.md).
 
-Basalt OS is pre-alpha. Use a virtual machine or a spare computer. An
-install can erase the disk you pick, and a pre-alpha system can lose data.
+44.0-alpha.1 is an alpha for testers. Use a virtual machine or a spare
+computer. An install can erase the disk you pick, and an alpha can lose
+data.
 Back up everything you care about before you start, also from the other
 systems on the same computer.
 
@@ -57,7 +58,7 @@ check it twice before you press Enter:
 
 ```sh
 udisksctl unmount -b /dev/disk/by-id/usb-EXAMPLE_STICK_0123456789-0:0-part1
-sudo dd if={{ISO_FILE}} of=/dev/disk/by-id/usb-EXAMPLE_STICK_0123456789-0:0 bs=4M conv=fsync oflag=direct status=progress
+sudo dd if=basalt-os-44.0-alpha.1-desktop-x86_64.iso of=/dev/disk/by-id/usb-EXAMPLE_STICK_0123456789-0:0 bs=4M conv=fsync oflag=direct status=progress
 sync
 ```
 
@@ -140,8 +141,9 @@ this order:
     disk: new, formatted, untouched. Read it. To start, type the disk's
     serial number exactly as shown.
 
-The install takes about 10 to 15 minutes with a good connection. Long
-steps show how long they have been running.
+In our tests in a virtual machine, the install with the default layout
+took about 10 minutes with a good connection. Long steps show how long
+they have been running.
 
 At the end the installer shows the recovery key, once. Write it down or
 save a copy to another USB stick ("Save a copy to a USB stick"), then type
@@ -205,9 +207,10 @@ sudo dnf upgrade --refresh
 ```
 
 Every package change takes a snapshot before and after, whichever way you
-update. The first update on a new install replaces Fedora's placeholder
-OpenH264 package with Cisco's OpenH264 codec from Fedora's Cisco
-repository, which is enabled by default, as on Fedora.
+update. On a new install, a manual `dnf upgrade` replaces Fedora's
+placeholder `noopenh264` package with Cisco's OpenH264 codec from Fedora's
+Cisco repository, which is enabled by default, as on Fedora. The update
+check in Settings does not offer this change.
 
 ## 9. Snapshots and rollback
 
@@ -250,10 +253,6 @@ sudo basalt channels disable basalt-testing --apply
 Turning the channel off does not downgrade what it installed. To go back
 to the packages of the `basalt` channel, roll back to a snapshot taken
 before you turned it on, or ask for help through the feedback channels.
-
-<!-- RELEASE: confirm that a fresh install of the final image has basalt-testing off
-     (`basalt channels`). If the alpha ships following the testing channel, this
-     section, the release notes and the download page must say so. -->
 
 ## 11. Removing Basalt OS
 

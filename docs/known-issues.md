@@ -8,7 +8,8 @@ report something new, see the end of this page.
 
 ### General
 
-- This is a pre-alpha release, for virtual machines and spare computers.
+- This is an alpha release for testers, for virtual machines and spare
+  computers.
   The desktop edition is experimental, and the installer's review says so.
   It can break, and data on the computer can be lost. Back up first.
 
@@ -42,7 +43,7 @@ report something new, see the end of this page.
 
 ### Power
 
-- Suspend and resume have not been verified yet.
+- Suspend and resume have not been tested.
 - Hibernation is not available: the kernel's lockdown mode, which Basalt
   OS turns on, does not allow it.
 
@@ -54,9 +55,13 @@ report something new, see the end of this page.
 
 ### Updates and software
 
-- The first update on a new install replaces Fedora's placeholder
-  `noopenh264` package with Cisco's OpenH264 codec, from Fedora's Cisco
-  repository, which is enabled by default, as on Fedora.
+- A manual `dnf upgrade` replaces Fedora's placeholder `noopenh264`
+  package with `openh264`, Cisco's OpenH264 codec, from Fedora's Cisco
+  repository, which is enabled by default, as on Fedora. The update check
+  in Settings does not offer this change, so a system updated only from
+  Settings keeps the placeholder.
+- Settings, About shows the version of the desktop shell, not the version
+  of Basalt OS. `cat /etc/os-release` shows the system version.
 - There is no app store yet. Install applications with `dnf`, or with
   Flatpak from a terminal (Flathub is configured).
 
