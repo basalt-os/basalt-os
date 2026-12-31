@@ -8,7 +8,7 @@
 # installed desktop (standard profile) takes from basalt-testing. Not listed,
 # because the same release ships new builds of them into basalt:
 #   basalt-release, basalt-release-server   44-16, built with BASALT_STAGE=alpha.1
-#   basalt-installer, basalt-installer-gui  0.2.9
+#   basalt-installer, basalt-installer-gui  0.2.10
 # Also listed: the other subpackages of the promoted shell and logos builds that
 # a desktop can install later (the GNOME fallback, the niri session, the
 # compatibility logos), so the official channel keeps each build whole. The
@@ -19,11 +19,15 @@
 # basalt-apps set (basalt-security-activity, basalt-security-activity-selinux,
 # basalt-apps-selinux) 0.2.3-1; all three need their basalt-testing build
 # before the promotion.
-basalt-agent 0.4.1-3.fc44 x86_64
-basalt-agent-selinux 0.4.1-3.fc44 noarch
-basalt-apps-selinux 0.2.3-1.fc44 noarch
-basalt-assistant 0.14.1-1.fc44 x86_64
-basalt-assistant-selinux 0.14.1-1.fc44 noarch
+# Brought again on 2026-12-30 after the staging image test (first boot
+# defects): basalt-assistant 0.14.2-1, basalt-agent 0.4.2-1 and the
+# basalt-apps set 0.2.4-1 (basalt-apps commit 2283a558dd70), all built into
+# basalt-testing before the promotion.
+basalt-agent 0.4.2-1.fc44 x86_64
+basalt-agent-selinux 0.4.2-1.fc44 noarch
+basalt-apps-selinux 0.2.4-1.fc44 noarch
+basalt-assistant 0.14.2-1.fc44 x86_64
+basalt-assistant-selinux 0.14.2-1.fc44 noarch
 basalt-audit-suite 0.1.0-1.fc44 noarch
 basalt-backgrounds 0.3.2-1.fc44 noarch
 basalt-desktop 0.12.0-1.fc44 noarch
@@ -43,8 +47,8 @@ basalt-prompt 0.1.0-2.fc44 noarch
 basalt-resolver 0.1.2-1.fc44 x86_64
 basalt-resolver-selinux 0.1.2-1.fc44 noarch
 basalt-security 0.1.0-4.fc44 noarch
-basalt-security-activity 0.2.3-1.fc44 x86_64
-basalt-security-activity-selinux 0.2.3-1.fc44 noarch
+basalt-security-activity 0.2.4-1.fc44 x86_64
+basalt-security-activity-selinux 0.2.4-1.fc44 noarch
 basalt-shell 0.12.0-1.fc44 x86_64
 basalt-shell-niri 0.12.0-1.fc44 noarch
 basalt-shell-selinux 0.12.0-1.fc44 noarch

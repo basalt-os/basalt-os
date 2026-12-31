@@ -10,7 +10,7 @@
 %global debug_package %{nil}
 
 Name:           basalt-assistant
-Version:        0.14.1
+Version:        0.14.2
 Release:        1%{?dist}
 Summary:        Basalt OS system assistant: diagnosis, proposals, confirmed changes, audit
 # The command runner is adapted from tui-kit (MIT).
@@ -138,6 +138,7 @@ install -Dpm 0755 bin/basalt-apply-exec %{buildroot}%{_libexecdir}/basalt-assist
 install -Dpm 0644 dist/basalt-apply@.service %{buildroot}%{_unitdir}/basalt-apply@.service
 install -Dpm 0644 dist/basalt-updates-check.service %{buildroot}%{_unitdir}/basalt-updates-check.service
 install -Dpm 0644 dist/basalt-updates-check.timer %{buildroot}%{_unitdir}/basalt-updates-check.timer
+install -Dpm 0644 dist/basalt-updates-first-check.timer %{buildroot}%{_unitdir}/basalt-updates-first-check.timer
 install -Dpm 0644 dist/basalt-offline-finish.service %{buildroot}%{_unitdir}/basalt-offline-finish.service
 install -d %{buildroot}%{_unitdir}/multi-user.target.wants
 ln -s ../basalt-offline-finish.service %{buildroot}%{_unitdir}/multi-user.target.wants/basalt-offline-finish.service
@@ -172,7 +173,7 @@ done
 
 %post
 %tmpfiles_create %{name}.conf
-%systemd_post basalt-assistantd.service basalt-notify.service basalt-audit-rotate.timer basalt-updates-check.timer
+%systemd_post basalt-assistantd.service basalt-notify.service basalt-audit-rotate.timer basalt-updates-check.timer basalt-updates-first-check.timer
 # The daily update check came with 0.14: an upgrade from an older version
 # applies its preset once (a later "systemctl disable" by an administrator
 # stays as it is).
@@ -188,11 +189,11 @@ if [ "$1" -gt 1 ] && systemctl -q is-enabled basalt-updates-check.timer 2>/dev/n
 fi
 
 %preun
-%systemd_preun basalt-assistantd.service basalt-notify.service basalt-audit-rotate.service basalt-audit-rotate.timer basalt-updates-check.timer
+%systemd_preun basalt-assistantd.service basalt-notify.service basalt-audit-rotate.service basalt-audit-rotate.timer basalt-updates-check.timer basalt-updates-first-check.timer
 
 %postun
 %systemd_postun_with_restart basalt-assistantd.service basalt-notify.service
-%systemd_postun basalt-audit-rotate.service basalt-audit-rotate.timer basalt-updates-check.timer
+%systemd_postun basalt-audit-rotate.service basalt-audit-rotate.timer basalt-updates-check.timer basalt-updates-first-check.timer
 
 %pre selinux
 %selinux_relabel_pre -s %{selinuxtype}
@@ -242,6 +243,7 @@ restorecon -R %{_sharedstatedir}/basalt-assistant-published >/dev/null 2>&1 || :
 %{_unitdir}/basalt-apply@.service
 %{_unitdir}/basalt-updates-check.service
 %{_unitdir}/basalt-updates-check.timer
+%{_unitdir}/basalt-updates-first-check.timer
 %{_unitdir}/basalt-offline-finish.service
 %{_unitdir}/multi-user.target.wants/basalt-offline-finish.service
 %{_unitdir}/basalt-offline-reboot.service
@@ -271,6 +273,25 @@ restorecon -R %{_sharedstatedir}/basalt-assistant-published >/dev/null 2>&1 || :
 %ghost %verify(not md5 size mode mtime) %{_sharedstatedir}/selinux/%{selinuxtype}/active/modules/200/%{modulename}
 
 %changelog
+* Wed Dec 30 2026 Basalt OS project <noreply@basalt-os.org> - 0.14.2-1
+- A new installation is checked for updates a few minutes after its
+  first start (basalt-updates-first-check.timer, the same
+  basalt-updates-check.service as the daily timer) instead of at the
+  next daily run, so basalt updates no longer says "never checked" for
+  up to a day. The timer runs only while
+  /var/lib/basalt-assistant/updates-checked is missing; basalt updates
+  check writes it once a check has had an answer from the repositories
+  (ok, or a lasting failure). A first check that could not reach them
+  writes nothing there, says "offline" as before and is tried again at
+  the next start. The timer is turned on for new installations only.
+- The diagnosis of a failed unit reads the state of its dependencies
+  again when one of them is the root mount: unit names go to systemctl
+  after "--", so "-.mount" is no longer read as options. The same for
+  the unit state checks of stale proposals.
+- unit.restart and update.install refuse a unit or package name that
+  starts with "-", so no name can be read as an option of systemctl or
+  dnf.
+
 * Wed Dec 30 2026 Basalt OS project <noreply@basalt-os.org> - 0.14.1-1
 - The check for updates loads each enabled repository on its own and
   says which one it could not check, and why: an expired signature, a

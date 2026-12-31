@@ -243,14 +243,19 @@ type Hint struct {
 var SnapshotDir = "/.snapshots"
 
 var (
-	reUnit    = regexp.MustCompile(`^[A-Za-z0-9@._:\\-]{1,200}\.(service|socket|timer|mount|path|target)$`)
+	// reUnit: never a leading "-", so a unit name is never read as an
+	// option of the systemctl command it goes into ("-.mount" and
+	// "-.slice" are never restarted).
+	reUnit    = regexp.MustCompile(`^[A-Za-z0-9@_:\\][A-Za-z0-9@._:\\-]{0,199}\.(service|socket|timer|mount|path|target)$`)
 	reType    = regexp.MustCompile(`^[a-z][a-z0-9_]{0,120}_t$`)
 	reBoolean = regexp.MustCompile(`^[a-z][a-z0-9_]{0,120}$`)
 	reSize    = regexp.MustCompile(`^[0-9]{1,6}[KMG]$`)
 	rePathOK  = regexp.MustCompile(`^/[A-Za-z0-9._@+,:/ -]{1,1000}$`)
 	reKernel  = regexp.MustCompile(`^[0-9][0-9A-Za-z._+-]{0,100}\.x86_64$`)
 	// reNEVRA: name-[epoch:]version-release.arch, as dnf repoquery prints it.
-	reNEVRA  = regexp.MustCompile(`^[A-Za-z0-9_.+-]{1,200}-([0-9]{1,10}:)?[A-Za-z0-9._+~^]{1,100}-[A-Za-z0-9._+~^]{1,100}\.(x86_64|noarch|i686|aarch64)$`)
+	// The name starts with a letter, digit or "_": never read as an option
+	// of the dnf command it goes into.
+	reNEVRA  = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.+-]{0,199}-([0-9]{1,10}:)?[A-Za-z0-9._+~^]{1,100}-[A-Za-z0-9._+~^]{1,100}\.(x86_64|noarch|i686|aarch64)$`)
 	reProp   = regexp.MustCompile(`^p-[0-9a-f]{6}$`)
 	reDigest = regexp.MustCompile(`^[0-9a-f]{16}$`)
 )

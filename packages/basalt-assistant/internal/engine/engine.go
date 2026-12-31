@@ -777,7 +777,7 @@ func (g *Engine) resolveUnits(ctx context.Context) {
 		if p.Kind != "unit" || time.Since(p.LastSeen) < 30*time.Second {
 			continue
 		}
-		state := strings.TrimSpace(g.Env.R.Read(ctx, "systemctl", "is-active", p.Subject).Out)
+		state := strings.TrimSpace(g.Env.R.Read(ctx, "systemctl", "is-active", "--", p.Subject).Out)
 		if state != "active" {
 			// Still failed: the problem is seen again (once an hour at
 			// most, so a long failure does not rewrite the file every

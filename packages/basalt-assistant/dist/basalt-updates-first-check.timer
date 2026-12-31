@@ -1,0 +1,22 @@
+[Unit]
+Description=First check for Basalt OS updates after installation (update.check)
+Documentation=https://github.com/basalt-os/basalt-os/blob/main/docs/updates.md
+# Only until a check has had an answer from the repositories (basalt
+# updates check writes this file then, whoever started it): a new
+# installation is checked a few minutes after its first start instead of
+# at the next daily run, and once a check has answered no start adds one.
+# A first check that could not reach the repositories (no connection yet)
+# writes nothing here, says "offline" in the report and is tried again at
+# the next start; basalt-updates-check.timer runs every day either way.
+ConditionPathExists=!/var/lib/basalt-assistant/updates-checked
+
+[Timer]
+# The same check as the daily timer (basalt-updates-check.service, which
+# waits for network-online.target and for the clock): its outcome, its
+# report and its exit statuses are the same.
+Unit=basalt-updates-check.service
+OnBootSec=3min
+RandomizedDelaySec=2min
+
+[Install]
+WantedBy=timers.target

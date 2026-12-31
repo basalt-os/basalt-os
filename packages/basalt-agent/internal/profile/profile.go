@@ -63,7 +63,9 @@ type Profile struct {
 var (
 	nameRe = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 	envRe  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
-	pkgRe  = regexp.MustCompile(`^[A-Za-z0-9@._/+-]+$`)
+	// pkgRe: never a leading "-", so a package name is never read as an
+	// option of npm, pip or dnf.
+	pkgRe = regexp.MustCompile(`^[A-Za-z0-9@._/+][A-Za-z0-9@._/+-]*$`)
 )
 
 // Forbidden environment names: the launcher owns these.

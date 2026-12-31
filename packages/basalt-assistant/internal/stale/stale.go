@@ -221,7 +221,7 @@ func Check(ctx context.Context, r runner.Reader, p *proposal.Proposal, o Options
 	quiet := o.Now.Sub(last)
 	switch p.Kind {
 	case "unit":
-		if p.Subject != "" && strings.TrimSpace(r.Read(ctx, "systemctl", "is-active", p.Subject).Out) == "active" {
+		if p.Subject != "" && strings.TrimSpace(r.Read(ctx, "systemctl", "is-active", "--", p.Subject).Out) == "active" {
 			v.Verdict, v.Reason = Resolved, p.Subject+" is active again"
 			return v
 		}

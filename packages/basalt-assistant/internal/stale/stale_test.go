@@ -108,8 +108,8 @@ func TestMCPAndCommandLineProposals(t *testing.T) {
 }
 
 func TestUnitProposals(t *testing.T) {
-	active := &runner.Fake{Answers: map[string]runner.Result{"systemctl is-active nginx.service": {Out: "active\n"}}}
-	failed := &runner.Fake{Answers: map[string]runner.Result{"systemctl is-active nginx.service": {Out: "failed\n"}}}
+	active := &runner.Fake{Answers: map[string]runner.Result{"systemctl is-active -- nginx.service": {Out: "active\n"}}}
+	failed := &runner.Fake{Answers: map[string]runner.Result{"systemctl is-active -- nginx.service": {Out: "failed\n"}}}
 	p := prop("unit", "daemon", time.Hour, restart)
 	p.Subject = "nginx.service"
 	check(t, "unit active again", active, p, Resolved)

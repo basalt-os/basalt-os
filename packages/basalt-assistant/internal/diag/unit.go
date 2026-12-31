@@ -167,7 +167,8 @@ func WhyUnit(ctx context.Context, e *Env, unit string) (*UnitReport, error) {
 		return nil, err
 	}
 	rep := &UnitReport{Unit: unit, Features: map[string]bool{}}
-	res := e.R.Read(ctx, "systemctl", "show", "--timestamp=unix", "-p", showProps, unit)
+	// "--": a unit name may start with "-" ("-.mount", "-.slice").
+	res := e.R.Read(ctx, "systemctl", "show", "--timestamp=unix", "-p", showProps, "--", unit)
 	if why := runner.Failure(res); why != "" {
 		// Not a state: the diagnosis must not go on from an error text.
 		return nil, fmt.Errorf("could not read the state of %s (systemctl show: %s)", unit, why)
@@ -535,7 +536,9 @@ func (e *Env) unitDeps(ctx context.Context, rep *UnitReport) {
 	}
 	sort.Strings(deps)
 	deps = dedupe(deps)
-	res := e.R.Read(ctx, append([]string{"systemctl", "show", "-p", "Id,ActiveState,Result,LoadState"}, deps...)...)
+	// "--" ends the options: the root mount's unit is "-.mount", and
+	// without it systemctl reads that name as options.
+	res := e.R.Read(ctx, append([]string{"systemctl", "show", "-p", "Id,ActiveState,Result,LoadState", "--"}, deps...)...)
 	if why := runner.Failure(res); why != "" {
 		rep.Errors = append(rep.Errors, "could not read the state of its dependencies (systemctl show: "+why+")")
 		return
