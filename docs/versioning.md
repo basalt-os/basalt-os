@@ -132,5 +132,5 @@ ceremony.
 - `basalt-testing`: packages for test stages; off by default.
 - `basalt-tools`: official OpenBasalt tools.
 
-No image has been published yet. The first published image will be an
-alpha.
+The first published image is 44.0-alpha.1, the desktop edition: see its
+[release notes](releases/44.0-alpha.1.md).
